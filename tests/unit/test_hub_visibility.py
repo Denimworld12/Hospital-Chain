@@ -126,7 +126,8 @@ def test_a_run_that_ended_at_the_round_limit_or_was_stopped_never_opens_the_weig
     nodes = chain
     a = nodes["hospital-a"]
     first = a.post("/round/start", json={"rounds": 5}).json()["run_id"]
-    wait_until(lambda: all(s.status()["run_state"] == "completed" for s in nodes.values()), 60, "the round limit")
+    wait_until(lambda: all(s.status()["run_state"] == "ended_without_consensus" for s in nodes.values()), 60,
+               "the round limit")
     for s in nodes.values():
         assert s.status()["converged_round"] is None
         assert model(s).json()["consensus"] is False
