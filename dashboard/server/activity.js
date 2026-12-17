@@ -63,11 +63,6 @@ function field(value) {
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
-// The raw log as CSV, with a header row.
-export function logCsv(rows) {
-  return [LOG_COLUMNS.join(","), ...rows.map((r) => LOG_COLUMNS.map((c) => field(r[c])).join(","))].join("\r\n") + "\r\n";
-}
-
 // Every row of the raw log (routine traffic included), newest first, as CSV text in chunks, so a long log is never
 // held in memory whole and never cut short: what Download log saves.
 export async function* logCsvChunks(pool, batch = LOG_BATCH) {
