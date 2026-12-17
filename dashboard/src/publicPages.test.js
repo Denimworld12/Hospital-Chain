@@ -75,20 +75,29 @@ before(async () => {
 
 after(() => server?.close());
 
-// Renders a component with every network API trapped; returns the markup and the APIs it reached for.
-function render(Component) {
+// the one request a public page may make: the join guide asking its own hub whether it has native downloads
+const INSTALL_INFO = "/api/install-info";
+
+// Renders a component with every network API trapped; returns the markup, the APIs it reached for, and the
+// allowed install-info GETs it made (answered with a request that never finishes, as an unreachable hub would).
+function render(Component, props = {}) {
   const calls = [];
+  const asked = [];
   const saved = Object.fromEntries(NETWORK.map((k) => [k, globalThis[k]]));
   for (const k of NETWORK) {
-    globalThis[k] = function trapped() {
+    globalThis[k] = function trapped(url, init) {
+      if (k === "fetch" && url === INSTALL_INFO && init === undefined) {
+        asked.push(url);
+        return new Promise(() => {});
+      }
       calls.push(k);
       throw new Error(`${k} called by a public page`);
     };
   }
   try {
-    return { html: renderToStaticMarkup(createElement(Component)), calls };
+    return { html: renderToStaticMarkup(createElement(Component, props)), calls, asked };
   } catch (err) {
-    return { html: "", calls, err };
+    return { html: "", calls, asked, err };
   } finally {
     Object.assign(globalThis, saved);
   }
@@ -131,11 +140,12 @@ test("an unknown public or demo path renders the not-found page, with no network
   }
 });
 
-test("a public guide page makes no network call, even from its effects", () => {
+test("a public guide page makes no network call, even from its effects, except the join guide's one question to its hub", () => {
   for (const [name, Page] of Object.entries(pages)) {
-    const { html, calls, err } = render(Page);
+    const { html, calls, asked, err } = render(Page);
     assert.ifError(err);
     assert.deepEqual(calls, [], name);
+    assert.deepEqual(asked, name === "join" ? [INSTALL_INFO] : [], name);
     assert.ok(html.length > 500, `${name} rendered`);
   }
 });
@@ -160,7 +170,58 @@ test("the join guide says the code goes only into the installer, never into a we
 
 test("the join guide lists the four steps in order", () => {
   const titles = [...render(pages.join).html.matchAll(/guide__step-title">([^<]+)</g)].map((m) => text(m[1]));
-  assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Docker and Tailscale", "Run the installer", "You're in"]);
+  assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Tailscale", "Run the installer", "You're in"]);
+});
+
+test("the join guide leads with Docker while the hub has not said it has native downloads, and keeps native underneath", () => {
+  const html = render(pages.join).html;
+  const systems = [...html.matchAll(/data-testid="join-os"><b>([^<]+)<\/b>/g)].map((m) => m[1]);
+  assert.deepEqual(systems, ["macOS:", "Linux:", "Windows:"]);
+  const t = text(html);
+  assert.match(t, /ends with install\.sh \| MEDCHAIN_HUB=… bash/);
+  assert.match(t, /ends with install\.ps1 \| iex/);
+  assert.match(t, /Docker Desktop/);
+  assert.match(t, /download of about 2 GB/);
+  assert.doesNotMatch(t, /That is all/);
+  const native = text(html.match(/data-testid="join-native">([\s\S]*?)<\/p>/)[1]);
+  assert.match(native, /If your organiser's release has native downloads/);
+  assert.match(native, /no Docker and no Python \(a download of 250 to 400 MB depending on your system\)/);
+  assert.match(native, /not code-signed yet/);
+  assert.match(native, /More info ?, then Run anyway/);
+  assert.match(native, /Firewall may ask/);
+  assert.ok(html.indexOf('data-testid="join-os"') < html.indexOf('data-testid="join-native"'), "Docker steps come first");
+});
+
+test("the join guide, once the hub says it has native downloads, leads with the native steps and keeps Docker underneath", async () => {
+  const { JoinGuideView } = await server.ssrLoadModule("/src/pages/JoinGuide.jsx");
+  const html = render(JoinGuideView, { native: true }).html;
+  const t = text(html);
+  assert.match(t, /ends with install-native\.sh \| MEDCHAIN_HUB=… bash/);
+  assert.match(t, /ends with install-native\.ps1 \| iex/);
+  assert.match(t, /You need no Docker and no Python/);
+  assert.match(t, /download of 250 to 400 MB depending on your system/);
+  assert.match(t, /not code-signed yet/);
+  assert.match(t, /More info ?, then Run anyway/);
+  assert.match(t, /needs an administrator's password/);
+  assert.doesNotMatch(t, /download of about 2 GB/);
+  const docker = text(html.match(/data-testid="join-docker">([\s\S]*?)<\/p>/)[1]);
+  assert.match(docker, /use Docker instead/);
+  assert.ok(html.indexOf('data-testid="join-os"') < html.indexOf('data-testid="join-docker"'), "native steps come first");
+  const off = text(render(JoinGuideView, { native: false }).html);
+  assert.match(off, /ends with install\.sh/);
+  assert.doesNotMatch(off, /You need no Docker and no Python/);
+});
+
+test("the Join codes page leads with Docker until the hub says its release carries native downloads", async () => {
+  const { InstallCommands } = await server.ssrLoadModule("/src/pages/JoinCodes.jsx");
+  const show = (native) => renderToStaticMarkup(createElement(InstallCommands, { install: { hub: "100.1.1.1:8100", version: "v1.2.0", native } }));
+  const off = show(false);
+  assert.match(off, /data-testid="install-docker-macos"/);
+  assert.match(off, /<details data-testid="native-later"><summary>Available once your hub&#x27;s release includes native downloads/);
+  assert.ok(off.indexOf("install-docker-macos") < off.indexOf("install-native.sh"), "Docker is the primary command");
+  const on = show(true);
+  assert.ok(on.indexOf("install-native.sh") < on.indexOf("install-docker-macos"), "native is the primary command");
+  assert.doesNotMatch(on, /native-later/);
 });
 
 test("both pages say what really leaves a hospital, and the limits of the privacy claim", () => {

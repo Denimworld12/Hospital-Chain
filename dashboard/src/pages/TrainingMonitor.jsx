@@ -63,7 +63,7 @@ export default function TrainingMonitor({ snapshot }) {
         </div>
         {nodes.length === 0 && (
           <p className="empty">
-            Waiting for hospital nodes to register... <Link to="/app/join-codes">Invite a hospital</Link> with a join code.
+            Waiting for hospital nodes to register... <Link to="/app/network/join-codes">Invite a hospital</Link> with a join code.
           </p>
         )}
       </div>

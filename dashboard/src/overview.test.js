@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attention, clock, configuredEngines, keyNumbers, nextAction, offerStartAnyway, onlineHospitals, runStateLabel,
+import { attention, clock, configuredEngines, nextAction, offerStartAnyway, onlineHospitals, runStateLabel,
   startReadiness } from "./overview.js";
 
 const node = (id, extra = {}) => ({
@@ -24,7 +24,7 @@ test("a fresh network: Start is disabled, and the next action is to invite the f
   assert.deepEqual(startReadiness(s), { ok: false, reason: "A run needs at least 2 hospitals online; none are online now." });
   const next = nextAction(s);
   assert.equal(next.kind, "invite-first");
-  assert.equal(next.to, "/app/join-codes");
+  assert.equal(next.to, "/app/network/join-codes");
   assert.deepEqual(attention(s), []);
 });
 
@@ -46,7 +46,9 @@ test("only the chain's alive hospitals count as online", () => {
   assert.equal(next.kind, "wait");
   assert.match(next.body, /^Hospital B is reconnecting \(connection lost 42 s ago\)\. /);
   assert.deepEqual(attention(s), [{ key: "down-hospital-b", text: "Hospital B is reconnecting (connection lost 42 s ago).",
-    to: "/app/nodes" }]);
+    to: "/app/network" }]);
+  // the members, and Remove, are on the Network tab this card sits on: no link away from it
+  assert.equal(next.to, undefined);
 });
 
 test("two online hospitals and no run: Start is ready and is the next action", () => {
@@ -94,21 +96,7 @@ test("attention lists a failed run, hospitals missing from it, refused proofs an
   assert.equal(attention(s)[2].text, "Hospital A's signed check-in was refused: unknown key");
   const lossy = snap({ nodes: [node("a"), node("b")], run: { run_id: "r-9", state: "running", total_rounds: 20 },
     comm: { round: 5, bytes_this_round: 10, failed_this_round: 2 } });
-  assert.deepEqual(attention(lossy), [{ key: "failed", text: "2 updates did not arrive in round 5.", to: "/app/communication" }]);
-});
-
-test("the key numbers: hospitals online, network loss, bytes this round, proofs verified", () => {
-  const s = snap({
-    nodes: [node("a"), node("b"), node("c", { status: "down" })],
-    network_loss: [{ round: 1, loss: 0.69 }, { round: 2, loss: 0.4812 }],
-    comm: { round: 2, bytes_this_round: 1234, failed_this_round: 0 },
-    proofs: [{ node_id: "hospital-a", status: "verified" }, { node_id: "hospital-b", status: "stale" }],
-  });
-  assert.deepEqual(Object.fromEntries(keyNumbers(s).map((k) => [k.key, k.value])),
-    { online: "2 / 3", loss: "0.481", bytes: "1,234", proofs: "1 / 2" });
-  // with no run going, the byte count is the last round's
-  assert.equal(keyNumbers(s).find((k) => k.key === "bytes").label, "Bytes, last round");
-  assert.deepEqual(keyNumbers(null).map((k) => k.value), ["0 / 0", "-", "0", "0 / 0"]);
+  assert.deepEqual(attention(lossy), [{ key: "failed", text: "2 updates did not arrive in round 5.", to: "/app/runs/communication" }]);
 });
 
 test("the engine for the next run is what the online hospitals are configured with, not the last run's", () => {
@@ -164,7 +152,7 @@ test("only a down hospital can be overridden: a running run or too few hospitals
 test("a run that ended without agreement says so, in attention and in the next action (RV-U7)", () => {
   const s = snap({ nodes: [node("a"), node("b")],
     run: { run_id: "r-4", state: "ended_without_consensus", total_rounds: 400, missing: [] } });
-  assert.deepEqual(attention(s), [{ key: "run", to: "/app/training",
+  assert.deepEqual(attention(s), [{ key: "run", to: "/app/runs",
     text: "Run r-4 ended without agreement: it used all 400 rounds and the hospitals still hold different models." }]);
   assert.match(nextAction(s).body, /^The last run, r-4, ended without agreement\. /);
   assert.equal(runStateLabel("ended_without_consensus"), "ended without agreement");
@@ -278,7 +266,7 @@ test("R15: a run waiting for a hospital that dropped says for whom, since when, 
   assert.equal(next.body, `Paused at round 186 since ${clock(1797500000)}; nothing is lost. It continues by itself when it `
     + `is back, and ends without agreement at ${clock(1797507200)} if not. To go on without it, remove it from the network, `
     + "or stop the run.");
-  assert.equal(next.to, "/app/nodes");
+  assert.equal(next.to, "/app/network");
   // a run with no open wait reads as before
   assert.equal(nextAction(snap({ nodes: [node("a"), node("c")],
     run: { run_id: "r-13", state: "running", total_rounds: 400, waiting: null } })).kind, "running");

@@ -48,6 +48,7 @@ Leeds General, which joined with a one-time join code. The run reached consensus
   - [How MedChain differs from Flower and NVIDIA FLARE](#how-medchain-differs-from-flower-and-nvidia-flare)
 - **Deploy and reference**
   - [Running on separate machines](#running-on-separate-machines)
+    - [Install a hospital natively (no Docker)](#install-a-hospital-natively-no-docker)
     - [The deployment: one file per laptop](#the-deployment-one-file-per-laptop)
     - [Provision one kit per hospital](#provision-one-kit-per-hospital)
     - [Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)
@@ -60,11 +61,13 @@ Leeds General, which joined with a one-time join code. The run reached consensus
 
 ## Quick start
 
-**1. Install what you need.** The installer checks for both and tells you if one is missing.
+**1. Install what you need.** The installer checks and tells you if something is missing.
 
-- **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows
-  or Mac, [Docker Engine](https://docs.docker.com/engine/install/) on Linux. Start it and
-  leave it running.
+- **Nothing else for MedChain itself** with the native installer: it downloads MedChain
+  for your computer (it brings its own Python; no Docker). With the Docker installer
+  instead, **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on
+  Windows or Mac, [Docker Engine](https://docs.docker.com/engine/install/) on Linux, started
+  and left running.
 - **Tailscale**, which connects the laptops to each other: [download it](https://tailscale.com/download),
   then log in.
   - **Windows or Mac:** click the Tailscale icon (system tray or menu bar), choose **Log
@@ -84,7 +87,24 @@ command fetches everything it needs. The same steps are on the dashboard's publi
    - **Windows:** Start menu, type `PowerShell`, press Enter.
    - **Mac:** open **Terminal**.
    - **Linux:** open your terminal.
-3. Paste the command and press Enter.
+3. Paste the command and press Enter. The dashboard shows one per system, for the release
+   the organiser's hub runs (`<release>` below):
+   - **macOS:**
+
+     ```sh
+     curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.sh | MEDCHAIN_HUB=100.x.y.z bash
+     ```
+
+   - **Linux:** the same command as macOS.
+   - **Windows:**
+
+     ```powershell
+     $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.ps1 | iex
+     ```
+
+   These native installers need a release whose GitHub release carries the native
+   bundles (see [Install a hospital natively](#install-a-hospital-natively-no-docker));
+   `v1.1.0` has none. **With Docker instead** (and for `v1.1.0`):
    - **Windows:**
 
      ```powershell
@@ -100,9 +120,11 @@ command fetches everything it needs. The same steps are on the dashboard's publi
      curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.sh | MEDCHAIN_HUB=100.x.y.z bash
      ```
 
-   It checks Docker, Tailscale, the hub and disk space, then starts the hospital.
+   It checks Tailscale, the hub and disk space (and Docker, for the Docker installer), then
+   starts the hospital.
 4. Type the hospital's name, then paste the join code.
-5. Wait until it says `Done`: about 5 minutes the first time (a 2 GB download). There is
+5. Wait until it says `Done`: a few minutes the first time (the native download is 250 to
+   400 MB depending on the system; the Docker image about 2 GB). There is
    nothing else to set up. If it ends with `Started, but not connected yet` instead (exit
    code 2), the hospital runs but the hub has not placed it: send the organiser the line
    after `The hospital says:`.
@@ -205,9 +227,11 @@ The same sequence (the starting hospitals, D joining, a middle hospital leaving,
 consensus, and each dashboard page following it) is an automated test against
 the live stack (`tests/integration/test_stack.py`).
 
-### Nodes: proof of origin
+### Signed check-ins: proof of origin
 
-The **NODES** page from the same run as the screenshot at the top. Each hospital's signed
+The signed check-ins (today the **SIGNED CHECK-INS** page on the Security tab; the screenshot is the older
+**NODES** page from the same run as the screenshot at the top, which also showed each computer's host facts:
+those are now the hospital's own business and not shown to the organiser). Each hospital's signed
 status message is checked against the key the directory has on record. Leeds General
 joined with a join code. The others were started by the compose stack, so they show what
 their containers see.
@@ -215,6 +239,10 @@ their containers see.
 ![Nodes page: four hospitals, each SIGNATURE VERIFIED with its key fingerprint, computer, operating system, uptime, round trip to neighbours and data rows](docs/screenshots/nodes.png)
 
 ### Topology
+
+The animated topology is now the read-only demo's home page (`/demo`). In the organiser console the
+**NETWORK** tab draws the same chain as a quiet training-order diagram: each hospital with its status in words,
+and a hospital that is not online, and the links to it, dashed orange.
 
 ![Network topology: three hospital nodes in a chain, all alive (gossip-baseline MVP dashboard)](docs/screenshots/topology.png)
 
@@ -274,6 +302,12 @@ assessment as a PDF. Below it, an ECG image upload is classified as normal,
 myocardial infarction or abnormal heartbeat.
 
 ## Requirements
+
+A **hospital's computer** that joins a network with the native installer needs only
+Tailscale: macOS 14+ on Apple Silicon or 13+ on Intel, Windows 10/11 on x64, or Linux with
+glibc 2.28+ on x64 or arm64, and about 3 GB free
+([Install a hospital natively](#install-a-hospital-natively-no-docker)). Running the whole
+stack, the organiser's hub, or a hospital with the Docker installer needs:
 
 - **Docker** with the **Docker Compose v2** plugin (`docker compose ...`).
   Everything else runs inside containers: Python 3.12 with CPU-only PyTorch for
@@ -421,11 +455,12 @@ landing page has no form: a hospital's join code goes only into the installer on
 computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens on its **NETWORK** tab at `/app/network`. The organiser console has five tabs: **Network**
-(`/app/network`, with the topology, nodes and join codes under it), **Runs** (`/app/runs`, the training monitor
+(`/app/network`: the members, their status, the training order, open invites and Remove, with the join codes
+under it), **Runs** (`/app/runs`, the training monitor
 and communication, and where a run is started, paused or stopped), **Models**, **Security** (`/app/security`, the
-audit log) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
+audit log and the signed check-ins) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
 bar at the bottom of the screen. Each page has its own address, so a reload or a bookmark comes back to it; an
-older address (`/app`, `/app/training`, `/app/nodes`, `/app/join-codes` and so on, or a bookmark from before
+older address (`/app`, `/app/training`, `/app/nodes`, `/app/topology`, `/app/join-codes` and so on, or a bookmark from before
 `/app`) is sent on to the page's new home, and an address that is no page shows a not-found page with the way
 back. The public pages (landing, sign-in and the two guides below) are only the UI's static
 files: they show no live data. Everything with data needs the admin's session: every
@@ -556,21 +591,26 @@ The password is stored as a bcrypt hash. The session is an httpOnly, SameSite=St
 cookie (12 hours; **LOG OUT** in the top bar ends it and goes back to the landing page), and Postgres keeps only its
 SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN CODES**
 (admin) creates and revokes the one-time codes hospitals enroll with (see
-[Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **NODES**
-shows each hospital's signed proof of origin.
+[Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **SIGNED CHECK-INS**
+(Security) shows each hospital's signed proof of origin.
 
-- The **OVERVIEW** says what the network is doing and the one thing to do next: invite the
+- The **NETWORK** tab says who is in, who is online and who is ready. An attention banner leads with
+  what needs attention, with **REMOVE...** for the first hospital that is not online and **GO TO RUNS**; a
+  next-step card says the one thing to do next: invite the
   first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is not
   online (with **START ANYWAY...** beside the wait),
-  start a run, or watch the run that is going. Under it are the four numbers that matter
-  (hospitals online, network training loss, bytes this round, proofs verified), the chain with
-  each hospital's status (Online, Reconnecting, Offline since HH:MM), the network loss chart, and
+  start a run, or watch the run that is going. Under it are three tiles (online now, ready to train, open
+  invites), the member table (each hospital's status in words: Online with when it was last heard,
+  Reconnecting, Offline since HH:MM, Joined but not connected yet, or Left or removed; its usable patient
+  count and its place in the training order; **REMOVE...** opens a dialog that names the neighbours that will
+  bridge, says the hospital keeps its data and needs a new invite to come back, and that the removal is
+  recorded under your name), the training-order diagram, and the open invites with **CANCEL**. The banner lists
   what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
-- The five tabs are **NETWORK** (**OVERVIEW**, **TOPOLOGY**, **NODES**, **JOIN CODES**), **RUNS**
+- The five tabs are **NETWORK** (**MEMBERS**, **JOIN CODES**), **RUNS**
   (**TRAINING MONITOR**, **COMMUNICATION**), **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
-  **SECURITY** (the audit log) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
-- **START A RUN** (in the bar under the navigation on **RUNS**, and on the Overview) opens
+  **SECURITY** (**AUDIT LOG**, **SIGNED CHECK-INS**) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
+- **START A RUN** (in the bar under the navigation on **RUNS**, and on the Network tab's next step) opens
   a dialog that shows the engine every hospital is configured with (`engine:` and `bits:` in
   `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
   node's config and restarting them) and the hospitals that will train, before anything starts.
@@ -589,7 +629,7 @@ shows each hospital's signed proof of origin.
   `engine: qgadmm`, watch the consensus panel ("disagreement between
   neighbours") collapse and the **CONSENSUS REACHED** pill fire, the network
   training loss fall, the communication counters fill with measured packet
-  sizes, and envelopes fly along the chain on each `/update`.
+  sizes, and (on the demo's topology) envelopes fly along the chain on each `/update`.
 - **TRAINING MONITOR** opens with the **consensus model** card: the run and
   round, the largest residual between neighbouring hospitals, the held-out
   ROC-AUC and accuracy (each hospital scores its copy on its own held-out
@@ -609,8 +649,8 @@ shows each hospital's signed proof of origin.
   the card says the run is "mixed" and shows no model.
 - **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
 
-The Overview on a fresh hub, and during a run, and the Start dialog. (These three were
-captured from the dashboard UI fed a sample snapshot, not from a live stack.)
+The Overview (the console's home before the Network tab replaced it) on a fresh hub, and during a run, and the
+Start dialog. (These three were captured from the dashboard UI fed a sample snapshot, not from a live stack.)
 
 ![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "A run needs at least 2 hospitals online; none are online now."](docs/screenshots/overview-empty.png)
 
@@ -805,7 +845,7 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
   single start/pause/resume request to one node in the chain, which floods it to the
   others (Stop goes to every alive node, so it gets past a dead one); it learns about each `/update` from the `updates_meta` rows the nodes
   report. Killing the dashboard does not affect a run (tested). It follows
-  membership from what the nodes write: the topology page draws the current chain
+  membership from what the nodes write: the Network tab's training order draws the current chain
   in order, the consensus panel shows only the current links and resets with each
   change, the network training loss averages over the members of each round's
   chain, and the communication page shows the current hospital and link count and
@@ -941,7 +981,7 @@ or VPN is down, its node crashed), this is exactly what happens:
    such a run, so the dashboard never publishes one.
 6. **While it waits, the organiser can:**
    - **Stop the run** (the bar's Stop). It goes to every hospital directly.
-   - **Remove the hospital** on Nodes (`POST /admin/members/{id}/remove`). The
+   - **Remove the hospital** on the Network tab (`POST /admin/members/{id}/remove`). The
      directory audits `member_removed` with who did it and issues a signed chain
      without that hospital. Its neighbours stop waiting for it as soon as they
      hold that document, and record `run_wait_ended` with `outcome: "removed"`.
@@ -1498,6 +1538,161 @@ the hub machine's Tailscale IP.
 is the guide for someone who has never used Docker: installing Docker Desktop and
 Tailscale, the kit, the preflight, the hotspot fallback and a troubleshooting table.
 
+### Install a hospital natively (no Docker)
+
+A hospital does not need Docker or Python. Each release can carry a **self-contained
+node bundle** per system, built by [`.github/workflows/bundles.yml`](.github/workflows/bundles.yml)
+from [`packaging/bundle/build_bundle.py`](packaging/bundle/build_bundle.py): CPython from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone) plus the
+node's exact wheels (hash-pinned per platform in `packaging/bundle/locks/`), the node's code,
+and the ECG and risk models. It runs only its own Python, isolated (`-I`) from any Python
+on the computer.
+
+| System | Release file | Download | Unpacked |
+| --- | --- | ---: | ---: |
+| macOS 14+, Apple Silicon | `medchain-node-<release>-macos-arm64.tar.gz` | 258 MB | 765 MB |
+| macOS 13+, Intel | `medchain-node-<release>-macos-x64.tar.gz` | 349 MB | 1076 MB |
+| Windows 10/11, x64 | `medchain-node-<release>-windows-x64.zip` | 351 MB | 873 MB |
+| Linux (glibc 2.28+), x64 | `medchain-node-<release>-linux-x64.tar.gz` (`.deb` 274 MB) | 384 MB | 1186 MB |
+| Linux (glibc 2.28+), arm64 | `medchain-node-<release>-linux-arm64.tar.gz` (`.deb` 222 MB) | 320 MB | 967 MB |
+
+All figures are from the CI build of pull request 49 (every workflow run writes each
+bundle's sizes to its summary). torch is the largest part of every bundle (260 MB unpacked
+on Apple Silicon, 513 MB on Intel macOS, 626 MB on Linux x64), then scipy, onnxruntime and
+scikit-learn. Compare the 2 GB node image. Intel Macs get torch 2.2.2, numpy 1.26.4 and
+onnxruntime 1.23.2, the last versions with Intel macOS wheels, and xgboost 3.0.5, the last
+whose OpenMP needs are met by the libomp scikit-learn ships; the unit tests pass on those
+versions too.
+
+**Release step:** the hub's Join codes page leads with the Docker command until the hub is
+told its release carries these files. When a release does (the bundles workflow uploaded them),
+flip `NATIVE_BUNDLES=1` in the hub's `.env` (with `INSTALLER_VERSION` set to that release); the
+page then leads with the native commands and keeps Docker underneath.
+
+**The installers** are `deploy/install/install-native.sh` (macOS and Linux) and
+`deploy/install/install-native.ps1` (Windows). They take the same steps and give the same
+answers as the Docker installers (`install.sh`, `install.ps1`), which stay as the
+alternative. Each one:
+
+1. checks Tailscale, the hub, disk space and the join code;
+2. downloads the release's bundle for this computer and `SHA256SUMS`, and refuses a
+   download that does not match;
+3. unpacks it into `~/MedChain/program/<release>/` (on Windows `%USERPROFILE%\MedChain\p\<release>\`, a short path
+   because Windows refuses long ones: it refuses with a message to set a shorter `MEDCHAIN_DIR` when
+   even that is too long and Windows long paths are off). It runs the new program's `version` first and keeps the
+   previous release until the new one is running; if the new one starts and then stops, it puts the hospital
+   back on the previous one and says so. A hospital this computer ran with the Docker installer is stopped
+   (`docker compose down` on its kit) before the native one starts, so the two never share a port and keys.
+   The Docker installers do not do the reverse: to switch back to Docker, first stop the native node and
+   remove its autostart (the **Uninstall** steps below, keeping `~/MedChain`), then run `install.sh` or
+   `install.ps1` again;
+4. enrolls with `medchain-node enroll`;
+5. starts the node in the background, so it starts again when you log in:
+   - macOS: a launchd agent, `~/Library/LaunchAgents/org.medchain.node.plist`;
+   - Linux: a systemd user service, `medchain-node.service`, or, with no user systemd,
+     a background process that says it will not restart;
+   - Windows: a hidden process, plus a shortcut in your own Startup folder;
+6. waits for the hub to place it, with the same exit codes (0 placed, 1 failed, 2 started
+   but not connected).
+
+Installing needs no administrator rights on any of them. On Windows, the first time the
+node listens, Windows Defender Firewall may ask whether to allow it; on a standard account
+allowing it needs an administrator's password, and without it the hub and the other
+hospitals cannot reach the computer. On a Mac with its firewall on, the first start may ask
+whether `python3` may accept incoming connections, and macOS 13 and later shows a
+"Background Items Added" notice for the launchd agent. A re-run keeps the keys and does not
+download a release that is already there. `MEDCHAIN_BUNDLE` points the installer at a
+bundle archive downloaded by hand (with `SHA256SUMS` beside it), or at an unpacked
+bundle folder, such as `/opt/medchain-node` from the `.deb`.
+
+Every bundle has the same commands. The installer prints them with their full path:
+
+```sh
+medchain-node logs --kit ~/MedChain -f      # watch
+medchain-node leave --kit ~/MedChain        # leave the chain at the next round boundary
+medchain-node health --kit ~/MedChain       # its /health on this computer
+medchain-node data validate FILE            # check a data export
+medchain-node --help                        # all of them (node/native.py)
+```
+
+To stop the node, use the service command the installer prints:
+`launchctl bootout gui/$(id -u)/org.medchain.node` on macOS,
+`systemctl --user stop medchain-node.service` on Linux, and
+`medchain-node stop --kit` elsewhere.
+
+**The bundles are not code-signed yet** (there are no signing credentials). With the
+install command, macOS and Windows show no warning: the installer downloads with `curl` or
+PowerShell, which do not mark files as coming from the internet. If you download a bundle
+in a browser and run it by hand:
+- **macOS** says it "cannot be opened because the developer cannot be verified".
+  Control-click (right-click) the program, choose **Open**, then **Open** again, or allow it
+  under System Settings > Privacy & Security > **Open Anyway**.
+- **Windows** SmartScreen says "Windows protected your PC". Click **More info**, then
+  **Run anyway**.
+
+On Windows, the first start may also ask whether Python may use the network: tick
+**Private networks** and Allow (a standard account needs an administrator for this).
+
+**Restarts.** launchd and systemd restart a node that crashes. Windows has no such
+supervisor: a crashed node stays down until the next sign-in (or until you run the
+installer again).
+
+**Uninstall.** There is no uninstall command yet. Stop the node (the command above), then
+remove, for your system:
+- macOS: `launchctl bootout gui/$(id -u)/org.medchain.node`, then delete
+  `~/Library/LaunchAgents/org.medchain.node.plist`;
+- Linux: `systemctl --user disable --now medchain-node.service`, then delete
+  `~/.config/systemd/user/medchain-node.service`; for the `.deb`, `sudo apt remove medchain-node`;
+- Windows: delete `MedChain hospital.lnk` from your Startup folder
+  (`shell:startup` in the Run box);
+- then the program: `~/MedChain/program` (Windows: `%USERPROFILE%\MedChain\p`).
+That keeps your hospital's keys and data in `~/MedChain`. Delete that folder as well to
+forget the hospital for good (ask the organiser to remove it from the network first).
+
+**No telemetry and no auto-update.** The node talks only to the hub and the hospitals of
+its network, as in Docker. A new release is installed by running the installer again.
+
+**Building and releasing.** `python packaging/bundle/build_bundle.py build --target
+macos-arm64 --version v1.2.0` builds one bundle on a machine of that system. `lock`
+regenerates the lock files with `uv` after `node/requirements.txt` changes.
+
+The workflow builds all five bundles, each on its own system, then smoke-tests each one
+on a fresh runner with no Python set up (`packaging/bundle/smoke_bundle.py`). The smoke
+test:
+- unpacks the bundle and runs it with only its own Python;
+- fails if it loads a shared library from outside itself or the OS. What "the OS" means
+  differs: on Linux anything under `/usr/lib` and `/lib`; on macOS the system folders;
+  on Windows the Windows folder, except that the Visual C++ runtime (`msvcp140`,
+  `vcruntime140`, `vcomp140`) must be the bundle's own copy (the build copies it from the
+  runner next to `python.exe`), and the Windows smoke runs with only the Windows folders
+  on `PATH`;
+- starts a local hub from the bundle and makes a join code;
+- runs `medchain-node enroll` and `start`;
+- requires `/health` (with the bundle's version) and the hub's placement;
+- installs and tests the `.deb` on Linux.
+
+It runs on release tags, on a manual run, and on pull requests that touch the packaging.
+**It publishes nothing by default**: the bundles and `SHA256SUMS` are the run's artifacts.
+Uploading them to an existing GitHub release needs a manual run with
+**upload_to_release** ticked.
+
+**What is proven, per system** (update this when a run changes it):
+
+| System | Built by CI | Smoke-tested by CI | Not proven |
+| --- | --- | --- | --- |
+| macOS arm64 | yes (runner `macos-15`) | yes | Gatekeeper, firewall and login-item prompts on a real Mac |
+| macOS Intel | yes (xgboost 3.0.5 against scikit-learn's libomp, checked at build time) | yes | the same, on an Intel Mac |
+| Windows x64 | yes | yes, with the foreign-DLL check and a minimal `PATH` | a clean PC without the VC++ redistributable and a standard-user account (firewall prompt) |
+| Linux x64, arm64 | yes | yes, including the `.deb` | distributions other than the runner's Ubuntu |
+
+Each system's smoke leg runs on its own target's bundle, so one broken target does not hide
+the others. Publishing also checks that the version looks like `v1.2.3`, that the run is
+the commit of that tag, and that both native installers default to that release.
+
+The build job has a clearly marked signing stub. It runs only when signing secrets exist,
+and it fails until real signing is written, so a run never ships bundles that look signed
+but are not.
+
 ### Windows step by step: Docker and Tailscale only
 
 These are the exact steps tested with the published `v1.1.0` on a clean Windows 11
@@ -1899,17 +2094,13 @@ enrolls). It refuses a message that does not verify, comes from a hospital with 
 on record or is a replay, and writes each refusal to the
 audit log (`proof_rejected`, at most once per hospital and reason every 5 minutes).
 Freshness is judged by arrival order (the boot id and sequence), not by the sender's
-clock, which on a laptop's Docker VM drifts after sleep; the page shows the clock skew
-when it exceeds a minute. A caller without that hospital's observer token (or the
+clock, which on a laptop's Docker VM drifts after sleep. A caller without that hospital's observer token (or the
 network's, on the single-machine stack, for a hospital that has no token of its own) is refused before any of this and only logged, so it cannot mark someone
-else's hospital rejected. The dashboard's **Nodes** page shows each hospital's facts
+else's hospital rejected. The dashboard's **Signed check-ins** page (Security tab) shows each hospital's check-in
 with a **Signature verified** badge and the key's fingerprint, or **Rejected** with the
-reason. This is in addition to the Start/Pause controls. One limit: the host's uptime
-counts from the boot time the install script saw, so after a reboot, run the installer
-again to refresh it. Another: a hospital started from a kit (such as the organiser's own)
-had no install script to read the laptop's facts, so it shows what its container sees,
-the container's hostname and the Docker VM's Linux. The round-trip times and data rows
-are always live.
+reason. This is in addition to the Start/Pause controls. Each signed message also carries the
+hospital's host facts (computer name, operating system, uptime) and its round-trip times; the organiser console
+no longer shows them, as they are the hospital's own business.
 
 ### Prove it
 
@@ -1995,6 +2186,9 @@ docs/screenshots/    models/        scripts/       Makefile
   `make node-native` run the multi-laptop deployment in `deploy/`
   ([`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md)). `make demo-hub` runs the public,
   read-only demo hub (`deploy/demo-hub.yml`, see [The demo hub](#the-demo-hub)).
+- `packaging/bundle/` builds and smoke-tests the self-contained native node bundles
+  ([Install a hospital natively](#install-a-hospital-natively-no-docker)); `node/native.py`
+  is their `medchain-node` command, and `deploy/install/install-native.*` install them.
 - `observer/` is the telemetry ingest service (`python -m observer`, same image).
 - `directory/` is the membership directory (`python -m directory`, same image as
   the nodes). `scripts/pki.py` issues the CA, certificates, signing keys and
@@ -2052,7 +2246,11 @@ with its drop-oldest queue and local `audit.db` (`test_observer.py`) and the
 preflight's direct/relayed classification (`test_preflight.py`). It also covers the risk-assessment
 endpoints, the address overrides, the provisioning kits and three nodes as
 separate OS processes on the host's network address, checked by
-`scripts/verify_multihost.py`. `dashboard/server/snapshot.test.js` covers the
+`scripts/verify_multihost.py`. The native bundles' `medchain-node`, their installers (against a
+stand-in bundle) and the build's locks and workflow promises are covered by `test_native.py`
+(including the whole enroll, start, `/health`, placement and stop path through a real
+directory), `test_install_native_sh.py`, `test_install_native_ps1.py` and
+`test_bundle_build.py`. `dashboard/server/snapshot.test.js` covers the
 dashboard's topology, consensus, network loss and communication numbers across a
 join and a leave, and `model.test.js` the consensus model card. `replay.test.js` and `demo-hub.test.js` cover the
 demo hub: the recording's patches round-trip, its frames drop host facts, the shipped one is a real run

@@ -1,0 +1,235 @@
+name: Node bundles
+
+# Self-contained node bundles, so a hospital installs MedChain natively, with no Docker and no Python on its
+# computer (packaging/bundle/build_bundle.py; the installers deploy/install/install-native.sh and .ps1):
+#
+#   medchain-node-<version>-macos-arm64.tar.gz    macOS 14+ on Apple Silicon
+#   medchain-node-<version>-macos-x64.tar.gz      macOS 13+ on Intel
+#   medchain-node-<version>-windows-x64.zip       Windows 10/11 on x64
+#   medchain-node-<version>-linux-x64.tar.gz      Linux with glibc 2.28+ on x64 (and medchain-node_<v>_amd64.deb)
+#   medchain-node-<version>-linux-arm64.tar.gz    Linux with glibc 2.28+ on arm64 (and medchain-node_<v>_arm64.deb)
+#   SHA256SUMS
+#
+# Each bundle is built on its own OS and architecture, then smoke-tested on a fresh runner of that OS with no
+# Python set up: unpacked, run with only its own Python, it must load no library from outside itself, enroll
+# with a join code against a local hub, answer /health and be placed (packaging/bundle/smoke_bundle.py).
+#
+# NOTHING IS PUBLISHED by default. A release tag (v*) or a manual run (Actions > Node bundles > Run workflow)
+# builds, tests and keeps the files as this run's artifacts only. Uploading them to the GitHub release of that
+# tag happens only on a manual run with "upload_to_release" ticked (default off), and only to a release someone
+# already created. The bundles are NOT code-signed (no signing credentials exist yet): see the signing stub
+# below and the README's "Install a hospital" section for what a user sees. The container image
+# (.github/workflows/image.yml) is built and published separately, as before.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "the release these bundles are, e.g. v1.2.0"
+        required: true
+        default: v1.2.0
+      upload_to_release:
+        description: "upload the bundles and SHA256SUMS to the existing GitHub release of that tag (publishes them)"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - packaging/**
+      - node/**
+      - directory/**
+      - scripts/pki.py
+      - scripts/preflight.py
+      - deploy/node.yml
+      - .github/workflows/bundles.yml
+
+env:
+  VERSION: ${{ github.event.inputs.version || (github.ref_type == 'tag' && github.ref_name) || format('v0.0.0-pr{0}', github.event.pull_request.number) }}
+
+permissions:
+  contents: read
+
+jobs:
+  # a bundle is published only as the release it says it is: a well-formed version, built from that release's tag,
+  # whose installers download that same release
+  check:
+    name: check the version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the version, its tag and the installers agree
+        env:
+          EVENT: ${{ github.event_name }}
+          UPLOAD: ${{ github.event.inputs.upload_to_release }}
+        shell: bash
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          if [ "$EVENT" = workflow_dispatch ]; then
+            [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the version '$VERSION' must look like v1.2.3"
+          fi
+          if [ "$UPLOAD" = true ]; then
+            tag_commit=$(git rev-parse "refs/tags/$VERSION^{commit}" 2>/dev/null) || fail "there is no tag $VERSION: create the release and its tag first"
+            [ "$tag_commit" = "$GITHUB_SHA" ] || fail "tag $VERSION is commit $tag_commit but this run built $GITHUB_SHA: run the workflow from the tag"
+            sh_version=$(sed -n 's/^INSTALLER_VERSION=//p' deploy/install/install-native.sh)
+            ps1_version=$(sed -n 's/^ *\$InstallerVersion = "\(.*\)"$/\1/p' deploy/install/install-native.ps1)
+            [ "$sh_version" = "${VERSION#v}" ] || fail "install-native.sh installs $sh_version by default, not ${VERSION#v}"
+            [ "$ps1_version" = "${VERSION#v}" ] || fail "install-native.ps1 installs $ps1_version by default, not ${VERSION#v}"
+          fi
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, os: macos, runner: macos-15 }
+          - { target: macos-x64, os: macos, runner: macos-15-intel }
+          - { target: windows-x64, os: windows, runner: windows-2022 }
+          - { target: linux-x64, os: linux, runner: ubuntu-24.04 }
+          - { target: linux-arm64, os: linux, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      # true only when the signing credentials for this OS exist as repository secrets (none do yet)
+      SIGNING_CONFIGURED: ${{ (matrix.os == 'macos' && secrets.MACOS_SIGNING_CERTIFICATE_P12 != '') || (matrix.os == 'windows' && secrets.WINDOWS_SIGNING_CERTIFICATE_PFX != '') }}
+    steps:
+      - uses: actions/checkout@v4
+      # the build script needs any Python 3.10+ (standard library only); the bundle brings its own
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # ---- SIGNING STUB: activates only when signing secrets exist; it does not sign anything yet. --------------
+      # macOS: codesign every Mach-O in the bundle with a Developer ID (hardened runtime), then notarize and staple
+      # (secrets MACOS_SIGNING_CERTIFICATE_P12, its password, and an App Store Connect API key). Windows: Authenticode
+      # -sign python.exe, pythonw.exe and every .dll/.pyd (WINDOWS_SIGNING_CERTIFICATE_PFX and its password). It must
+      # run inside build_bundle.py, after the wheels are installed and before the archive is made. Until that exists
+      # this step fails, so a run with credentials never ships bundles that look signed but are not.
+      - name: sign the bundle (stub; only when signing secrets exist)
+        if: env.SIGNING_CONFIGURED == 'true'
+        shell: bash
+        run: |
+          echo "::error::signing secrets are set for ${{ matrix.os }}, but bundle signing is not implemented yet (see the comment above this step in .github/workflows/bundles.yml)"
+          exit 1
+      - name: build
+        shell: bash
+        run: python packaging/bundle/build_bundle.py build --target ${{ matrix.target }} --version "$VERSION" --out dist ${{ matrix.os == 'linux' && '--deb' || '' }}
+      - name: size
+        shell: bash
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json
+          r = json.load(open(glob.glob("dist/*.sizes.json")[0]))
+          print(f"### {r['target']}: {r['unpacked_mb']} MB unpacked")
+          for name, a in r["artifacts"].items():
+              print(f"- `{name}`: {a['mb']} MB")
+          print("- largest packages (MB): " + ", ".join(f"{k} {v}" for k, v in r["largest_packages_mb"].items()))
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    name: smoke ${{ matrix.target }} (clean runner, its own Python only)
+    # each leg runs on its own target's bundle: a target that failed to build fails only its own leg
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, os: macos, runner: macos-15 }
+          - { target: macos-x64, os: macos, runner: macos-15-intel }
+          - { target: windows-x64, os: windows, runner: windows-2022 }
+          - { target: linux-x64, os: linux, runner: ubuntu-24.04 }
+          - { target: linux-arm64, os: linux, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      # the repository only for the smoke script and the demo data slices the local hub hands out; no setup-python
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: dist
+      - name: unpack and smoke-test (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "dist/medchain-node-$env:VERSION-${{ matrix.target }}.zip" -DestinationPath "$env:RUNNER_TEMP/b"
+          $bundle = Join-Path $env:RUNNER_TEMP "b/medchain-node"
+          # only the operating system's folders: the bundle must not lean on anything else on the runner's PATH
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          & "$bundle/runtime/python.exe" -I packaging/bundle/smoke_bundle.py --bundle $bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: unpack and smoke-test (macOS, Linux)
+        if: matrix.os != 'windows'
+        run: |
+          mkdir -p "$RUNNER_TEMP/b"
+          tar -xzf "dist/medchain-node-$VERSION-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/b"
+          # no PATH, no PYTHON* variables: only what the bundle brings
+          env -i HOME="$HOME" PATH=/usr/bin:/bin "$RUNNER_TEMP/b/medchain-node/runtime/bin/python3" -I \
+            packaging/bundle/smoke_bundle.py --bundle "$RUNNER_TEMP/b/medchain-node"
+      - name: install the .deb and smoke-test it (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get install -y ./dist/medchain-node_*.deb
+          medchain-node version
+          env -i HOME="$HOME" PATH=/usr/bin:/bin /opt/medchain-node/runtime/bin/python3 -I \
+            packaging/bundle/smoke_bundle.py --bundle /opt/medchain-node
+
+  checksums:
+    name: SHA256SUMS and sizes
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum medchain-node-*.tar.gz medchain-node-*.zip medchain-node_*.deb > SHA256SUMS
+          cat SHA256SUMS
+          { echo '### Bundle sizes'; echo; echo '| file | MB |'; echo '| --- | ---: |'
+            for f in medchain-node-*.tar.gz medchain-node-*.zip medchain-node_*.deb; do
+              echo "| \`$f\` | $(du -m "$f" | cut -f1) |"; done; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medchain-node-${{ env.VERSION }}
+          path: |
+            dist/medchain-node-*
+            dist/medchain-node_*
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  # Publishing: only on a manual run with upload_to_release ticked, to a release that already exists.
+  release:
+    name: upload to the GitHub release (manual opt-in)
+    needs: checksums
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.upload_to_release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: medchain-node-${{ env.VERSION }}
+          path: dist
+      - name: upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null ||
+            { echo "::error::no GitHub release $VERSION: create it first (this workflow never creates one)"; exit 1; }
+          gh release upload "$VERSION" dist/medchain-node-*.tar.gz dist/medchain-node-*.zip dist/medchain-node_*.deb \
+            dist/SHA256SUMS --repo "$GITHUB_REPOSITORY"
