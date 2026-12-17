@@ -805,7 +805,8 @@ it is not once hospitals run on separate machines. So:
   hospitals running different models never mix weights.
 - **A signed packet is still checked**, since a member can be buggy or hostile.
   An `/update` body longer than the engine's largest packet is refused unread
-  (`413`). A packet of another bit width, with a range above the per-round cap,
+  (`413`). A packet for a round far beyond the node's current one is dropped
+  unbuffered. A packet of another bit width, with a range above the per-round cap,
   or with non-finite values is refused before it is buffered (`400`). A packet
   or snapshot that would not leave finite, bounded values is dropped and
   resynced.
