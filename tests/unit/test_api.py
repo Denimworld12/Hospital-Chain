@@ -53,8 +53,18 @@ def post_update(client, body, sender="peer", checksum=None, run="run-x", rnd=1, 
     )
 
 
+def test_health_reports_the_image_version(tmp_path, monkeypatch):
+    """A published image bakes IMAGE_VERSION in; /health says which release a remote node runs."""
+    monkeypatch.setenv("IMAGE_VERSION", "v9.9.9")
+    cfg = tmp_path / "node.yaml"
+    cfg.write_text(f"node_id: versioned\nport: 18998\ndata_slice: {ROOT / 'data/slices/hospital-a.csv'}\n"
+                   f"shared_secret: {SECRET}\nneighbours: []\n")
+    with TestClient(create_app(load_config(cfg), database=NullDatabase())) as c:
+        assert c.get("/health").json() == {"status": "ok", "node_id": "versioned", "image_version": "v9.9.9"}
+
+
 def test_health_and_status(client):
-    assert client.get("/health").json() == {"status": "ok", "node_id": "test-node"}
+    assert client.get("/health").json() == {"status": "ok", "node_id": "test-node", "image_version": "dev"}
     s = client.get("/status").json()
     assert s["engine"] == "naive gossip baseline"
     assert s["patients"] == 303 and s["run_state"] == "idle"

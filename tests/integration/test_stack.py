@@ -193,7 +193,9 @@ def test_health_and_registration():
     chain = current_chain()
     assert chain == sorted(NODES), "no run in progress: the directory keeps its configured order"
     for node_id in NODES:
-        assert get(f"{node_url(node_id)}/health").json() == {"status": "ok", "node_id": node_id}
+        health = get(f"{node_url(node_id)}/health").json()
+        assert {k: health[k] for k in ("status", "node_id")} == {"status": "ok", "node_id": node_id}
+        assert health["image_version"], "the image's version (dev for this local build)"
         s = status(node_id)
         assert s["engine"] == LABEL and s["engine_name"] == ENGINE
         assert s["tls"] and s["signed_updates"] and s["in_chain"]

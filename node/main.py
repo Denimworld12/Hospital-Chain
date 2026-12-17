@@ -298,7 +298,8 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "node_id": cfg.node_id}
+        # the image's version (IMAGE_VERSION, "dev" for a local build): which release a remote node runs
+        return {"status": "ok", "node_id": cfg.node_id, "image_version": cfg.image_version}
 
     @app.get("/status")
     async def status():
