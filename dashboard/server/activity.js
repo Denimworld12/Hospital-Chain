@@ -28,7 +28,7 @@ export const REPEATING_EVENTS = [
 ];
 
 export const ACTIVITY_ROWS = 60;
-export const LOG_ROWS = 5000;
+export const LOG_BATCH = 5000;
 
 export const ACTIVITY_SQL = `
   SELECT MAX(id)::bigint AS id, MAX(ts) AS ts, MIN(ts) AS first_ts, event, run_id, sender, receiver,
@@ -51,16 +51,6 @@ export async function activityRows(pool, limit = ACTIVITY_ROWS) {
   return rows.map((r) => ({ ...r, id: Number(r.id) }));
 }
 
-// The raw log, every row (routine traffic included), newest first: what Download log saves.
-export async function logRows(pool, limit = LOG_ROWS) {
-  const { rows } = await pool.query(
-    `SELECT id, ts, node_id, event, run_id, round, sender, receiver, payload_bytes, checksum, detail
-       FROM audit_logs ORDER BY id DESC LIMIT $1`,
-    [limit],
-  );
-  return rows;
-}
-
 export const LOG_COLUMNS = ["id", "ts", "node_id", "event", "run_id", "round", "sender", "receiver", "payload_bytes",
   "checksum", "detail"];
 
@@ -76,4 +66,22 @@ function field(value) {
 // The raw log as CSV, with a header row.
 export function logCsv(rows) {
   return [LOG_COLUMNS.join(","), ...rows.map((r) => LOG_COLUMNS.map((c) => field(r[c])).join(","))].join("\r\n") + "\r\n";
+}
+
+// Every row of the raw log (routine traffic included), newest first, as CSV text in chunks, so a long log is never
+// held in memory whole and never cut short: what Download log saves.
+export async function* logCsvChunks(pool, batch = LOG_BATCH) {
+  yield LOG_COLUMNS.join(",") + "\r\n";
+  let before = null;
+  for (;;) {
+    const { rows } = await pool.query(
+      `SELECT id, ts, node_id, event, run_id, round, sender, receiver, payload_bytes, checksum, detail
+         FROM audit_logs WHERE ($1::bigint IS NULL OR id < $1) ORDER BY id DESC LIMIT $2`,
+      [before, batch],
+    );
+    if (!rows.length) return;
+    yield rows.map((r) => LOG_COLUMNS.map((c) => field(r[c])).join(",") + "\r\n").join("");
+    if (rows.length < batch) return;
+    before = rows[rows.length - 1].id;
+  }
 }

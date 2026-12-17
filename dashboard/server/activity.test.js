@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ACTIVITY_SQL, activityRows, logCsv, NETWORK_EVENTS, REPEATING_EVENTS, ROUTINE_EVENTS } from "./activity.js";
+import { ACTIVITY_SQL, activityRows, logCsvChunks, NETWORK_EVENTS, REPEATING_EVENTS, ROUTINE_EVENTS } from "./activity.js";
 import { DEFAULTS, hubSettings } from "./settings.js";
 
 test("activity leaves routine traffic out, keeps a tampered update, and groups one fact into one entry", async () => {
@@ -27,17 +27,19 @@ test("activity leaves routine traffic out, keeps a tampered update, and groups o
   assert.match(sql, /ORDER BY MAX\(id\) DESC/);
 });
 
-test("the raw log downloads as CSV a spreadsheet opens safely", () => {
-  const csv = logCsv([
-    { id: 2, ts: new Date("2026-12-17T10:52:00Z"), node_id: "hospital-a", event: "update_rejected", run_id: "run-1",
-      round: 4, sender: "=HYPERLINK(\"x\")", receiver: "hospital-a", payload_bytes: null, checksum: null,
-      detail: { reason: "bad, \"signature\"" } },
-  ]);
-  const [head, row, end] = csv.split("\r\n");
-  assert.equal(head, "id,ts,node_id,event,run_id,round,sender,receiver,payload_bytes,checksum,detail");
-  assert.equal(row, '2,2026-12-17T10:52:00.000Z,hospital-a,update_rejected,run-1,4,"\'=HYPERLINK(""x"")",'
+test("the raw log downloads whole, in pages, as CSV a spreadsheet opens safely", async () => {
+  const all = [5, 4, 3, 2, 1].map((id) => ({ id, ts: new Date("2026-12-17T10:52:00Z"), node_id: "hospital-a",
+    event: "update_rejected", run_id: "run-1", round: id, sender: id === 5 ? "=HYPERLINK(\"x\")" : "s",
+    receiver: "hospital-a", payload_bytes: null, checksum: null, detail: id === 5 ? { reason: "bad, \"signature\"" } : {} }));
+  const pool = { query: async (_sql, [before, limit]) => ({ rows: all.filter((r) => before == null || r.id < before).slice(0, limit) }) };
+  let csv = "";
+  for await (const chunk of logCsvChunks(pool, 2)) csv += chunk;
+  const lines = csv.split("\r\n");
+  assert.equal(lines[0], "id,ts,node_id,event,run_id,round,sender,receiver,payload_bytes,checksum,detail");
+  assert.deepEqual(lines.slice(1, 6).map((l) => l.split(",")[0]), ["5", "4", "3", "2", "1"]);
+  assert.equal(lines[1], '5,2026-12-17T10:52:00.000Z,hospital-a,update_rejected,run-1,5,"\'=HYPERLINK(""x"")",'
     + 'hospital-a,,,"{""reason"":""bad, \\""signature\\""""}"');
-  assert.equal(end, "");
+  assert.equal(lines[6], "");
 });
 
 test("settings are the hub's own, as installed, with the code's defaults when unset", () => {
