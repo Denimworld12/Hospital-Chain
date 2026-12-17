@@ -52,11 +52,11 @@ export function WaveDivider({ fill = "var(--color-pure-white)", flip = false }) 
   );
 }
 
-export function SectionHeading({ title, tagline, eyebrow }) {
+export function SectionHeading({ title, tagline, eyebrow, as: Tag = "h2" }) {
   return (
     <header className="section-heading">
       {eyebrow && <Eyebrow>{eyebrow}</Eyebrow>}
-      <h2 className="heading">{title}</h2>
+      <Tag className="heading">{title}</Tag>
       {tagline && <p className="script">{tagline}</p>}
     </header>
   );

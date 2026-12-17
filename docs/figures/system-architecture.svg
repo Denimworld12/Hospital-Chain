@@ -29,7 +29,7 @@
 <use href="#i-server" x="55" y="33" width="22" height="22" style="color:#ffffff"/>
 <text x="86.0" y="51.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#ffffff" font-weight="bold">ORGANISER HUB</text>
 <rect x="274" y="31" width="153" height="26" fill="#ffffff"/>
-<text x="280.8" y="51.0" font-family="Helvetica, Arial, sans-serif" font-size="21" fill="#34506e" font-style="italic">no patient data</text>
+<text x="280.8" y="51.0" font-family="Helvetica, Arial, sans-serif" font-size="21" fill="#34506e" font-style="italic">trains nothing</text>
 <circle cx="111.2" cy="122" r="44" fill="#ffffff" stroke="#34506e" stroke-width="2.2"/>
 <use href="#i-monitor" x="84.25" y="95" width="54" height="54" style="color:#34506e"/>
 <text x="111.2" y="204.0" font-family="Helvetica, Arial, sans-serif" font-size="24" fill="#1d2733" font-weight="bold" text-anchor="middle">Dashboard</text>
@@ -136,8 +136,8 @@
 <text x="566.0" y="820.0" font-family="Helvetica, Arial, sans-serif" font-size="19" fill="#4a5868">θ̂ = last snapshot the neighbour holds</text>
 <use href="#i-key" x="60" y="836" width="22" height="22" style="color:#1f6f5f"/>
 <text x="90.0" y="853.0" font-family="Helvetica, Arial, sans-serif" font-size="19" fill="#1d2733"><tspan font-weight="bold">+ signed headers:</tspan> Ed25519 signature, run, round, sender, receiver, seq, epoch, …</text>
-<text x="60.0" y="879.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#b23a30" font-weight="bold">No patient data and no raw weights leave the hospital, only (b, R, q).</text>
+<text x="60.0" y="879.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#b23a30" font-weight="bold">An update carries no patient data and no raw weights, only (b, R, q).</text>
 <rect x="236.0" y="920" width="54" height="30" rx="6" fill="#fbf3f2" stroke="#b23a30" stroke-width="2.2" stroke-dasharray="8 5"/>
 <use href="#i-lock" x="304.0" y="920" width="30" height="30" style="color:#b23a30"/>
-<text x="344.0" y="944.5" font-family="Helvetica, Arial, sans-serif" font-size="24" fill="#b23a30" font-weight="bold">Patient data never leaves its hospital</text>
+<text x="344.0" y="944.5" font-family="Helvetica, Arial, sans-serif" font-size="24" fill="#b23a30" font-weight="bold">Training never sends patient rows</text>
 </svg>

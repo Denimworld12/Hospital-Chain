@@ -1348,3 +1348,11 @@ a.pill {
 .guide code {
   white-space: nowrap;
 }
+
+.guide__limits {
+  margin-bottom: var(--spacing-32);
+}
+
+.guide__limits p:last-child {
+  margin-bottom: 0;
+}

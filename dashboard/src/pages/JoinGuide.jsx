@@ -1,4 +1,5 @@
 import PublicPage from "../components/PublicPage.jsx";
+import { DisclosureCards, PrivacyLimits } from "../components/Disclosure.jsx";
 import { SectionHeading } from "../components/ui.jsx";
 import { Link } from "../router.js";
 import { HOW_IT_WORKS, JOIN, SIGN_IN } from "../routes.js";
@@ -12,11 +13,11 @@ export default function JoinGuide() {
     <PublicPage path={JOIN} testId="join-guide">
       <section className="section">
         <div className="page guide">
-          <SectionHeading eyebrow="For hospitals" title="Join a network as a hospital"
-            tagline="your patients stay on your computer" />
+          <SectionHeading as="h1" eyebrow="For hospitals" title="Join a network as a hospital"
+            tagline="training stays on your computer" />
           <p className="guide__lead">
-            About 10 minutes, plus a 2 GB download the first time. Everything runs on your own computer: it makes
-            its own keys, and they never leave it.
+            About 10 minutes, plus a 2 GB download the first time (keep about 5 GB free). Everything runs on your
+            own computer: it makes its own keys, and the private halves never leave it.
           </p>
           <ol className="guide__steps">
             <li className="card guide__step" data-testid="join-step">
@@ -28,6 +29,10 @@ export default function JoinGuide() {
               <p>
                 The code works once, and only for a while (4 hours unless your organiser chose otherwise); five
                 wrong tries cancel it.
+              </p>
+              <p>
+                In this research release the installer also fetches your hospital&apos;s data from the
+                organiser&apos;s hub: a slice of the public UCI heart-disease dataset.
               </p>
               <p className="guide__callout" data-testid="code-stays-local">
                 You type the join code only into the installer on your own computer. This website never asks for
@@ -67,13 +72,13 @@ export default function JoinGuide() {
               <h3 className="guide__step-title">You&apos;re in</h3>
               <p>
                 Your organiser sees your computer on their dashboard within a minute. If a run is going, your
-                hospital joins the end of the chain a few rounds later and trains with the others from there. Keep the computer plugged in and awake, with Docker and Tailscale
-                running.
+                hospital joins the end of the chain a few rounds later and trains with the others from there.
+                Keep the computer plugged in and awake, with Docker and Tailscale running.
               </p>
               <p>
                 At <b>Done</b> the installer prints three commands: <b>Watch it</b>, <b>Leave</b> and <b>Stop</b>.
                 Keep them. <b>Leave</b> takes your hospital out of the chain at the next round boundary, and your
-                two neighbours join up behind you.
+                neighbours join up behind you.
               </p>
             </li>
           </ol>
@@ -82,24 +87,8 @@ export default function JoinGuide() {
       <section className="section section--white">
         <div className="page guide">
           <SectionHeading eyebrow="Your data" title="What leaves your computer" />
-          <div className="guide__cards">
-            <article className="card guide__card">
-              <h3 className="guide__step-title">Leaves</h3>
-              <ul>
-                <li>Signed model updates, to your two neighbours in the chain only.</li>
-                <li>Heartbeats and training numbers (loss, bytes sent) for the organiser&apos;s dashboard.</li>
-                <li>A signed proof of where your node runs: hostname, OS, uptime.</li>
-              </ul>
-            </article>
-            <article className="card guide__card">
-              <h3 className="guide__step-title">Stays</h3>
-              <ul>
-                <li>Your patient records: training reads them on your computer only.</li>
-                <li>Your private keys, made on your computer when you join.</li>
-                <li>The files in the installer&apos;s MedChain folder. Don&apos;t share that folder.</li>
-              </ul>
-            </article>
-          </div>
+          <DisclosureCards />
+          <PrivacyLimits />
           <p className="guide__lead">
             Code expired? Ask your organiser for a new join code and run the same command again. If the installer
             says the organiser removed this computer, delete its MedChain folder first.

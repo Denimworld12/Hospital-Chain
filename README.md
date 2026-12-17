@@ -73,8 +73,8 @@ Leeds General, which joined with a one-time join code. The run reached consensus
 
 **2. Join a network** (a hospital's laptop). There is nothing to download or unzip: the
 command fetches everything it needs. The same steps are on the dashboard's public
-[**Join as a hospital** page](docs/screenshots/join.png) (`/join`, e.g.
-<http://localhost:8080/join>), for the organiser to show or send to a hospital.
+**Join as a hospital** page (`/join`, e.g. <http://localhost:8080/join>;
+[screenshot](docs/screenshots/join.png)), for the organiser to show or send to a hospital.
 
 1. Ask the organiser for a **join code** and the **command** shown under it on their
    dashboard. Their hub address is already filled in.
@@ -390,12 +390,15 @@ sign-in page first and back to that page after.
 
 Two more public pages explain MedChain to anyone, with no account: **How it works**
 (`/how-it-works`: the four steps, the [architecture and round-flow figures](#how-it-fits-together),
-and what leaves a hospital, who decides membership and what the organiser can't do) and
-**Join as a hospital** (`/join`: the quick start's four steps for a hospital, and what leaves
-its computer). They are static too, and have no form: the join code is typed only into the
-installer on the hospital's own computer, never into a web page.
+who decides membership, and what the organiser can and can't do) and **Join as a hospital**
+(`/join`: a hospital's four steps to join). Both list everything that leaves a hospital's
+computer (updates, telemetry, the signed proof of origin, and the model's weights and scores
+when the dashboard asks), with the [privacy limits](#honest-accounting) below and the fact that
+in this release the hub hands each hospital its slice of the public UCI data. They are static
+too, and have no form: the join code is typed only into the installer on the hospital's own
+computer, never into a web page.
 
-![The public How it works page: train together, data stays home, in four steps](docs/screenshots/how-it-works.png)
+![The public How it works page: train together, share updates not rows, in four steps](docs/screenshots/how-it-works.png)
 
 ![The public Join as a hospital page: get invited, install Docker and Tailscale, run the installer, you're in; then what leaves your computer and what stays](docs/screenshots/join.png)
 
@@ -551,7 +554,7 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
 ## How it fits together
 
 <p align="center">
-  <img src="docs/figures/system-architecture.svg" alt="MedChain at a glance: an organiser hub (dashboard, observer and database, directory, certificate authority) holds no patient data; hospitals in a chain train on their own data and send only signed 12-byte Q-GADMM updates (b, R, q) to their neighbours over Tailscale; a new hospital joins with a join code" width="760">
+  <img src="docs/figures/system-architecture.svg" alt="MedChain at a glance: an organiser hub (dashboard, observer and database, directory, certificate authority) that trains nothing; hospitals in a chain train on their own data and send only signed 12-byte Q-GADMM updates (b, R, q) to their neighbours over Tailscale; a new hospital joins with a join code" width="760">
 </p>
 
 <p align="center">
