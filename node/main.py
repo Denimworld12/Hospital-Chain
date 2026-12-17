@@ -471,7 +471,9 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         auc = None
         if len(set(y.tolist())) > 1:
             with np.errstate(all="ignore"):
-                auc = float(roc_auc_score(y, trainer.X_test @ weights[:-1] + weights[-1]))
+                z = (engine.scores(trainer.X_test, weights) if cfg.is_admm  # any model spec, not only the linear one
+                     else trainer.X_test @ weights[:-1] + weights[-1])
+                auc = float(roc_auc_score(y, z))
         return {"loss": ev.loss, "accuracy": ev.accuracy, "auc": auc, "n_test": ev.n_test}
 
     @app.get("/model", dependencies=admin_only)
@@ -482,11 +484,15 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         weights = await asyncio.to_thread(engine.model_weights)
         score = await asyncio.to_thread(held_out, weights)
         last = r.history[-1] if r.history else None
+        linear = not cfg.is_admm or engine.spec.architecture == "linear"
+        # one weight per feature only for the linear model; an MLP's weights are not per-feature
+        spec = {} if not cfg.is_admm else {"model": engine.spec.architecture, "model_spec": engine.spec_hash}
         return {"node_id": cfg.node_id, "display_name": cfg.display_name, "engine": engine.label,
                 "run_id": r.run_id, "run_state": r.state, "round": last.round if last else None,
                 "total_rounds": r.total_rounds, "max_residual": last.max_residual if last else None,
                 "converged_round": getattr(r, "converged_round", None),
-                "features": [*FEATURE_NAMES, "intercept"], "weights": [float(w) for w in weights],
+                **spec, "inputs": list(FEATURE_NAMES), "features": [*FEATURE_NAMES, "intercept"] if linear else [],
+                "weights": [float(w) for w in weights],
                 "patients": trainer.n_patients, "held_out": score}
 
     @app.post("/round/start", dependencies=control_only)

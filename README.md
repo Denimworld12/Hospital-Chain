@@ -360,8 +360,10 @@ curl --cacert .pki/ca.crt https://localhost:8002/metrics
 curl --cacert .pki/ca.crt -H "X-MedChain-Admin: $TOKEN" https://localhost:8002/model
 ```
 
-`GET /model` answers with this hospital's model now: `weights` (one per entry of
-`features`, the last the intercept), the `run_id` and `round` they come from, the
+`GET /model` answers with this hospital's model now: `weights` (with the linear
+model, one per entry of `features`, the last the intercept; an ADMM node also
+names its `model` and `model_spec` hash, and with `model: mlp` `features` is
+empty because its 545 weights are not one per feature), the `run_id` and `round` they come from, the
 largest edge residual, the round consensus was reached, and `held_out`: the
 model's loss, accuracy and ROC-AUC on this hospital's own held-out patients (never
 the patients themselves). At consensus every hospital holds the same weights, so
