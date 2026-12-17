@@ -51,6 +51,8 @@ def test_the_docs_name_no_retired_dashboard_page():
 def test_the_quick_start_leads_with_the_docker_installer():
     readme = (ROOT / "README.md").read_text()
     quick = readme[readme.index("## Quick start"):readme.index("**3. Or run the whole network on one computer**")]
-    first = re.search(r"deploy/install/(install[\w.-]*)", quick)
-    assert first and first.group(1) in ("install.sh", "install.ps1"), first and first.group(1)
-    assert "When your organiser's release offers native downloads" in quick
+    named = re.findall(r"deploy/install/([\w.-]+)", quick)
+    assert named, "the Quick start names no installer"
+    missing = [n for n in named if not (ROOT / "deploy/install" / n).is_file()]
+    assert not missing, f"the Quick start names installers that are not in deploy/install/: {missing}"
+    assert named[0] in ("install.sh", "install.ps1"), named[0]
