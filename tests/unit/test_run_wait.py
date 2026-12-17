@@ -408,6 +408,35 @@ def test_a_packet_refused_once_without_tls_is_sent_again_and_the_run_goes_on(cha
     assert np.array_equal(a.lambdas["hospital-b"], b.lambdas["hospital-a"])
 
 
+def test_a_checksum_refusal_in_a_node_without_tls_or_signing_is_not_final(chain):
+    """In shared-secret-only mode the sender is only a claimed header, so a packet refused for its checksum must not
+    stop the round waiting for that neighbour's real packet: the answer carries no X-MedChain-Refused: final, nothing
+    is recorded as refused, and the sender's resend lets the run finish."""
+    nodes, _ = chain(wait_limit_s=4.0)
+    client = nodes["hospital-a"].runner.client
+    send, url, answers = client.send, nodes["hospital-b"].url, []
+
+    async def spoil_checksum_once(request, *a, **kw):
+        spoil = not answers and str(request.url).startswith(f"{url}/update") and \
+            int(request.headers.get("x-medchain-round", "0")) > 5
+        if spoil:
+            request.headers["X-MedChain-Checksum"] = "0" * 64
+        resp = await send(request, *a, **kw)
+        if spoil:
+            answers.append((resp.status_code, resp.headers.get("x-medchain-refused"),
+                            set(nodes["hospital-b"].runner._refused)))
+        return resp
+
+    client.send = spoil_checksum_once
+    start(nodes, rounds=20)
+    wait_until(lambda: ended(nodes), 120, "the run finishes", 0.2)
+    assert answers == [(400, None, set())], answers
+    for n in CHAIN:
+        st = nodes[n].status()
+        assert st["run_end"] is None and st["run_state"] in ("completed", ENDED_WITHOUT_CONSENSUS), (n, st)
+        assert not nodes[n].db.events("round_degraded"), n
+
+
 # -- no neighbour ends my run by what it says (review F5) --------------------------------------------------------
 
 def test_a_neighbour_that_says_it_gave_up_cannot_end_the_others_runs(chain):
