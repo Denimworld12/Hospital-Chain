@@ -35,9 +35,11 @@ Who may call what
                   (development, static demos), the shared secret
     /round/*      the dashboard, with the hub's admin token (X-MedChain-Admin; the node holds only its
                   SHA-256, from the directory or its config), or a neighbour forwarding the flood, with its
-                  pinned certificate (without TLS: the shared secret). A hospital's own operator cannot
-                  start or stop the network's runs on the shared secret, and a caller with no certificate
-                  cannot at all.
+                  pinned certificate (without TLS: the shared secret). The shared secret alone no longer
+                  starts or stops runs on a TLS network, and a caller with no certificate cannot. Known
+                  limit until k-of-n run control: a current or scheduled neighbour presenting its own
+                  pinned certificate can still call /round/stop, /pause and /resume on this node, which
+                  floods them on.
     /assess*, GET /model
                   the dashboard's admin token (without TLS: also the shared secret)
     /membership/leave
@@ -356,7 +358,9 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
 
     def require_control(request: Request) -> None:
         """/round/*: the dashboard (the hub's admin token), or a neighbour forwarding the flood with its pinned
-        certificate. The shared secret alone no longer starts or stops anything on a TLS network."""
+        certificate. The shared secret alone no longer starts or stops anything on a TLS network. Known
+        limit until k-of-n run control: an adjacent hospital with its own pinned certificate can still
+        stop, pause or resume runs through this node."""
         if admin_ok(request):
             return
         if not cfg.tls:

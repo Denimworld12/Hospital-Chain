@@ -348,8 +348,9 @@ same round everywhere, once every edge's residual has stayed below epsilon for
 3 rounds (about round 70 for this three-hospital chain at b=2; a longer chain
 takes longer, which is expected). A request without the token gets `401`. The
 same header works for `POST /round/pause`, `POST /round/resume` and `POST /round/stop`.
-No hospital can start or stop the network's runs without it (see
-[Security between nodes](#security-between-nodes)).
+The shared secret alone no longer starts or stops runs; the one remaining route is an
+adjacent hospital presenting its own pinned certificate, a known limit until k-of-n run
+control (see [Security between nodes](#security-between-nodes)).
 
 Once the run finishes, you can read any node's per-round history, and the model
 the hospitals trained together:
@@ -727,13 +728,15 @@ it is not once hospitals run on separate machines. So:
   The admin token is the dashboard's own credential: the directory makes it on
   first start, the dashboard reads it, and each node learns only its SHA-256
   when it registers (kept in its data folder, so a restart while the directory
-  is down still knows it). So a member hospital can no longer evict another one
-  through that hospital's `/membership/leave`, and a caller with no certificate
+  is down still knows it). So the shared secret alone no longer lets anyone evict a peer through its
+  `/membership/leave` or start or stop a run, and a caller with no certificate
   can no longer stop a run; both are tested
   (`tests/unit/test_membership.py::test_a_member_cannot_evict_another_or_stop_the_run`),
   and refusals are audited (`leave_refused`, `call_refused`). What a member can
-  still do: pass a stop to its own neighbours with its own certificate, as a
-  real flood does. That call is pinned and audited under its name, never
+  still do, a known limit until k-of-n run control: an adjacent hospital (a
+  current or scheduled chain neighbour) presenting its own pinned certificate can
+  call `/round/stop`, `/pause` and `/resume` on a neighbour, which floods them on
+  to the whole chain. That call is pinned and audited under its name, never
   anonymous.
 - **The demo stack** publishes every port on 127.0.0.1 only, so nobody else on
   the same Wi-Fi can drive it or see its dashboard. On the hub (`make hub`) the
@@ -1421,8 +1424,8 @@ directory going down mid-run, a restart while the directory is down (rejoin
 accepted for an unchanged chain, refused for a changed chain or a changed TLS
 key), TLS key pinning on both ends, rejected tampered, unsigned, foreign-key, replayed
 and unknown-sender updates, forged membership documents and bad credentials, and
-that a member hospital can neither take another out of the chain nor stop a run
-while a caller with no certificate is refused too, the audit's two probes
+that a member hospital can not take another out of the chain, and that a caller with no
+certificate (or only the shared secret) cannot stop a run, the audit's two probes
 (`test_chain_n.py`, `test_membership.py`, `test_rejoin.py`, `test_pinning.py`). It also covers
 the settings precedence (`test_settings.py`), the telemetry push to the observer
 with its drop-oldest queue and local `audit.db` (`test_observer.py`) and the

@@ -295,8 +295,11 @@ def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: i
         ## Start training
 
         The organiser starts, pauses and stops runs from the dashboard on the hub (it holds
-        the hub's admin token; no hospital can stop the network's runs or take another
-        hospital out of the chain). This node shows its part of the run in `{up} logs -f`.
+        the hub's admin token). The shared secret alone no longer lets anyone start or
+        stop runs or take another hospital out of the chain. Known limit until k-of-n run
+        control: a hospital adjacent to this one (a current or scheduled chain neighbour)
+        can still call /round/stop, /pause and /resume here with its own pinned certificate,
+        and this node passes that on to the chain. This node shows its part of the run in `{up} logs -f`.
 
         ## Leave the chain, then stop
 
