@@ -71,7 +71,8 @@
   /* Derived from the lanes above: tints and darker text shades of the same hues,
      no new hue. Read by the app primitives in dashboard/src/ui/. STYLE.md "App subset". */
   --mc-line: rgba(0, 0, 0, 0.12);          /* hairline: card edges, table rows */
-  --mc-line-strong: rgba(0, 0, 0, 0.2);    /* input and quiet-button borders */
+  --mc-line-strong: rgba(0, 0, 0, 0.2);    /* stronger decorative lines (dashed cards, grips) */
+  --mc-line-control: rgba(0, 0, 0, 0.45);  /* the edge of a control: inputs, quiet buttons, choices (3:1+) */
   --mc-text-2: rgba(0, 0, 0, 0.66);        /* secondary text */
   --mc-text-3: rgba(0, 0, 0, 0.6);         /* hints, captions (4.5:1 or better on white and cream) */
 

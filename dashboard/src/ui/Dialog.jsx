@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import { closeDialog, isBackdropClick, openDialog } from "./dialog.js";
+import { closeDialog, handleBackdropClick, handleCancel, handleNativeClose, openDialog } from "./dialog.js";
 
 // A modal dialog: a centred panel on desktop, a bottom sheet with full-width buttons (the main one on top) on a
 // phone. open is the caller's state; onClose asks the caller to close it (Escape, a backdrop click), so the state
@@ -27,42 +27,30 @@ export function Dialog({
     const dialog = ref.current;
     if (!dialog) return;
     if (open) opener.current = openDialog(dialog, document);
-    else if (dialog.open) closeDialog(dialog, opener.current, document);
+    else closeDialog(dialog, opener.current, document);
   }, [open]);
 
-  // unmounted while open: still give focus back and unlock the page
-  useEffect(() => () => {
-    if (ref.current?.open) closeDialog(ref.current, opener.current, document);
+  // unmounted while open: still give focus back and unlock the page (the ref is gone by cleanup time, so keep
+  // the element from mount)
+  useEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog) closeDialog(dialog, opener.current, document);
+    };
   }, []);
 
-  const requestClose = () => {
-    if (dismissible) onClose?.();
-  };
-
-  // Escape: the caller decides (the browser would otherwise close it behind React's back)
-  const onCancel = (event) => {
-    event.preventDefault();
-    requestClose();
-  };
-
-  // the browser closed it anyway (some close on a second Escape even when cancel is prevented)
+  const onCancel = (event) => handleCancel(event, { dismissible, onClose });
   const onNativeClose = () => {
-    const dialog = ref.current;
-    if (!wanted.current || !dialog || dialog.open) return;
-    if (dismissible) onClose?.();
-    else dialog.showModal();
+    if (!ref.current) return;
+    handleNativeClose(ref.current, { wanted: wanted.current, dismissible, onClose, opener: opener.current, doc: document });
   };
-
   const onPointerDown = (event) => {
     pressedBackdrop.current = event.target === ref.current;
   };
-  // a press that started inside (selecting text, say) and ended on the backdrop is not a backdrop click
   const onClick = (event) => {
-    const dialog = ref.current;
-    const backdrop = pressedBackdrop.current && event.target === dialog
-      && isBackdropClick(dialog.getBoundingClientRect(), event);
+    const pressedOnBackdrop = pressedBackdrop.current;
     pressedBackdrop.current = false;
-    if (backdrop) requestClose();
+    if (ref.current) handleBackdropClick(ref.current, event, { pressedOnBackdrop, dismissible, onClose });
   };
 
   return (

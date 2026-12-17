@@ -13,6 +13,27 @@ let ui;
 let dialog;
 let gallery;
 let routes;
+let dialogComponent;
+
+// Swaps Dialog.jsx's "react" import for stand-in hooks the Dialog component tests drive (globalThis.__testHooks).
+const TEST_HOOKS = "virtual:test-hooks";
+const testHooks = {
+  name: "test-hooks",
+  enforce: "pre",
+  resolveId: (id) => (id === TEST_HOOKS ? id : null),
+  load(id) {
+    if (id !== TEST_HOOKS) return null;
+    return [
+      "export const useRef = (v) => globalThis.__testHooks.ref(v);",
+      "export const useId = () => globalThis.__testHooks.id();",
+      "export const useEffect = (fn, deps) => globalThis.__testHooks.effect(fn, deps);",
+    ].join("\n");
+  },
+  transform(code, id) {
+    if (!id.endsWith("/src/ui/Dialog.jsx?hooks")) return null;
+    return code.replace(/from\s*(["'])react\1/, `from "${TEST_HOOKS}"`);
+  },
+};
 
 before(async () => {
   server = await createServer({
@@ -20,11 +41,13 @@ before(async () => {
     server: { middlewareMode: true },
     appType: "custom",
     logLevel: "silent",
+    plugins: [testHooks],
   });
   ui = await server.ssrLoadModule("/src/ui/index.js");
   dialog = await server.ssrLoadModule("/src/ui/dialog.js");
   gallery = await server.ssrLoadModule("/src/gallery/Gallery.jsx");
   routes = await server.ssrLoadModule("/src/routes.js");
+  dialogComponent = await server.ssrLoadModule("/src/ui/Dialog.jsx?hooks");
 });
 
 after(() => server?.close());
@@ -172,10 +195,17 @@ describe("Card", () => {
     assert.match(out, /ui-card__lead">Who is in\./);
   });
 
+  test("without an id, a titled card is still named by its heading", () => {
+    const out = html(ui.Card, { title: "Members" });
+    const labelled = attr(out, "section", "aria-labelledby");
+    assert.ok(labelled);
+    assert.match(out, new RegExp(`<h2 id="${labelled}" class="ui-card__title">Members</h2>`));
+  });
+
   test("variants, heading level, element and actions", () => {
     assert.match(html(ui.Card, { variant: "tinted" }), /class="ui-card ui-card--tinted"/);
     assert.match(html(ui.Card, { variant: "dashed" }), /class="ui-card ui-card--dashed"/);
-    assert.match(html(ui.Card, { as: "div", title: "T", titleAs: "h3" }), /^<div class="ui-card"><div class="ui-card__head">.*<h3/);
+    assert.match(html(ui.Card, { as: "div", title: "T", titleAs: "h3" }), /^<div class="ui-card" aria-labelledby="[^"]+"><div class="ui-card__head">.*<h3/);
     assert.doesNotMatch(html(ui.Card, {}, "x"), /ui-card__head|aria-labelledby/);
     assert.match(html(ui.Card, { title: "T", actions: "A" }), /class="ui-card__actions">A</);
   });
@@ -279,6 +309,20 @@ describe("fields", () => {
     assert.match(out, /<input[^>]*disabled=""/);
   });
 
+  test("a checkbox sits inside its label, so the whole line is the target", () => {
+    const out = html(ui.Checkbox, { id: "ack", label: "I understand" });
+    assert.match(out, /<label for="ack" class="ui-check__label"><input type="checkbox"[^>]*id="ack"/);
+  });
+
+  test("a caller's own aria-describedby is added after the hint and error, not instead of them", () => {
+    const text_ = html(ui.TextField, { id: "n", label: "N", hint: "h", error: "e", "aria-describedby": "extra" });
+    assert.equal(attr(text_, "input", "aria-describedby"), "n-hint n-error extra");
+    const sel = html(ui.SelectField, { id: "s", label: "S", hint: "h", "aria-describedby": "extra" });
+    assert.equal(attr(sel, "select", "aria-describedby"), "s-hint extra");
+    const box = html(ui.Checkbox, { id: "c", label: "C", error: "e", "aria-describedby": "extra" });
+    assert.equal(attr(box, "input", "aria-describedby"), "c-error extra");
+  });
+
   test("a choice group: a fieldset with a legend, native radios, one checked, descriptions tied", () => {
     const out = html(ui.ChoiceGroup, {
       legend: "Where is the data?", name: "src", value: "db", onChange() {}, required: true, error: "Choose one",
@@ -331,28 +375,39 @@ describe("Dialog", () => {
   });
 });
 
-describe("dialog DOM steps", () => {
-  function fakeDom({ autofocus = false } = {}) {
-    const log = [];
-    const classes = new Set();
-    const doc = { documentElement: { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } } };
-    const opener = { isConnected: true, focus: () => log.push("opener focus") };
-    const target = { focus: () => log.push("autofocus") };
-    const el = {
-      open: false,
-      showModal() { this.open = true; log.push("showModal"); },
-      close() { this.open = false; log.push("close"); },
-      querySelector: (sel) => (sel === dialog.AUTOFOCUS && autofocus ? target : null),
-    };
-    doc.activeElement = opener;
-    return { log, classes, doc, opener, el };
-  }
+// A stand-in page and <dialog>: enough of the DOM for the dialog's steps, logging what happens to focus.
+function fakeDom({ autofocus = false } = {}) {
+  const log = [];
+  const classes = new Set();
+  const doc = {
+    documentElement: { dataset: {}, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } },
+  };
+  const opener = { isConnected: true, focus: () => log.push("opener focus") };
+  const target = { focus: () => log.push("autofocus") };
+  // no show(): a non-modal open would throw here, so every open must go through showModal (inert page, Tab trapped)
+  const el = {
+    open: false,
+    dataset: {},
+    showModal() {
+      if (this.open) throw new Error("InvalidStateError: already open");
+      this.open = true;
+      log.push("showModal");
+    },
+    close() { this.open = false; log.push("close"); },
+    querySelector: (sel) => (sel === dialog.AUTOFOCUS && autofocus ? target : null),
+    getBoundingClientRect: () => ({ left: 100, right: 500, top: 50, bottom: 300 }),
+  };
+  doc.activeElement = opener;
+  const locked = () => classes.has(dialog.LOCK_CLASS);
+  return { log, classes, doc, opener, el, locked };
+}
 
+describe("dialog DOM steps", () => {
   test("open: modal, focus to the data-autofocus element, page locked; returns the opener", () => {
-    const { log, classes, doc, opener, el } = fakeDom({ autofocus: true });
+    const { log, doc, opener, el, locked } = fakeDom({ autofocus: true });
     assert.equal(dialog.openDialog(el, doc), opener);
     assert.deepEqual(log, ["showModal", "autofocus"]);
-    assert.ok(classes.has(dialog.LOCK_CLASS));
+    assert.ok(locked());
   });
 
   test("open twice does not call showModal again (it would throw on an open dialog)", () => {
@@ -360,14 +415,15 @@ describe("dialog DOM steps", () => {
     dialog.openDialog(el, doc);
     dialog.openDialog(el, doc);
     assert.deepEqual(log, ["showModal"]);
+    assert.equal(doc.documentElement.dataset.uiDialogs, "1", "and locks the page once");
   });
 
   test("close: closes, unlocks the page and gives focus back to the opener", () => {
-    const { log, classes, doc, opener, el } = fakeDom();
+    const { log, doc, opener, el, locked } = fakeDom();
     const back = dialog.openDialog(el, doc);
     dialog.closeDialog(el, back, doc);
     assert.deepEqual(log, ["showModal", "close", "opener focus"]);
-    assert.ok(!classes.has(dialog.LOCK_CLASS));
+    assert.ok(!locked());
     // an opener that left the page is not focused
     log.length = 0;
     opener.isConnected = false;
@@ -376,12 +432,261 @@ describe("dialog DOM steps", () => {
     assert.deepEqual(log, ["showModal", "close"]);
   });
 
+  test("close after the browser already closed it still unlocks and restores focus", () => {
+    const { log, doc, opener, el, locked } = fakeDom();
+    dialog.openDialog(el, doc);
+    el.open = false; // Escape, <form method="dialog">, dialog.close()
+    dialog.closeDialog(el, opener, doc);
+    assert.ok(!locked());
+    assert.deepEqual(log, ["showModal", "opener focus"]);
+  });
+
+  test("close is idempotent, and a never-opened dialog's close leaves another's lock alone", () => {
+    const { log, doc, opener, el, locked } = fakeDom();
+    const other = { ...fakeDom().el, dataset: {} };
+    dialog.openDialog(el, doc);
+    dialog.closeDialog(other, opener, doc);
+    assert.ok(locked(), "a closed sibling does not unlock the open dialog's page");
+    dialog.closeDialog(el, opener, doc);
+    dialog.closeDialog(el, opener, doc);
+    assert.deepEqual(log, ["showModal", "close", "opener focus"], "focus goes back once");
+    assert.ok(!locked());
+  });
+
+  test("stacked dialogs: closing the top one keeps the page locked for the one below", () => {
+    const { doc, opener, el, locked } = fakeDom();
+    const top = fakeDom().el;
+    dialog.openDialog(el, doc);
+    dialog.openDialog(top, doc);
+    dialog.closeDialog(top, opener, doc);
+    assert.ok(locked());
+    dialog.closeDialog(el, opener, doc);
+    assert.ok(!locked());
+  });
+
+  test("Escape (cancel) is always prevented, and closes only through the caller, only when dismissible", () => {
+    let closes = 0;
+    const onClose = () => closes++;
+    const e = fakeEvent();
+    dialog.handleCancel(e, { dismissible: true, onClose });
+    assert.ok(e.prevented, "the browser must not close it behind the caller's back");
+    assert.equal(closes, 1);
+    const kept = fakeEvent();
+    dialog.handleCancel(kept, { dismissible: false, onClose });
+    assert.ok(kept.prevented);
+    assert.equal(closes, 1, "a dialog that must be answered ignores Escape");
+  });
+
+  test("a native close of a dismissible dialog unlocks, restores focus and tells the caller", () => {
+    const { log, doc, opener, el, locked } = fakeDom();
+    let closes = 0;
+    dialog.openDialog(el, doc);
+    el.open = false;
+    dialog.handleNativeClose(el, { wanted: true, dismissible: true, onClose: () => closes++, opener, doc });
+    assert.equal(closes, 1);
+    assert.ok(!locked(), "page scrolling is released");
+    assert.deepEqual(log, ["showModal", "opener focus"]);
+  });
+
+  test("a stale native close that arrives after the dialog reopened (StrictMode) is ignored", () => {
+    const { doc, opener, el, locked } = fakeDom();
+    let closes = 0;
+    dialog.openDialog(el, doc); // reopened: open again by the time the event lands
+    dialog.handleNativeClose(el, { wanted: true, dismissible: true, onClose: () => closes++, opener, doc });
+    assert.equal(closes, 0);
+    assert.ok(el.open && locked());
+  });
+
+  test("a native close the caller asked for (wanted false) does nothing more", () => {
+    const { log, doc, opener, el } = fakeDom();
+    let closes = 0;
+    dialog.handleNativeClose(el, { wanted: false, dismissible: true, onClose: () => closes++, opener, doc });
+    assert.equal(closes, 0);
+    assert.deepEqual(log, []);
+  });
+
+  test("a dialog that must be answered opens again after a native close, without telling the caller", () => {
+    const { log, doc, opener, el, locked } = fakeDom();
+    let closes = 0;
+    dialog.openDialog(el, doc);
+    el.open = false;
+    dialog.handleNativeClose(el, { wanted: true, dismissible: false, onClose: () => closes++, opener, doc });
+    assert.equal(closes, 0);
+    assert.ok(el.open && locked());
+    assert.deepEqual(log, ["showModal", "showModal"]);
+  });
+
   test("a backdrop click is one outside the dialog's box", () => {
     const rect = { left: 100, right: 500, top: 50, bottom: 300 };
     assert.equal(dialog.isBackdropClick(rect, { clientX: 50, clientY: 100 }), true);
     assert.equal(dialog.isBackdropClick(rect, { clientX: 200, clientY: 400 }), true);
     assert.equal(dialog.isBackdropClick(rect, { clientX: 200, clientY: 100 }), false);
     assert.equal(dialog.isBackdropClick(rect, { clientX: 100, clientY: 50 }), false, "the edge is inside");
+  });
+
+  test("a backdrop click closes a dismissible dialog; a press from inside, a click inside or a must-answer one do not", () => {
+    const { el } = fakeDom();
+    let closes = 0;
+    const onClose = () => closes++;
+    const outside = { target: el, clientX: 10, clientY: 10 };
+    assert.equal(dialog.handleBackdropClick(el, outside, { pressedOnBackdrop: true, dismissible: true, onClose }), true);
+    assert.equal(closes, 1);
+    assert.equal(dialog.handleBackdropClick(el, outside, { pressedOnBackdrop: false, dismissible: true, onClose }), false);
+    assert.equal(dialog.handleBackdropClick(el, { target: {}, clientX: 10, clientY: 10 },
+      { pressedOnBackdrop: true, dismissible: true, onClose }), false, "a click on the content");
+    assert.equal(dialog.handleBackdropClick(el, { target: el, clientX: 200, clientY: 100 },
+      { pressedOnBackdrop: true, dismissible: true, onClose }), false, "inside the box");
+    assert.equal(dialog.handleBackdropClick(el, outside, { pressedOnBackdrop: true, dismissible: false, onClose }), false);
+    assert.equal(closes, 1);
+  });
+});
+
+// The <Dialog> component itself, rendered with stand-in hooks (useRef, useId, useEffect) so its effects and
+// handlers run against a stand-in <dialog>: removing any of its wiring (Escape, native close, backdrop, open and
+// close sync, unmount cleanup) fails a test here.
+describe("Dialog component", () => {
+  function mountDialog(initial, dom = fakeDom()) {
+    const refs = [];
+    let effects = [];
+    let props = initial;
+    let el;
+    const cleanups = [];
+    globalThis.__testHooks = {
+      ref: (v) => {
+        const i = refs.length < hookIndex.n + 1 ? refs.push({ current: v }) - 1 : hookIndex.n;
+        hookIndex.n++;
+        return refs[i];
+      },
+      id: () => `id${hookIndex.id++}`,
+      effect: (fn, deps) => effects.push({ fn, deps }),
+    };
+    const hookIndex = { n: 0, id: 0 };
+    let prev = [];
+    const render = (next) => {
+      props = next;
+      hookIndex.n = 0;
+      hookIndex.id = 0;
+      effects = [];
+      el = dialogComponent.Dialog(props);
+      refs[0].current = dom.el; // the <dialog> ref
+      effects.forEach((e, i) => {
+        const before = prev[i];
+        if (before && e.deps && e.deps.every((d, k) => Object.is(d, before.deps[k]))) return;
+        const cleanup = e.fn();
+        if (cleanup) cleanups.push(cleanup);
+      });
+      prev = effects;
+    };
+    const saved = globalThis.document;
+    globalThis.document = dom.doc;
+    render(initial);
+    return {
+      ...dom,
+      get element() { return el; },
+      update: (next) => render({ ...props, ...next }),
+      unmount: () => {
+        refs[0].current = null; // React detaches refs before passive cleanups
+        cleanups.splice(0).forEach((c) => c());
+      },
+      done: () => { globalThis.document = saved; },
+    };
+  }
+
+  test("opens as a modal when open, and closes, unlocks and restores focus when the caller closes it", () => {
+    const d = mountDialog({ open: true, title: "T", onClose() {} });
+    try {
+      assert.ok(d.el.open && d.locked());
+      d.update({ open: false });
+      assert.ok(!d.el.open && !d.locked());
+      assert.deepEqual(d.log, ["showModal", "close", "opener focus"]);
+    } finally { d.done(); }
+  });
+
+  test("Escape asks the caller to close, and is prevented; ignored when it must be answered", () => {
+    let closes = 0;
+    const d = mountDialog({ open: true, title: "T", onClose: () => closes++ });
+    try {
+      const e = fakeEvent();
+      d.element.props.onCancel(e);
+      assert.ok(e.prevented);
+      assert.equal(closes, 1);
+      d.update({ dismissible: false });
+      const kept = fakeEvent();
+      d.element.props.onCancel(kept);
+      assert.ok(kept.prevented);
+      assert.equal(closes, 1);
+    } finally { d.done(); }
+  });
+
+  test("a native close unlocks the page, restores focus and closes the caller's state", () => {
+    let closes = 0;
+    const d = mountDialog({ open: true, title: "T", onClose: () => closes++ });
+    try {
+      d.el.open = false;
+      d.element.props.onClose();
+      assert.equal(closes, 1);
+      assert.ok(!d.locked(), "page scrolling is not left locked");
+      d.update({ open: false }); // the caller's state follows
+      assert.deepEqual(d.log, ["showModal", "opener focus"], "focus moves back once");
+    } finally { d.done(); }
+  });
+
+  test("a stale native close after a StrictMode reopen does not close the caller's state", () => {
+    let closes = 0;
+    const d = mountDialog({ open: true, title: "T", onClose: () => closes++ });
+    try {
+      d.element.props.onClose(); // the dialog is open again when the event lands
+      assert.equal(closes, 0);
+      assert.ok(d.el.open);
+    } finally { d.done(); }
+  });
+
+  test("a must-answer dialog reopens after a native close", () => {
+    let closes = 0;
+    const d = mountDialog({ open: true, title: "T", dismissible: false, onClose: () => closes++ });
+    try {
+      d.el.open = false;
+      d.element.props.onClose();
+      assert.equal(closes, 0);
+      assert.ok(d.el.open);
+    } finally { d.done(); }
+  });
+
+  test("a backdrop click (pressed and released there) closes; one pressed inside does not", () => {
+    let closes = 0;
+    const d = mountDialog({ open: true, title: "T", onClose: () => closes++ });
+    try {
+      const outside = { target: d.el, clientX: 10, clientY: 10 };
+      d.element.props.onPointerDown({ target: {} });
+      d.element.props.onClick(outside);
+      assert.equal(closes, 0, "the press started inside");
+      d.element.props.onPointerDown({ target: d.el });
+      d.element.props.onClick(outside);
+      assert.equal(closes, 1);
+      d.update({ dismissible: false });
+      d.element.props.onPointerDown({ target: d.el });
+      d.element.props.onClick(outside);
+      assert.equal(closes, 1, "a must-answer dialog ignores the backdrop");
+    } finally { d.done(); }
+  });
+
+  test("unmounted while open: unlocks the page and gives focus back", () => {
+    const d = mountDialog({ open: true, title: "T", onClose() {} });
+    try {
+      d.unmount();
+      assert.ok(!d.locked());
+      assert.deepEqual(d.log, ["showModal", "close", "opener focus"]);
+    } finally { d.done(); }
+  });
+
+  test("a closed dialog mounted beside an open one leaves its lock alone", () => {
+    const dom = fakeDom();
+    const a = mountDialog({ open: true, title: "A", onClose() {} }, dom);
+    a.done();
+    const b = mountDialog({ open: false, title: "B", onClose() {} }, { ...dom, el: fakeDom().el });
+    try {
+      assert.ok(dom.locked());
+    } finally { b.done(); }
   });
 });
 

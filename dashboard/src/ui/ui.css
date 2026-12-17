@@ -60,7 +60,7 @@
 /* danger: never an orange fill (STYLE.md); the darker orange ink on its tint, so it reads heavier than secondary */
 .ui-btn--danger { border-color: var(--mc-ink-orange); background: var(--mc-tint-orange); color: var(--mc-ink-orange); }
 .ui-btn--danger:hover { background: rgba(237, 115, 40, 0.2); }
-.ui-btn--quiet { border-color: var(--mc-line-strong); color: var(--mc-text); }
+.ui-btn--quiet { border-color: var(--mc-line-control); color: var(--mc-text); }
 .ui-btn--quiet:hover { background: var(--mc-tint-indigo); }
 .ui-btn--text {
   min-height: 0;
@@ -229,7 +229,7 @@
   min-width: 0;
   min-height: 40px;
   padding: 9px 12px;
-  border: 1px solid var(--mc-line-strong);
+  border: 1px solid var(--mc-line-control);
   border-radius: var(--radius-inputs);
   background: var(--mc-card);
   color: var(--mc-text);
@@ -242,10 +242,12 @@
 .ui-input:disabled { background: var(--mc-tint-neutral); color: var(--mc-text-3); cursor: not-allowed; }
 .ui-field--disabled .ui-field__label { color: var(--mc-text-3); }
 
-.ui-check { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; }
+.ui-check { margin: 8px 0; }
+.ui-check__label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .ui-check__box { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--color-deep-indigo); cursor: pointer; }
 .ui-check__text { min-width: 0; }
-.ui-check__label { cursor: pointer; }
+.ui-check > .ui-field__hint,
+.ui-check > .ui-field__error { margin-left: 28px; }
 .ui-field--disabled .ui-check__label { color: var(--mc-text-3); cursor: not-allowed; }
 
 .ui-choices { margin: 0 0 14px; padding: 0; border: 0; min-width: 0; }
@@ -257,7 +259,7 @@
   align-items: flex-start;
   gap: 12px;
   padding: 14px;
-  border: 1px solid var(--mc-line-strong);
+  border: 1px solid var(--mc-line-control);
   border-radius: var(--radius-cards);
   background: var(--mc-card);
   cursor: pointer;
@@ -299,6 +301,11 @@ html.ui-dialog-open { overflow: hidden; }
 
 /* ---- Phone ----------------------------------------------------------------------------------------- */
 @media (max-width: 640px) {
+  /* a finger-sized target for every button and checkbox row */
+  .ui-btn:not(.ui-btn--text) { min-height: 44px; }
+  .ui-btn--text { min-height: 44px; padding: 10px 4px; }
+  .ui-check__label { min-height: 44px; align-items: center; }
+  .ui-check__box { margin: 0; }
   .ui-card { padding: 16px; }
   .ui-banner { flex-wrap: wrap; }
   .ui-tile { padding: 12px; }

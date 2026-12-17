@@ -77,8 +77,9 @@ watches for a long run, it is quieter: the same lanes and type, fewer voices.
 The tokens are the "App subset" block of `design/tokens.css`; the primitives that
 read them are in `dashboard/src/ui/` (gallery: `dashboard/gallery.html`, dev only).
 
-- **Lines**: 1px ink at 12% (`--mc-line`), not solid black; inputs and quiet
-  buttons use 20% (`--mc-line-strong`).
+- **Lines**: 1px ink at 12% (`--mc-line`), not solid black. The edge of a
+  control (inputs, quiet buttons, choices) is 45% (`--mc-line-control`), so it
+  keeps 3:1 contrast against white and cream.
 - **Colour**: indigo, cream, white cards. Tints of the existing lanes carry
   meaning: sage = fine, orange = needs attention, gold = waiting, indigo =
   running. No blobs or illustrations.

@@ -21,7 +21,7 @@ function FieldError({ id, children }) {
 }
 
 // The shared frame of a one-control field; control(props) renders the control with the ids and states wired in.
-function Field({ id, label, hint, error, required, disabled, className, control }) {
+function Field({ id, label, hint, error, required, disabled, className, describedBy: extra, control }) {
   const auto = useId();
   const controlId = id || `${auto}-control`;
   const hintId = hint ? `${controlId}-hint` : undefined;
@@ -35,48 +35,54 @@ function Field({ id, label, hint, error, required, disabled, className, control 
         required: required || undefined,
         disabled: disabled || undefined,
         "aria-invalid": error ? true : undefined,
-        "aria-describedby": describedBy(hintId, errorId),
+        "aria-describedby": describedBy(hintId, errorId, extra),
       })}
       {error && <FieldError id={errorId}>{error}</FieldError>}
     </div>
   );
 }
 
-// A one-line text input. mono: for codes and keys (monospace, spaced).
-export function TextField({ id, label, hint, error, required, disabled, mono = false, className, type = "text", ...props }) {
+// A one-line text input. mono: for codes and keys (monospace, spaced). A caller's own aria-describedby is read
+// after the hint and the error, not instead of them (the same in every field below).
+export function TextField({
+  id, label, hint, error, required, disabled, mono = false, className, type = "text", "aria-describedby": extra, ...props
+}) {
   return (
     <Field id={id} label={label} hint={hint} error={error} required={required} disabled={disabled} className={className}
-      control={(wired) => (
-        <input type={type} className={cx("ui-input", mono && "ui-input--mono")} {...wired} {...props} />
+      describedBy={extra} control={(wired) => (
+        <input type={type} className={cx("ui-input", mono && "ui-input--mono")} {...props} {...wired} />
       )} />
   );
 }
 
 // A drop-down. children are its <option>s.
-export function SelectField({ id, label, hint, error, required, disabled, className, children, ...props }) {
+export function SelectField({
+  id, label, hint, error, required, disabled, className, children, "aria-describedby": extra, ...props
+}) {
   return (
     <Field id={id} label={label} hint={hint} error={error} required={required} disabled={disabled} className={className}
-      control={(wired) => (
-        <select className="ui-input ui-input--select" {...wired} {...props}>{children}</select>
+      describedBy={extra} control={(wired) => (
+        <select className="ui-input ui-input--select" {...props} {...wired}>{children}</select>
       )} />
   );
 }
 
-// A single checkbox with its words beside it (the whole line is clickable), and an optional hint under them.
-export function Checkbox({ id, label, hint, error, disabled, className, ...props }) {
+// A single checkbox with its words beside it, inside one label (the whole line is the target), and an optional
+// hint and error under them.
+export function Checkbox({ id, label, hint, error, disabled, className, "aria-describedby": extra, ...props }) {
   const auto = useId();
   const controlId = id || `${auto}-check`;
   const hintId = hint ? `${controlId}-hint` : undefined;
   const errorId = error ? `${controlId}-error` : undefined;
   return (
     <div className={cx("ui-check", error && "ui-field--error", disabled && "ui-field--disabled", className)}>
-      <input type="checkbox" id={controlId} className="ui-check__box" disabled={disabled || undefined}
-        aria-invalid={error ? true : undefined} aria-describedby={describedBy(hintId, errorId)} {...props} />
-      <div className="ui-check__text">
-        <label htmlFor={controlId} className="ui-check__label">{label}</label>
-        {hint && <p id={hintId} className="ui-field__hint">{hint}</p>}
-        {error && <FieldError id={errorId}>{error}</FieldError>}
-      </div>
+      <label htmlFor={controlId} className="ui-check__label">
+        <input type="checkbox" {...props} id={controlId} className="ui-check__box" disabled={disabled || undefined}
+          aria-invalid={error ? true : undefined} aria-describedby={describedBy(hintId, errorId, extra)} />
+        <span className="ui-check__text">{label}</span>
+      </label>
+      {hint && <p id={hintId} className="ui-field__hint">{hint}</p>}
+      {error && <FieldError id={errorId}>{error}</FieldError>}
     </div>
   );
 }

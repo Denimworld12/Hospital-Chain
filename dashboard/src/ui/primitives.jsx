@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 // The app's design primitives (the signed-in consoles' subset of design/STYLE.md, see "App subset" there).
 // Generic on purpose: they know tones and states, never hospitals, runs or where the data comes from, so any
 // page of either console can use them. Styles: ./ui.css, read through ./index.js.
@@ -55,13 +57,15 @@ export function Button({
   );
 }
 
-// A white card on the canvas. With a title it is a labelled region (its heading names it); actions sit top-right.
+// A white card on the canvas. With a title it is a labelled region (its heading names it, with or without an id);
+// actions sit top-right.
 // variant: plain, tinted (indigo wash, for side notes) or dashed (an invitation to do something).
 export function Card({
   as: Tag = "section", title, titleAs: Title = "h2", eyebrow, lead, actions, variant = "plain", className,
   children, id, ...props
 }) {
-  const titleId = title && id ? `${id}-title` : undefined;
+  const auto = useId();
+  const titleId = title ? `${id || auto}-title` : undefined;
   return (
     <Tag id={id} className={cx("ui-card", variant !== "plain" && `ui-card--${variant}`, className)}
       aria-labelledby={titleId} {...props}>
