@@ -493,3 +493,17 @@ def test_a_removed_hospital_learns_it_was_removed(hub, tmp_path, monkeypatch):
                             "refused")
     assert "not a hospital this directory knows" in line
     assert node.status()["registration"]["state"] == "refused"
+
+
+def test_a_kit_hospitals_own_observer_token_hash_reaches_the_observer_when_it_registers(hub):
+    """H4: a kit hospital has an observer token of its own (scripts/provision.py), like an enrolled one; the directory
+    puts its hash from hospitals.yaml in hospital_keys, where the observer looks tokens up."""
+    token = "hospital-a-own-observer-token"
+    (hub.pki / "hospital-a" / pki.OBSERVER_TOKEN).write_text(token + "\n")
+    pki.write_hospitals(hub.pki, "directory", ["hospital-a"])
+    node = NodeServer(hub.cfgs["hospital-a"]).start()
+    hub.nodes.append(node)
+    want = hashlib.sha256(token.encode()).hexdigest()
+    wait_until(lambda: hub.db.keys.get("hospital-a", {}).get("observer_token_sha256") == want, 20,
+               "the kit hospital's token hash on record")
+    assert hub.db.keys["hospital-a"]["enrolled"] is False

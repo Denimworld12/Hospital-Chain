@@ -37,8 +37,12 @@ the existing hospitals who to connect to. Placement: while no run is in progress
 hospitals sit in the order its `hospitals` list gives; during a run a new hospital
 is only ever appended at the end, because inserting one mid-chain would flip the
 head/tail role of every hospital after it. Every change is scheduled for a round
-boundary a few rounds ahead of the furthest member (`margin_rounds`), learned from
-the members' public GET /status, so all members switch on the same round.
+boundary a few rounds (`margin_rounds`) ahead of the round the members report on their
+public GET /status, so all members switch on the same round. That status is unauthenticated,
+so it is only a hint (`boundary`): a malformed answer is dropped, a round past the run's
+length is not believed, and the median member's round is used, never the furthest one, so
+one hospital cannot push a change out of reach. A hospital that leaves or is removed is not
+asked: its neighbours alone decide when it goes.
 
 It is a single point of failure for joins and leaves, not for training: nothing in
 a node's round loop calls it, so if it goes down the hospitals already in the chain
@@ -46,7 +50,8 @@ keep training. Its storage (directory/store.py, SQLite) is separate from the
 Postgres the dashboard reads. Every document it issues is signed with its Ed25519
 key, so nodes can pass documents to each other and nobody can forge one.
 
-Who may register: the kit hospitals in `hospitals_file` (scripts/provision.py) and the
+Who may register: the kit hospitals in `hospitals_file` (scripts/provision.py; with the hash of each one's own
+observer token, which goes to `hospital_keys` when it registers) and the
 hospitals that enrolled with a join code (its store). An enrolled hospital must register
 with the keys it enrolled with. With DATABASE_URL set, every enrollment attempt and join-code
 change also goes to the dashboard's audit log, and each hospital's keys on record go to
@@ -63,9 +68,11 @@ import logging
 import os
 import secrets
 from collections import Counter
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median_low
 
 import httpx
 import yaml
@@ -121,6 +128,33 @@ def load_config(path: str | os.PathLike | None = None) -> DirectoryConfig:
                            admin_token_file=raw.get("admin_token_file"),
                            node_control_key_file=raw.get("node_control_key_file"),
                            enrollment=EnrollmentConfig.from_yaml(raw.get("enrollment")))
+
+
+def _count(value) -> int | None:
+    """A non-negative JSON integer, else None (a bool, a string or a float is not a round)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def boundary(reports: Iterable, margin_rounds: int) -> tuple[str | None, int | None]:
+    """The run in progress and the round a change should take effect at, from members' GET /status answers.
+
+    Every answer is untrusted: one that is not a well-formed active run (a run id, and a current round within its
+    total rounds) is ignored. The run is the one most members report; its length is the median member's total,
+    and the round is the median of the rounds within that length, so a minority that lies cannot move the
+    boundary out of reach. (None, None) when no member reports an active run."""
+    runs = []
+    for s in reports:
+        if not isinstance(s, dict) or s.get("run_state") not in ACTIVE:
+            continue
+        run_id, now, total = s.get("run_id"), _count(s.get("current_round")), _count(s.get("total_rounds"))
+        if isinstance(run_id, str) and run_id and now is not None and total and now <= total:
+            runs.append((run_id, now, total))
+    if not runs:
+        return None, None
+    run_id = Counter(r for r, _, _ in runs).most_common(1)[0][0]
+    total = median_low(t for r, _, t in runs if r == run_id)
+    # nonempty: the member whose total is the median reports a round within it
+    return run_id, median_low(n for r, n, _ in runs if r == run_id and n <= total) + margin_rounds
 
 
 def credential_hash(credential: str) -> str:
@@ -294,7 +328,8 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
                                             "certificate this registration connected with")
 
     async def statuses(chain) -> dict[str, dict]:
-        """Members' public GET /status (run id, round, stop) - never anything about the model."""
+        """Members' public GET /status (run id, round, stop) - never anything about the model. Unauthenticated:
+        an unreachable member, or one whose answer is not a JSON object, is left out."""
         doc = store.latest()
 
         async def one(m):
@@ -303,15 +338,14 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             except (httpx.HTTPError, ValueError, KeyError):
                 return m, None
 
-        return {m: s for m, s in await asyncio.gather(*(one(m) for m in chain)) if s}
+        return {m: s for m, s in await asyncio.gather(*(one(m) for m in chain)) if isinstance(s, dict)}
 
-    async def schedule(chain_before) -> tuple[str | None, int | None]:
-        """The run in progress and the round boundary a change should take effect at (None, None if idle)."""
-        active = [s for s in (await statuses(chain_before)).values() if s.get("run_state") in ACTIVE]
-        if not active:
+    async def schedule(chain_before, without: str | None = None) -> tuple[str | None, int | None]:
+        """The run in progress and the round boundary a change should take effect at (None, None if idle).
+        `without`: the hospital being taken out, which has no say in when that happens."""
+        run_id, at = boundary((await statuses([m for m in chain_before if m != without])).values(), cfg.margin_rounds)
+        if run_id is None:
             return None, None
-        run_id = Counter(s["run_id"] for s in active).most_common(1)[0][0]
-        at = max(int(s.get("current_round") or 0) for s in active if s["run_id"] == run_id) + cfg.margin_rounds
         latest = store.latest()
         if latest and latest.run_id == run_id and latest.effective_round:
             at = max(at, latest.effective_round + 1)  # one change per boundary, in epoch order
@@ -391,12 +425,13 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         # an enrolled hospital goes by the name it enrolled with, whatever its node says
         name = enrolled["display_name"] if enrolled else req.display_name
         me = Member(req.node_id, req.url.rstrip("/"), req.public_key, name, req.tls_spki_sha256)
-        # an enrolled hospital's own observer token is re-synced on every registration, so a lost write or a
-        # reset Postgres never locks its telemetry out
+        # a hospital's own observer token (an enrolled one's, or a kit's from hospitals.yaml) is re-synced on every
+        # registration, so a lost write or a reset Postgres never locks its telemetry out
+        token_sha = (enrolled["observer_token_sha256"] if enrolled else
+                     next((h.get("observer_token_sha256") for h in configured() if str(h["id"]) == req.node_id), None))
         db.hospital_key(node_id=req.node_id, display_name=name or req.node_id,
                         signing_public_key=req.public_key, tls_pin=req.tls_spki_sha256,
-                        observer_token_sha256=enrolled["observer_token_sha256"] if enrolled else None,
-                        enrolled=bool(enrolled))
+                        observer_token_sha256=token_sha, enrolled=bool(enrolled))
         async with lock:
             latest = store.latest()
             chain = list(latest.chain) if latest else []
@@ -433,7 +468,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             raise HTTPException(409, detail=f"a chain needs at least {MIN_CHAIN} hospitals")
         i = latest.chain.index(node_id)
         bridge = [latest.chain[j] for j in (i - 1, i + 1) if 0 <= j < len(latest.chain)]
-        run_id, at = await schedule(latest.chain)
+        run_id, at = await schedule(latest.chain, without=node_id)
         members = {m: v for m, v in latest.members.items() if m != node_id}
         how = (f"{' and '.join(bridge)} bridge to each other" if len(bridge) == 2 else
                f"{bridge[0]} is left alone until another hospital joins" if len(chain) == 1 else

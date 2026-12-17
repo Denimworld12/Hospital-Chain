@@ -146,9 +146,17 @@ def test_one_run_provisions_every_hospital_and_the_hub(tmp_path, monkeypatch):
     # every kit trusts the same CA and the same directory key
     assert len({(tmp_path / n / "pki/ca.crt").read_bytes() for n in [*ids, "directory"]}) == 1
     assert len({(tmp_path / n / "pki/directory/signing.pub").read_bytes() for n in [*ids, "directory"]}) == 1
-    # every kit shares one observer token and pins one observer key; only the hub kit can run the observer
-    tokens = {(tmp_path / n / "pki/observer/token").read_text() for n in [*ids, "directory"]}
-    assert len(tokens) == 1 and tokens != {""}
+    # H4 (the security review): each hospital kit has an observer token of its own, never the network's (only the
+    # hub kit holds that, to run the observer), and the directory learns each one's hash for the observer to check
+    tokens = {n: (tmp_path / n / "pki/observer/token").read_text().strip() for n in [*ids, "directory"]}
+    assert len(set(tokens.values())) == 4 and "" not in tokens.values(), "four different tokens"
+    assert tokens["directory"] == (tmp_path / ".pki/observer/token").read_text().strip()
+    assert all(h["observer_token_sha256"] == hashlib.sha256(tokens[h["id"]].encode()).hexdigest() for h in allowed)
+    assert not any((tmp_path / n / "pki" / n / "observer-token").exists() for n in ids), "one copy, where nodes read it"
+    for n in ids:
+        readme = (tmp_path / n / "README.md").read_text()
+        assert "observer token (`pki/observer/token`)" in readme and f"only as `{n}`" in readme
+    # every kit pins one observer key; only the hub kit can run the observer
     assert len({(tmp_path / n / "pki/observer/tls.crt").read_bytes() for n in [*ids, "directory"]}) == 1
     assert (d / "pki/observer/tls.key").is_file() and not (tmp_path / "hospital-a" / "pki/observer/tls.key").exists()
 
@@ -175,11 +183,16 @@ def test_observer_address_and_token_flags(tmp_path, monkeypatch):
     kit = tmp_path / "hospital-a"
     cfg = kit_config(kit, monkeypatch)
     assert cfg.observer.url == "https://hub.tail1234.ts.net:9200"
-    assert (kit / "pki/observer/token").read_text().strip() == "tok-1"
+    own = (kit / "pki/observer/token").read_text().strip()
+    assert own and own != "tok-1", "a hospital kit gets its own token, never the network's"
+    assert (tmp_path / ".pki/observer/token").read_text().strip() == "tok-1"
     assert "hub.tail1234.ts.net" in sans(kit / "pki/observer/tls.crt")
-    # the token is kept with the network: a later run without --observer-token reuses it
-    assert run(tmp_path / "again", "--hospital", "hospital-b", "--pki", str(tmp_path / ".pki")) == 0
-    assert (tmp_path / "again/hospital-b/pki/observer/token").read_text().strip() == "tok-1"
+    # both are kept with the network: a later run without --observer-token reuses them
+    assert run(tmp_path / "again", "--hospital", "hospital-a", "--hospital", "hospital-b",
+               "--pki", str(tmp_path / ".pki")) == 0
+    assert (tmp_path / ".pki/observer/token").read_text().strip() == "tok-1"
+    assert (tmp_path / "again/hospital-a/pki/observer/token").read_text().strip() == own
+    assert (tmp_path / "again/hospital-b/pki/observer/token").read_text().strip() not in (own, "tok-1")
     assert provision.main(["--peers", PEERS, "--directory", DIRECTORY, "--observer", "http://hub:8200",
                            "--out", str(tmp_path / "bad")]) == 2
 

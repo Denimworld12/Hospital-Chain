@@ -627,8 +627,11 @@ the new chain: a stop agreed on the old chain is dropped, and the dashboard's
 
 **Join (append-only).** A new hospital registers with the directory. While a run
 is going, the directory appends it at the end of the chain, from a round
-boundary a few rounds ahead of the furthest member (`margin_rounds`), and tells
-every member. Appending is the only placement mid-run: inserting a hospital in
+boundary a few rounds (`margin_rounds`) ahead of the round the members report, and
+tells every member. That report is a member's own unauthenticated `/status`, so the
+directory drops a malformed one, does not believe a round past the run's length, and
+takes the median member's round, never the furthest; a hospital that leaves or is
+removed has no say in when that happens. Appending is the only placement mid-run: inserting a hospital in
 the middle would flip the head/tail role of every hospital after it. The new
 node learns the run from its neighbour, starts from that neighbour's published
 model, and trains with the others from that round. In the demo stack:
@@ -1005,7 +1008,8 @@ static chain, since a node with a directory learns it when it registers).
 - The `MEDCHAIN_*` names below still work as aliases.
 
 **Telemetry goes to the observer.** Nodes push their writes to `OBSERVER_URL`
-in batches, with its token. Each node keeps a bounded queue that drops the
+in batches, with its token: in a kit or an enrollment, the hospital's own, which
+the observer accepts only for rows written as that hospital. Each node keeps a bounded queue that drops the
 oldest writes when full and is never awaited by a round. Each node also keeps
 its own copy of every audit event in `DATA_PATH/audit.db` (SQLite). The
 single-machine stack and the kits from `scripts/provision.py` use this same
@@ -1201,9 +1205,13 @@ is never re-keyed. Every hospital kit holds:
 - `pki/`: only this hospital's own TLS certificate and key (issued for its
   address), its update-signing key and its directory credential, plus the CA
   certificate, the directory's public key and the directory's certificate (whose
-  key the node pins), and the observer's certificate (also pinned) and ingest
-  token (`pki/observer/token`). No other party's private key, and no database
-  credentials.
+  key the node pins), the observer's certificate (also pinned), and this
+  hospital's own observer ingest token (`pki/observer/token`), which writes
+  telemetry only as this hospital. No other party's private key or token, and no
+  database credentials. A kit made before per-hospital tokens holds the network's
+  observer token instead: provision the kits again with the same `--pki` and
+  replace them, and the observer refuses that token for every hospital that has
+  its own.
 - `data/hospital-X.csv`, that hospital's slice. Pass `--data hospital-X=path.csv`
   to use different data.
 - `README.md`, with the exact commands, including how to leave the chain.
@@ -1212,8 +1220,9 @@ is never re-keyed. Every hospital kit holds:
 default the kits use the published `ghcr.io/denimworld12/medchain-node:v1.1.0`.
 
 The directory kit is the hub's. It holds the directory's config, its TLS certificate,
-its document-signing key and `hospitals.yaml` (who may register: ids and credential
-hashes only), the observer's TLS certificate, key and token, and a filled `hub.env`
+its document-signing key and `hospitals.yaml` (who may register: ids, credential
+hashes and observer token hashes only), the observer's TLS certificate, key and network
+token (which no hospital kit holds), and a filled `hub.env`
 for `deploy/hub.yml`. Send each hospital kit privately to its operator. Start the hub,
 then each hospital, each with one command:
 
@@ -1357,7 +1366,7 @@ audit log (`proof_rejected`, at most once per hospital and reason every 5 minute
 Freshness is judged by arrival order (the boot id and sequence), not by the sender's
 clock, which on a laptop's Docker VM drifts after sleep; the page shows the clock skew
 when it exceeds a minute. A caller without that hospital's observer token (or the
-network's) is refused before any of this and only logged, so it cannot mark someone
+network's, for a hospital that has no token of its own) is refused before any of this and only logged, so it cannot mark someone
 else's hospital rejected. The dashboard's **Nodes** page shows each hospital's facts
 with a **Signature verified** badge and the key's fingerprint, or **Rejected** with the
 reason. This is in addition to the Start/Pause controls. One limit: the host's uptime

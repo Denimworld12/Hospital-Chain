@@ -8,7 +8,8 @@ laptop, laid out for deploy/node.yml (docs/MULTI_LAPTOP.md):
                         the hub's (a Tailscale block, and a hotspot block to switch to)
     pki/                only its own TLS and signing keys and directory credential, plus the public
                         material it pins (CA, the directory's and the observer's certificates, the
-                        directory's document key) and the observer's ingest token
+                        directory's document key) and its own observer ingest token, which
+                        writes telemetry only as this hospital
     data/               its data slice; the node keeps its checkpoints, saved membership and
                         audit.db here too
     config/node.yaml    its display name and the engine settings (from config/<id>.yaml)
@@ -37,7 +38,8 @@ repository (or its source zip) folder; the kits land in ./kits as usual:
 Every link is HTTPS: each address goes into that hospital's
 certificate, issued by the network CA kept in `--pki` (default kits/.pki). Nodes push
 their telemetry to the observer (`--observer`, default the directory's host on port
-8200) with its token and pin its key; no kit holds database credentials. Re-running
+8200) with their own tokens and pin its key; no kit holds database credentials or a token
+that writes as another hospital. Re-running
 with the same `--pki` reuses the CA and every existing key, so a hospital added later
 (`--hospital hospital-e`) joins the same network: copy the refreshed
 kits/directory/pki/directory/hospitals.yaml to the directory machine (it is re-read on
@@ -220,17 +222,28 @@ def check_kit(kit: Path, env: dict[str, str]) -> None:
 
 
 def ensure_observer_token(pki_dir: Path, token: str | None) -> None:
-    """The observer's ingest token, kept with the network's keys so every kit from this network shares it."""
+    """The observer's own network token, kept with the network's keys. Only the hub kit gets it (the observer
+    needs one to start); a hospital's kit gets that hospital's own token instead (ensure_hospital_token)."""
     path = pki_dir / OBSERVER / "token"
     if token or not path.is_file():
         path.write_text((token or secrets.token_urlsafe(24)) + "\n")
         path.chmod(0o600)
 
 
+def ensure_hospital_token(pki_dir: Path, hospital: str) -> None:
+    """This hospital's own observer token (kept across runs, like its keys). The directory's hospitals.yaml
+    carries its hash, and the observer then takes telemetry with it only as this hospital."""
+    path = pki_dir / hospital / pki.OBSERVER_TOKEN
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_urlsafe(32) + "\n")
+        path.chmod(0o600)
+
+
 def copy_keys(pki_dir: Path, kit: Path, party: str) -> None:
     """Only this party's own private keys, plus the public material every member needs."""
     dst = kit / "pki"
-    shutil.copytree(pki_dir / party, dst / party)
+    shutil.copytree(pki_dir / party, dst / party, ignore=shutil.ignore_patterns(pki.OBSERVER_TOKEN))
     shutil.copyfile(pki_dir / "ca.crt", dst / "ca.crt")
     (dst / DIRECTORY).mkdir(exist_ok=True)
     shutil.copyfile(pki_dir / DIRECTORY / "signing.pub", dst / DIRECTORY / "signing.pub")
@@ -239,10 +252,14 @@ def copy_keys(pki_dir: Path, kit: Path, party: str) -> None:
     else:  # the hub issues certificates to hospitals that enroll with a join code (directory/enroll.py)
         shutil.copyfile(pki_dir / "ca.key", dst / "ca.key")
         (dst / "ca.key").chmod(0o600)
-    # the observer's certificate (pinned) and ingest token; the hub kit also gets its TLS key to run it
+    # the observer's certificate (pinned); the hub kit also gets its TLS key and network token to run it, and a
+    # hospital's kit its own ingest token, where the node reads it (deploy/node.yml), never the network's
     (dst / OBSERVER).mkdir()
-    for f in ("tls.crt", "token", *(("tls.key",) if party == DIRECTORY else ())):
+    for f in ("tls.crt", *(("tls.key", "token") if party == DIRECTORY else ())):
         shutil.copyfile(pki_dir / OBSERVER / f, dst / OBSERVER / f)
+    if party != DIRECTORY:
+        shutil.copyfile(pki_dir / party / pki.OBSERVER_TOKEN, dst / OBSERVER / "token")
+        (dst / OBSERVER / "token").chmod(0o600)
 
 
 def fresh(out: Path, name: str, force: bool) -> Path:
@@ -281,9 +298,10 @@ def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: i
         the directory at `{directory_url}`; its telemetry goes to the observer at
         `{observer_url}`. Training never waits for either of them.
 
-        This kit contains this hospital's private keys and its directory credential. Treat
-        it like a password. There is no network-wide secret in it: the other hospitals know
-        this one by its pinned TLS key.
+        This kit contains this hospital's private keys, its directory credential and its
+        observer token (`pki/observer/token`). Treat it like a password. Each of them is this
+        hospital's own: the other hospitals know this one by its pinned TLS key, and the
+        observer takes telemetry with this token only as `{node_id}`.
 
         ## Check it
 
@@ -419,8 +437,9 @@ def build_directory_kit(url: str, out: Path, *, pki_dir: Path, observer_url: str
           Postgres for the dashboard (http://localhost:8080). Training never waits for it.
         - Postgres listens on this laptop's loopback only.
 
-        `pki/directory/hospitals.yaml` lists which hospitals may register (an id and the
-        SHA-256 of that hospital's credential, in placement order). It is re-read on
+        `pki/directory/hospitals.yaml` lists which hospitals may register (an id, the
+        SHA-256 of that hospital's credential and of its own observer token, in placement
+        order). It is re-read on
         every registration: to admit a new hospital, replace it with the refreshed file
         from the provisioning run. Or skip kits altogether: create a join code on the
         dashboard's admin page and the hospital enrolls itself with it (its install
@@ -450,7 +469,8 @@ def main(argv: list[str] | None = None) -> int:
                                     f"ghcr.io/denimworld12/medchain-node:{IMAGE_VERSION})")
     ap.add_argument("--observer", help="the observer's address, host:port (https; default: the directory's host, "
                                        f"port {OBSERVER_PORT})")
-    ap.add_argument("--observer-token", help="the observer's ingest token (default: the network's, else a new one)")
+    ap.add_argument("--observer-token", help="the observer's network token, which only the hub kit holds (default: "
+                                             "the network's, else a new one); each hospital kit gets its own")
     ap.add_argument("--bind-ip", help="the hub listens for the hospitals on this IP only (HUB_BIND_IP in hub.env; "
                                       "default: the directory's address when it is a Tailscale IP)")
     ap.add_argument("--zip", action="store_true", help="also write <out>/<id>.zip for each kit")
@@ -479,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
             listen_port(h, peers[h], args.template)
         pki_dir = args.pki or args.out / ".pki"
         host = lambda u: [urlsplit(u).hostname, "localhost", "127.0.0.1"]  # noqa: E731 - + local checks
+        for h in peers:  # before issue(): hospitals.yaml carries each token's hash
+            ensure_hospital_token(pki_dir, h)
         pki.issue(pki_dir, (DIRECTORY, host(directory_url)), [(h, host(u)) for h, u in peers.items()],
                   [(OBSERVER, host(observer_url))])
         ensure_observer_token(pki_dir, args.observer_token)

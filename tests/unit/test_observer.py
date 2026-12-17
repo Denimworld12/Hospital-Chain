@@ -111,6 +111,8 @@ class KeysDatabase(RecordingDatabase):
         self.rejections: list[dict] = []
 
     def fetch(self, sql, params=None):
+        if "observer_token_sha256 IS NOT NULL" in sql:  # does this hospital have a token of its own?
+            return [(1,)] if params[0] in self.owners.values() else []
         if "observer_token_sha256" in sql:
             return [(self.owners[params[0]],)] if params[0] in self.owners else []
         if "signing_public_key" in sql:
@@ -170,6 +172,52 @@ def test_an_enrolled_hospitals_own_token_writes_only_as_that_hospital(tmp_path):
         assert post(TOKEN, "hospital-a", [keys]).json()["applied"] == 0
     finally:
         observer.stop(abrupt=True)
+
+
+def test_no_token_writes_as_another_hospital_or_names_it_as_the_sender_of_what_it_did_not_receive():
+    """H4 (the security review): every kit carried the network token, which wrote metrics, node URLs and audit rows
+    as any hospital; and an enrolled hospital's own token could still write an audit row blaming another one."""
+    import hashlib
+
+    from fastapi.testclient import TestClient
+
+    own = {"node-1": "node-1-own-token", "hospital-b": "hospital-b-own-token"}
+    db = KeysDatabase({hashlib.sha256(t.encode()).hexdigest(): n for n, t in own.items()})
+    db.register_node = lambda **kw: db.audits.append({"event": "register_node", **kw})
+    metrics = lambda n: {"kind": "record_metrics", "payload": {"node_id": n, "run_id": "r", "round_num": 1,  # noqa: E731
+                                                               "loss": 9.9, "accuracy": 0.1}}
+    url = lambda n: {"kind": "register_node", "payload": {"node_id": n, "display_name": n, "patients": 1,  # noqa: E731
+                                                          "url": "https://attacker.example:8443", "neighbours": [],
+                                                          "engine": "qgadmm"}}
+    blame = {"kind": "audit", "payload": {"node_id": "node-1", "event": "tls_pin_mismatch", "sender": "hospital-b",
+                                          "detail": {"reason": "made up"}}}
+    with TestClient(create_app(ObserverSettings(OBSERVER_TOKEN=TOKEN), database=db)) as client:
+        def post(token, node_id, items):
+            return client.post("/ingest", json={"node_id": node_id, "items": items},
+                               headers={"Authorization": f"Bearer {token}"})
+
+        # the network token cannot write as a hospital that has a token of its own...
+        r = post(TOKEN, "hospital-b", [metrics("hospital-b"), url("hospital-b")])
+        assert r.status_code == 403 and "token of its own" in r.json()["detail"], r.text
+        # ...nor, in a batch of its own, as any other hospital
+        r = post(TOKEN, "evil", [metrics("hospital-b"), url("hospital-b"), {**blame, "payload": {
+            **blame["payload"], "node_id": "hospital-b", "sender": "hospital-c"}}])
+        assert r.json()["applied"] == 0 and len(r.json()["rejected"]) == 3, r.json()
+        assert db.metrics == [] and db.audits == []
+        # (it still writes as a hospital without one: the single-machine stack, a kit from before)
+        assert post(TOKEN, "evil", [metrics("evil")]).json()["applied"] == 1
+
+        # an audit row may name another hospital as the sender only of what its writer received itself
+        r = post(own["node-1"], "node-1", [blame])
+        assert r.json()["applied"] == 0 and "received itself" in r.json()["rejected"][0], r.json()
+        received = {**blame, "payload": {**blame["payload"], "receiver": "node-1"}}
+        sent = {**blame, "payload": {**blame["payload"], "sender": "node-1", "receiver": "hospital-b"}}
+        assert post(own["node-1"], "node-1", [received, sent]).json() == {"applied": 2, "rejected": []}
+        stored = db.events("tls_pin_mismatch")
+        assert [a["sender"] for a in stored] == ["hospital-b", "node-1"]
+        assert stored[0]["detail"] == {"reason": "made up", "reported_by": "node-1"}, "kept as node-1's report"
+        assert "reported_by" not in stored[1]["detail"]
+        assert post(own["hospital-b"], "hospital-b", [metrics("hospital-b")]).json()["applied"] == 1
 
 
 def test_proof_of_origin_is_accepted_only_with_the_hospitals_key_on_record(tmp_path):

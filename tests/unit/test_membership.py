@@ -391,3 +391,74 @@ def test_an_address_only_change_never_overtakes_a_scheduled_chain_change(tmp_pat
     assert r.membership.epoch == 1 and [n.id for n in r.neighbours] == ["a", "c"]
     assert [d.epoch for d in r._due(10)] == [2, 3]
     assert r._pending == []
+
+
+# -- the directory's schedule does not trust what a member says about itself ----------------------
+
+
+def test_the_boundary_ignores_malformed_and_out_of_range_status_and_takes_the_median():
+    from directory.app import boundary
+
+    def st(now, total=100, run="run-1", state="running"):
+        return {"run_state": state, "run_id": run, "current_round": now, "total_rounds": total}
+
+    assert boundary([], 3) == (None, None)
+    assert boundary([st(5, state="idle"), st(5, state="completed")], 3) == (None, None)
+    assert boundary([st(10), st(11), st(12)], 3) == ("run-1", 14), "the median member, plus the margin"
+    # one liar can push neither way: a round past the run's length, or a huge one with a huge length
+    assert boundary([st(10), st(10), st(10**9)], 3) == ("run-1", 13)
+    assert boundary([st(10), st(10), st(10**9, total=10**9)], 3) == ("run-1", 13)
+    assert boundary([st(10), st(10**9, total=10**9)], 3) == ("run-1", 13), "two members: the lower one"
+    # malformed answers are dropped, not a crash: a string, a bool, a float, a negative round, no run id
+    junk = [st("soon"), st(True), st(9.5), st(-4), st(10, total="x"), st(10, run=None), st(10, run=7), "nope", None]
+    assert boundary([st(20), *junk], 3) == ("run-1", 23)
+    assert boundary(junk, 3) == (None, None)
+    # the run most members report wins; a minority's other run id does not move the boundary
+    assert boundary([st(10), st(10), st(400, total=500, run="fake")], 3) == ("run-1", 13)
+
+
+def test_a_member_lying_on_its_status_cannot_block_joins_or_its_own_removal(tmp_path):
+    """H3 (the security review): the directory scheduled every change for max(current_round) over the members' own
+    unauthenticated GET /status. A member answering `current_round: "soon"` made every join fail with a 500, and one
+    answering 10**9 pushed its own leave (or the organiser's Remove) out of reach for the rest of the run."""
+    import json
+
+    from starlette.responses import JSONResponse
+
+    hospitals = ["hospital-a", "hospital-b", "evil", "hospital-c"]
+    net = Network(tmp_path, hospitals=hospitals)
+    lie: dict = {}
+    try:
+        net.up("hospital-a", "hospital-b")
+        evil = net.nodes["evil"] = NodeServer(net.cfgs["evil"])
+
+        @evil.app.middleware("http")
+        async def lying_status(request, call_next):
+            response = await call_next(request)
+            if request.url.path != "/status" or not lie:
+                return response
+            body = json.loads(b"".join([chunk async for chunk in response.body_iterator]))
+            return JSONResponse({**body, **lie})
+
+        evil.start()
+        wait_until(lambda: evil.status()["in_chain"], 20, "evil registered")
+        run_id = net.start("hospital-a", rounds=400)
+        wait_until(lambda: net.nodes["hospital-b"].runner.current_round >= 3, 60, "round 3")
+
+        lie.update(current_round="soon")  # malformed: once a 500 on every /register
+        net.up("hospital-c")
+        doc = net.nodes["hospital-c"].runner.membership
+        assert doc.chain == tuple(hospitals) and doc.run_id == run_id and doc.effective_round < 400
+
+        lie.update(current_round=10**9, total_rounds=10**9)  # absurd: once pushed the leave past the run's end
+        assert evil.status()["current_round"] == 10**9
+        out = evil.leave().json()
+        assert out["chain"] == ["hospital-a", "hospital-b", "hospital-c"], out
+        assert out["effective_round"] < 400, "the leave lands within the run, at the honest members' boundary"
+        pending = net.nodes["hospital-b"].status()["pending_epochs"]
+        assert pending and all(p["effective_round"] < 400 for p in pending), pending
+        wait_until(lambda: not net.nodes["hospital-b"].status()["pending_epochs"], 60, "the leave takes effect")
+        assert net.nodes["hospital-b"].status()["chain"] == ["hospital-a", "hospital-b", "hospital-c"]
+        assert [e for e in net.directory.store.events() if e["event"] == "left"]
+    finally:
+        net.stop()
