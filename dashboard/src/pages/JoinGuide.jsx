@@ -16,7 +16,7 @@ export default function JoinGuide() {
           <SectionHeading as="h1" eyebrow="For hospitals" title="Join a network as a hospital"
             tagline="training stays on your computer" />
           <p className="guide__lead">
-            About 10 minutes, plus a download of about 250 MB the first time (keep about 3 GB free). Everything
+            About 10 minutes, plus a download of about 2 GB the first time (keep about 5 GB free). Everything
             runs on your own computer: it makes its own keys, and the private halves never leave it.
           </p>
           <ol className="guide__steps">
@@ -47,9 +47,9 @@ export default function JoinGuide() {
                 <code>100.x.y.z</code>.
               </p>
               <p>
-                That is all: the installer brings MedChain itself, with everything it needs, for your system. You
-                need no Docker and no Python. It runs on macOS 14 or newer (Apple Silicon) or 13 or newer (Intel),
-                Windows 10 or 11, and Linux (Ubuntu 20.04 or newer, x64 or arm64).
+                Also install <a href="https://www.docker.com/products/docker-desktop/" rel="noreferrer">Docker
+                Desktop</a> (Docker Engine on Linux) and leave it running: the installer starts MedChain in it.
+                It runs on macOS, Windows 10 or 11, and Linux.
               </p>
             </li>
             <li className="card guide__step" data-testid="join-step">
@@ -57,26 +57,25 @@ export default function JoinGuide() {
               <p>Open a terminal and paste the exact command your organiser sent for your system:</p>
               <ul>
                 <li data-testid="join-os"><b>macOS:</b> open Terminal. The command starts with{" "}
-                  <code>curl -fsSL …</code> and ends with <code>install-native.sh | MEDCHAIN_HUB=… bash</code></li>
+                  <code>curl -fsSL …</code> and ends with <code>install.sh | MEDCHAIN_HUB=… bash</code></li>
                 <li data-testid="join-os"><b>Linux:</b> open a terminal. The same command as macOS.</li>
                 <li data-testid="join-os"><b>Windows:</b> Start menu, type <code>PowerShell</code>, press Enter. The
                   command starts with <code>$env:MEDCHAIN_HUB = …</code> and ends with{" "}
-                  <code>install-native.ps1 | iex</code></li>
+                  <code>install.ps1 | iex</code></li>
               </ul>
               <p>
                 It checks Tailscale, the hub and your disk space. Then type your hospital&apos;s name and paste the
-                join code. It downloads MedChain for your computer, checks it against the release&apos;s checksums,
-                and starts your hospital in the background. Wait until it says <b>Done</b> (a few minutes the first
+                join code. It downloads MedChain and starts your hospital in the background. Wait until it says <b>Done</b> (a few minutes the first
                 time). It starts again by itself when you log in.
               </p>
-              <p>
-                These downloads are not code-signed yet. With the command you see no warning. If you open a
-                downloaded copy by hand, macOS asks you to Control-click it and choose <b>Open</b>, and Windows
-                SmartScreen asks you to click <b>More info</b>, then <b>Run anyway</b>.
-              </p>
-              <p>
-                Your organiser can also send a command that uses Docker instead (Docker Desktop, or Docker Engine
-                on Linux, running). It does the same.
+              <p data-testid="join-native">
+                If your organiser&apos;s release has native downloads, they may send a command ending in{" "}
+                <code>install-native.sh</code> or <code>install-native.ps1</code> instead. It does the same with no
+                Docker and no Python (a download of about 250 MB on an Apple Silicon Mac; other systems are not
+                measured yet), so you can skip Docker Desktop. These downloads are not code-signed yet. With the
+                command you see no warning. If you open a downloaded copy by hand, macOS asks you to Control-click
+                it and choose <b>Open</b>, and Windows SmartScreen asks you to click <b>More info</b>, then{" "}
+                <b>Run anyway</b>.
               </p>
               <p>
                 If it ends with <b>Started, but not connected yet</b> instead, your hospital is running but the hub

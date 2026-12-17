@@ -163,17 +163,21 @@ test("the join guide lists the four steps in order", () => {
   assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Tailscale", "Run the installer", "You're in"]);
 });
 
-test("the join guide shows each system its own native install command, and says the downloads are unsigned", () => {
+test("the join guide leads with the Docker command for each system, and keeps native as the option underneath", () => {
   const html = render(pages.join).html;
   const systems = [...html.matchAll(/data-testid="join-os"><b>([^<]+)<\/b>/g)].map((m) => m[1]);
   assert.deepEqual(systems, ["macOS:", "Linux:", "Windows:"]);
   const t = text(html);
-  assert.match(t, /install-native\.sh \| MEDCHAIN_HUB=… bash/);
-  assert.match(t, /install-native\.ps1 \| iex/);
-  assert.match(t, /no Docker and no Python/);
-  assert.match(t, /not code-signed yet/);
-  assert.match(t, /More info ?, then Run anyway/);
-  assert.doesNotMatch(t, /Install Docker/);
+  assert.match(t, /ends with install\.sh \| MEDCHAIN_HUB=… bash/);
+  assert.match(t, /ends with install\.ps1 \| iex/);
+  assert.match(t, /Docker Desktop/);
+  assert.doesNotMatch(t, /That is all/);
+  const native = text(html.match(/data-testid="join-native">([\s\S]*?)<\/p>/)[1]);
+  assert.match(native, /If your organiser's release has native downloads/);
+  assert.match(native, /no Docker and no Python/);
+  assert.match(native, /not code-signed yet/);
+  assert.match(native, /More info ?, then Run anyway/);
+  assert.ok(html.indexOf('data-testid="join-os"') < html.indexOf('data-testid="join-native"'), "Docker steps come first");
 });
 
 test("the Join codes page leads with Docker until the hub says its release carries native downloads", async () => {

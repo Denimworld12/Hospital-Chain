@@ -8,22 +8,22 @@ it in the chain.
 
 You do not need to know Docker or programming. There are three ways in:
 
-- **One command with a join code, no Docker (start here).** Install Tailscale, then
-  paste one command and answer two questions. MedChain comes as one download for your
-  system that brings everything it needs.
-- **The same with Docker**, for a release without the native download, or if you
-  prefer Docker.
+- **One command with a join code, with Docker.** Install Docker Desktop and Tailscale,
+  then paste one command and answer two questions. This works with every release.
+- **The same with no Docker (native).** MedChain comes as one download for your system
+  that brings everything it needs. Only for releases that carry the native downloads
+  (`v1.1.0` does not): your organiser tells you which command to use.
 - **A kit** (a zip from the organiser) and three commands, further down. It still works.
 
-**What you need:** a laptop with at least 8 GB of memory, about 3 GB of free disk space
-(5 GB with Docker), and permission to install apps. It runs Windows 10/11 (x64), macOS 14
+**What you need:** a laptop with at least 8 GB of memory, about 5 GB of free disk space
+with Docker (3 GB with the native download), and permission to install apps. It runs Windows 10/11 (x64), macOS 14
 or newer (Apple Silicon) or 13 or newer (Intel), or Linux with glibc 2.28 or newer (Ubuntu
 20.04 or later). Keep it plugged in.
 
-## The quickest way: one command, no Docker
+## One command, no Docker (native), for a release that carries the native downloads
 
 1. Install **Tailscale** and join the organiser's tailnet: the Tailscale half of step 1
-   of the kit way below. You do not need Docker.
+   of the kit way below. You do not need Docker for this way.
 2. The organiser gives you a **join code** and the command for your system, with their
    hub's address and their release (`<release>` below, e.g. `v1.2.0`) already in it. Their
    dashboard shows it under the code.
@@ -68,7 +68,7 @@ macOS and Windows show and how to allow it.
 The organiser's release must include the native downloads (`v1.1.0` does not). If the
 command says it could not download the MedChain program, use the Docker way below.
 
-## The quick way with Docker: one command with a join code
+## One command with a join code, with Docker (works with every release)
 
 1. Install **Docker Desktop** and **Tailscale** and join the organiser's tailnet:
    step 1 of the kit way below (only that step). Open Docker Desktop and wait for
