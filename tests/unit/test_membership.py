@@ -5,6 +5,8 @@ Ed25519 signing key; its chain comes only from the directory (directory/), never
 its YAML. See chain_harness.directory_configs.
 """
 
+import struct
+
 import httpx
 import numpy as np
 import pytest
@@ -271,7 +273,7 @@ def test_tampered_or_unsigned_or_unknown_updates_are_rejected(net, tmp_path):
     net.up("hospital-a", "hospital-b", "hospital-c")
     b, a = net.nodes["hospital-b"], net.nodes["hospital-a"]
     a_key = security.load_signing_key(a.cfg.signing_key)
-    body = b"\x02\x00\x00\x00" + bytes(8)
+    body = struct.pack("<If", 2, 0.5) + bytes(4)  # a well-formed b=2 packet for the 16-parameter model
 
     def post(content, headers):  # over a connection that presents a's certificate, as a really does
         return httpx.post(f"{b.url}/update", content=content, headers=headers, verify=a.identity(), timeout=5)

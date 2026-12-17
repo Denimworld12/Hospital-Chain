@@ -804,6 +804,46 @@ it is not once hospitals run on separate machines. So:
   wholesale. An ADMM node also refuses an update or a snapshot whose
   `X-MedChain-Model` hash is not its own model spec's (`409`, audited), so two
   hospitals running different models never mix weights.
+- **A signed packet is still checked**, since a member can be buggy or hostile.
+  An `/update` body longer than the engine's largest packet is refused unread
+  (`413`). A packet for a round far beyond the node's current one is dropped
+  unbuffered. A packet of another bit width, with a range above the per-round cap,
+  or with non-finite values is refused before it is buffered (`400`). A packet
+  or snapshot that would not leave finite, bounded values is dropped and
+  resynced.
+  None of these fails the run (`update_rejected` / `snapshot_rejected`). A stop
+  round proposed by another hospital is adopted only once this node has
+  detected chain-wide consensus itself: 3 consecutive rounds with every edge
+  below epsilon, its own edges counted only on rounds whose update exchange
+  completed. A proposed round that has already passed is dropped. `run_completed`
+  says `converged: true` only when the node detected consensus itself
+  (`tests/unit/test_hostile_peer.py`). Known limits:
+  - **Steering within the caps.** The checks stop NaN, inf, malformed packets,
+    one-shot jumps and runaway magnitudes. They do not stop a neighbour from
+    biasing a hospital with valid in-cap packets, for example by ramping its
+    claimed model by up to the cap each round, or holding it at a modest wrong
+    value. That needs Byzantine-robust aggregation, which is follow-up work.
+  - **Forged residuals.** A hostile hospital can still pre-fill residuals for
+    edges it does not own (both endpoints are not this node's neighbours; the
+    first relayed value wins). The stop gate limits this: a node stops early
+    only after it detected consensus itself, on rounds where its own edges were
+    freshly exchanged and below epsilon. That proves only the edges to honest
+    neighbours. A hostile neighbour can zero its own edge with you by echoing
+    your model back, and forge every residual it relays. So a hospital whose
+    every neighbour is hostile can be made to stop at any round, logged as
+    converged: for example a chain end next to the attacker stopped at round 16
+    instead of 88 (`test_a_forging_only_neighbour_can_still_end_a_leafs_run_early_a_documented_limit`).
+    A hospital with at least one honest neighbour stops only once that honest
+    edge has converged too; an attacker can then trim the remaining lead rounds.
+    Authenticated per-edge residuals are follow-up work, together with the
+    ledger / k-of-n run control.
+  - **Upgrade every hospital together.** A node from before these checks still
+    adopts any proposed stop at once, and new nodes relay unverified proposals,
+    so old nodes stay exposed until all are upgraded. An old proposer also gives
+    a shorter lead, so a new node may miss its stop and run on alone.
+  - **The gossip baseline** checks only the size and finiteness of a
+    neighbour's weights, so one finite but absurd packet can still ruin its
+    model. It is the comparison baseline, not the production engine.
 - **Who may start, stop or take a hospital out.** No secret is shared by the
   whole network: a hospital that enrolls with a join code never receives one,
   and a kit carries none. Each endpoint checks:

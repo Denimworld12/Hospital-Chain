@@ -5,6 +5,8 @@ Every certificate here is genuinely issued by the network CA, so each refusal be
 check at work, not ordinary certificate verification.
 """
 
+import struct
+
 import httpx
 import pytest
 from fastapi import FastAPI, Request
@@ -68,7 +70,7 @@ def test_a_client_with_the_wrong_key_is_refused(net):
     net.up("hospital-a", "hospital-b", "hospital-c")
     a, b, c = (net.nodes[h] for h in HOSPITALS[:3])
     a_key = security.load_signing_key(a.cfg.signing_key)
-    body = b"\x02\x00\x00\x00" + bytes(8)
+    body = struct.pack("<If", 2, 0.5) + bytes(4)  # a well-formed b=2 packet for the 16-parameter model
     headers = signed_update(a_key, "hospital-a", "hospital-b", body)
 
     def post(verify):

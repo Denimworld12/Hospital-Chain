@@ -19,10 +19,26 @@ snapshot it produces. A receiver applies a packet only when its mirror matches
 the base fingerprint, and checks the result against the produced fingerprint, so
 a mirror that drifts by a single bit is detected on the wire and resynced
 instead of silently bending the convergence curve.
+
+A neighbour may be buggy or hostile, so nothing it sends is trusted blindly
+(`check_update`, `_fold`, `check_snapshot`): a packet must have this node's bit
+width, a range R no larger than the per-round cap (`max_range`), and finite values
+within R; the mirror it produces, and any snapshot, must be finite and within
+`MAX_ABS_THETA` (lambda: `MAX_ABS_LAMBDA`). A packet that fails is dropped and the
+mirror resynced, never raised into the round loop. A primal step that still ends
+non-finite is undone (`train_round`).
+
+Known limit: these checks stop NaN, inf, malformed packets, one-shot jumps and
+runaway magnitudes. They do not stop a neighbour from steering this node with
+valid in-cap packets: one that ramps its claimed model by up to the cap each round
+(or simply holds it at a modest wrong value) still biases this node through the
+dual variable and the coupling term. That needs Byzantine-robust aggregation,
+which is follow-up work.
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import logging
 import threading
@@ -42,6 +58,33 @@ log = logging.getLogger("medchain.qgadmm")
 
 DTYPE = "qgadmm-packet"  # value of the X-MedChain-Dtype header for Q-GADMM / GADMM packets
 
+# The per-round update cap, in Adam steps. An Adam step moves each coordinate by about lr, so one round of
+# local_epochs full-batch epochs moves theta by about local_epochs * lr; the quantization error carried into
+# the next delta at most triples that (b >= 2), and the shipped configs measure below 9x. 64x leaves room
+# for a rejoin from an older checkpoint while still refusing a packet that jumps the model far away.
+RANGE_CAP_STEPS = 64
+# No legitimate model coordinate (standardized clinical features) gets near these; NaN, inf and an
+# attacker's "+1e6 in every coordinate" do.
+MAX_ABS_THETA = 1e4
+MAX_ABS_LAMBDA = 1e7  # lambda tracks the gradient of a local loss summed over every sample: larger, still bounded
+
+
+def vector_problem(v: np.ndarray, cap: float) -> str | None:
+    """Why `v` is not a usable model vector (non-finite, or a coordinate beyond +-cap), else None."""
+    if not np.all(np.isfinite(v)):
+        return "has non-finite values"
+    if v.size and float(np.max(np.abs(v))) > cap:
+        return f"has a coordinate of magnitude {float(np.max(np.abs(v))):.6g}, above the cap {cap:.6g}"
+    return None
+
+
+def check_snapshot(snap: dict) -> None:
+    """Refuse (ValueError) a neighbour's GET /snapshot whose vectors are not finite or not bounded."""
+    for key, cap in (("theta_hat", MAX_ABS_THETA), ("mirror", MAX_ABS_THETA), ("lambda", MAX_ABS_LAMBDA)):
+        problem = vector_problem(snap[key], cap)
+        if problem:
+            raise ValueError(f"snapshot {key} {problem}")
+
 
 def fingerprint(v: np.ndarray) -> str:
     """Exact-bytes fingerprint of a float64 vector (differs if any bit differs)."""
@@ -58,7 +101,8 @@ def engine_label(bits: int) -> str:
 class ApplyResult:
     applied: tuple[str, ...]  # senders whose packet was folded into the mirror
     duplicate: tuple[str, ...]  # packet already reflected in the mirror (ignored)
-    resync: tuple[str, ...]  # mirror does not match the packet's base: needs GET /snapshot
+    resync: tuple[str, ...]  # mirror does not match the packet's base, or the packet was refused: needs GET /snapshot
+    rejected: tuple[tuple[str, str], ...] = ()  # (sender, reason): packets refused as malformed or out of range
 
 
 class QGADMMEngine(Engine):
@@ -80,10 +124,14 @@ class QGADMMEngine(Engine):
         task: str = LOGISTIC,
         model: ModelSpec | str | None = None,
         block_size: int | None = None,
+        max_range: float | None = None,
     ):
         """`model`: a ModelSpec, or a shipped spec's name (node/qgadmm/model_spec.py); default the
         linear model for `task`. A ModelSpec brings its own task. `block_size`: quantize with one range
-        per block of that many coordinates (node/qgadmm/quantizer.py); None or >= d: one range."""
+        per block of that many coordinates (node/qgadmm/quantizer.py); None or >= d: one range.
+        `max_range`: the largest packet range R accepted from a neighbour (default RANGE_CAP_STEPS Adam
+        steps of a round, from the engine settings every hospital of a network shares; it assumes one Adam
+        step per local epoch, i.e. full-batch training: a caller using minibatches passes `max_range`)."""
         if block_size is not None and int(block_size) < 0:
             raise ValueError(f"block_size must be >= 0, got {block_size}")
         if bits != quantizer.FULL_PRECISION_BITS and bits not in quantizer.QUANTIZED_BITS:
@@ -114,6 +162,7 @@ class QGADMMEngine(Engine):
         self.d = spec.n_params(self.n_features)  # the linear model: weights + bias
         self.spec_hash = spec.hash(self.n_features)
         self._theta0 = spec.initial_theta(self.n_features)
+        self.max_range = float(max_range) if max_range else RANGE_CAP_STEPS * self.local_epochs * self.lr
         self.lock = threading.RLock()
         self.reset()
 
@@ -189,6 +238,7 @@ class QGADMMEngine(Engine):
         """Primal step: E epochs of Adam on the augmented Lagrangian, warm-started from theta."""
         with self.lock:
             n, bs = self.n_train, self.batch_size
+            before = self.state.theta.copy(), copy.deepcopy(self.opt.state_dict())
             for _ in range(self.local_epochs):
                 order = self.state.rng.permutation(n) if bs < n else np.arange(n)
                 for start in range(0, n, bs):
@@ -199,12 +249,19 @@ class QGADMMEngine(Engine):
                     loss = loss + sum(self._coupling_terms(self._theta_tensor()).values())
                     loss.backward()
                     self.opt.step()
+            theta = self._theta_tensor().detach().numpy().astype(np.float64).copy()
+            rolled_back = vector_problem(theta, MAX_ABS_THETA) is not None
+            if rolled_back:  # never publish (or keep training from) a non-finite model: undo the step
+                log.error("round %d: the primal step produced an unusable model; keeping the previous one", round_num)
+                theta = before[0]
+                self._load_theta(theta)
+                self.opt.load_state_dict(before[1])
             with torch.no_grad():
-                self.state.theta = self._theta_tensor().detach().numpy().astype(np.float64).copy()
+                self.state.theta = theta
                 train_loss = float(self._local_loss_sum(self._X, self._y)) / n
             self.state.optimizer = self.opt.state_dict()
             self.state.round_no = round_num
-            return LocalRoundResult(round=round_num, train_loss=train_loss, n_train=n)
+            return LocalRoundResult(round=round_num, train_loss=train_loss, n_train=n, rolled_back=rolled_back)
 
     def package_update(self, round_num: int) -> UpdatePackage:
         """Quantize theta - theta_hat, then rebuild my own theta_hat from the very same packet."""
@@ -227,9 +284,28 @@ class QGADMMEngine(Engine):
                 produces=fingerprint(self.state.theta_hat),
             )
 
+    @property
+    def max_update_bytes(self) -> int:
+        """The longest packet a neighbour can send: per-block ranges at block size 1, or the plain format."""
+        sizes = [quantizer.payload_bytes(self.bits, self.d)]
+        if quantizer.blocked(self.bits, self.d, 1):
+            sizes.append(quantizer.payload_bytes(self.bits, self.d, block_size=1))
+        return max(sizes)
+
+    def check_update(self, body: bytes) -> str | None:
+        """Why this packet can never fold into a mirror (wrong width or size, R above the cap, non-finite), or None."""
+        try:
+            quantizer.decode(body, self.d, bits=self.bits, max_range=self.max_range)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
     def apply_neighbor_update(self, updates: Sequence[NeighborUpdate]) -> ApplyResult:
-        """Fold packets into mirrors, in sequence order, checking both fingerprints."""
-        applied, duplicate, resync = [], [], []
+        """Fold packets into mirrors, in sequence order, checking both fingerprints.
+
+        A packet that is malformed or out of range is refused (`rejected`) and its sender's mirror marked
+        for a resync, exactly like a fingerprint mismatch: it is never raised into the round loop."""
+        applied, duplicate, resync, rejected = [], [], [], []
         with self.lock:
             for u in sorted(updates, key=lambda u: (u.sender, u.seq or 0)):
                 if u.sender not in self.state.mirrors:
@@ -237,6 +313,10 @@ class QGADMMEngine(Engine):
                 outcome, new, seq = self._fold(self.state.mirrors[u.sender], self.state.mirror_seq[u.sender], u)
                 if outcome == "duplicate":
                     duplicate.append(u.sender)
+                elif outcome.startswith("rejected"):
+                    log.error("packet seq %s from %s refused: %s", u.seq, u.sender, outcome)
+                    rejected.append((u.sender, outcome.partition(": ")[2]))
+                    resync.append(u.sender)
                 elif outcome == "resync":
                     log.warning("packet seq %s from %s does not apply to my mirror (mirror seq %s)", u.seq, u.sender,
                                 self.state.mirror_seq[u.sender])
@@ -244,7 +324,7 @@ class QGADMMEngine(Engine):
                 else:
                     self.state.mirrors[u.sender], self.state.mirror_seq[u.sender] = new, seq
                     applied.append(u.sender)
-        return ApplyResult(tuple(applied), tuple(duplicate), tuple(dict.fromkeys(resync)))
+        return ApplyResult(tuple(applied), tuple(duplicate), tuple(dict.fromkeys(resync)), tuple(rejected))
 
     def applies_cleanly(self, sender: str, updates: Sequence[NeighborUpdate]) -> bool:
         """True when these packets from `sender` fold into my mirror, in sequence order, without a resync.
@@ -257,14 +337,15 @@ class QGADMMEngine(Engine):
             return False
         for u in sorted(updates, key=lambda u: u.seq or 0):
             outcome, new, new_seq = self._fold(mirror, seq, u)
-            if outcome == "resync":
+            if outcome != "duplicate" and outcome != "applied":
                 return False
             if outcome == "applied":
                 mirror, seq = new, new_seq
         return True
 
     def _fold(self, mirror: np.ndarray, mirror_seq: int, u: NeighborUpdate) -> tuple[str, np.ndarray, int]:
-        """One packet against one mirror: ("duplicate" | "resync" | "applied", resulting mirror, its seq)."""
+        """One packet against one mirror: ("duplicate" | "resync" | "applied" | "rejected: <why>", resulting
+        mirror, its seq)."""
         if u.seq is not None and u.seq <= mirror_seq:
             return "duplicate", mirror, mirror_seq  # already reflected (e.g. overtaken by a snapshot resync)
         have = fingerprint(mirror)
@@ -272,7 +353,14 @@ class QGADMMEngine(Engine):
             return "duplicate", mirror, mirror_seq
         if u.base and have != u.base:
             return "resync", mirror, mirror_seq
-        new = quantizer.reconstruct(mirror, quantizer.decode(u.body, self.d))
+        try:
+            pkt = quantizer.decode(u.body, self.d, bits=self.bits, max_range=self.max_range)
+        except ValueError as exc:
+            return f"rejected: {exc}", mirror, mirror_seq
+        new = quantizer.reconstruct(mirror, pkt)
+        problem = vector_problem(new, MAX_ABS_THETA)
+        if problem:
+            return f"rejected: the mirror it produces {problem}", mirror, mirror_seq
         if u.produces and fingerprint(new) != u.produces:
             log.error("mirror of %s drifted after seq %s", u.sender, u.seq)
             return "resync", mirror, mirror_seq

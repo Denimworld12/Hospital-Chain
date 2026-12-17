@@ -80,6 +80,9 @@ def static_membership(cfg: NodeConfig, public_key: str | None = None, tls_pin: s
 class Runner:
     INBOX_ROUNDS = 64  # rounds of neighbour updates kept buffered
     LOG_HEADS = 1024  # epochs of membership history remembered for fork detection
+    # How far past my current round a packet may be and still be buffered, beyond the chain length: no honest
+    # neighbour gets that far ahead while it still waits for me. Bounds what one neighbour can park here.
+    AHEAD_ROUNDS = 32
 
     def __init__(self, cfg: NodeConfig, engine: Engine, db: DbWriter, client: httpx.AsyncClient, *,
                  signing_key=None, membership: Membership | None = None):
@@ -286,6 +289,10 @@ class Runner:
         """
         if run_id in self._finished_runs:
             return {"participating": False, "on_time": False}
+        if self._too_far_ahead(run_id, update.round):
+            log.warning("dropping %s's packet for round %d of run %s: I am at round %d", update.sender,
+                        update.round, run_id, self.current_round)
+            return {"participating": self.active and run_id == self.run_id, "on_time": False}
         async with self._cond:
             self._inbox.setdefault((run_id, update.round), {})[update.sender] = update
             # keep the buffer bounded: drop stale rounds / other runs
@@ -297,6 +304,17 @@ class Runner:
             self._cond.notify_all()
         participating = self.active and run_id == self.run_id
         return {"participating": participating, "on_time": participating and on_time}
+
+    def _too_far_ahead(self, run_id: str, round_num: int) -> bool:
+        """A packet from beyond what an honest neighbour can have sent: refused, not buffered.
+
+        Measured from my current round in the active run; otherwise (idle, or another run) from the round a
+        scheduled chain change names, or round 0, so a packet for a run I am about to join still fits."""
+        if run_id == self.run_id and self.active:
+            base = self.current_round
+        else:
+            base = max([0] + [d.effective_round or 0 for d in self._pending])
+        return round_num > base + len(self.membership.chain) + self.AHEAD_ROUNDS
 
     def _on_time(self, run_id: str, update: NeighborUpdate) -> bool:
         return True

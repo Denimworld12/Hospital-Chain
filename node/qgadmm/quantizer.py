@@ -34,6 +34,10 @@ uint32 B and the ceil(d/B) float32 ranges:
 
 A block whose R_k is 0 sends rungs 0 and reconstructs to an unchanged block. With
 no block size, or B >= d, the packet is the single-scale format above, byte for byte.
+
+`decode` is also the receiver's gate against a buggy or hostile neighbour: given the
+receiver's own bit width and range cap it refuses a packet of another width, a range
+above the cap, and a full-precision delta that is not finite or not within its own R.
 """
 
 from __future__ import annotations
@@ -164,7 +168,12 @@ def encode(pkt: Packet) -> bytes:
     return head + np.packbits(bits.ravel(), bitorder="little").tobytes()
 
 
-def decode(body: bytes, d: int) -> Packet:
+def decode(body: bytes, d: int, *, bits: int | None = None, max_range: float | None = None) -> Packet:
+    """Parse and check one packet for a d-parameter model.
+
+    `bits`: the receiver's own bit width; a packet of any other width is refused (every hospital of a
+    network runs the same engine). `max_range`: the largest R accepted, the per-round update cap.
+    """
     if len(body) < HEADER_BYTES:
         raise ValueError(f"packet too short ({len(body)} bytes)")
     b, R = HEADER.unpack_from(body)
@@ -184,17 +193,24 @@ def decode(body: bytes, d: int) -> Packet:
         rest = rest[BLOCK.size + 4 * n:]
     elif b != FULL_PRECISION_BITS and b not in QUANTIZED_BITS:
         raise ValueError(f"packet has unsupported bit width {b}")
+    if bits is not None and b != bits:
+        raise ValueError(f"packet has bit width {b}, this node runs b={bits}")
     if R == 0.0:
         if rest:
             raise ValueError("no-change packet must carry no payload")
         return Packet(b=b, R=0.0, q=None)
     if not (math.isfinite(R) and R > 0):
         raise ValueError(f"packet has invalid range R={R}")
+    if max_range is not None and R > max_range:
+        raise ValueError(f"packet range R={R:.6g} is above the per-round cap {max_range:.6g}")
     expected = math.ceil(b * d / 8) if block else payload_bytes(b, d) - HEADER_BYTES
     if len(rest) != expected:
         raise ValueError(f"packet body is {len(rest)} bytes, expected {expected} for b={b}, d={d}")
     if b == FULL_PRECISION_BITS:
-        return Packet(b=b, R=R, q=np.frombuffer(rest, dtype="<f4").copy())
-    bits = np.unpackbits(np.frombuffer(rest, dtype=np.uint8), count=b * d, bitorder="little").reshape(d, b)
-    q = (bits.astype(np.uint8) << np.arange(b, dtype=np.uint8)).sum(axis=1).astype(np.uint8)
+        q = np.frombuffer(rest, dtype="<f4").copy()
+        if not (np.all(np.isfinite(q)) and float(np.max(np.abs(q))) <= R):
+            raise ValueError("full-precision packet has a non-finite delta or one outside its range R")
+        return Packet(b=b, R=R, q=q)
+    planes = np.unpackbits(np.frombuffer(rest, dtype=np.uint8), count=b * d, bitorder="little").reshape(d, b)
+    q = (planes.astype(np.uint8) << np.arange(b, dtype=np.uint8)).sum(axis=1).astype(np.uint8)
     return Packet(b=b, R=R, q=q, block=block, Rs=Rs)

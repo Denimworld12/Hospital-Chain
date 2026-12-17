@@ -34,8 +34,30 @@ never takes the dual step at either end, whether or not the resync succeeds.
 Networked convergence: each node only computes the residuals of its own edges, so
 nodes gossip their recent per-edge residuals in a header. The first node that sees
 every edge below epsilon for 3 consecutive rounds proposes a stop round a chain's
-length ahead; the proposal travels with the packets and every node stops after the
+length plus 1 plus 3 rounds ahead (a fresh streak for neighbours to confirm it with
+their own evidence); the proposal travels with the packets and every node stops after the
 same round.
+
+A proposal is a claim by another hospital, so it never ends a run on its own: a
+node adopts a proposed stop only with the same evidence a proposer needs, its own
+chain-wide consensus detection (`converged_round`, latched for the membership
+epoch), and only for a round it has not already passed: an offer whose round has
+gone by is dropped, never turned into "stop now". Detection reads one window: 3
+consecutive rounds of the residual view in which every edge is known and below
+epsilon, where my own edges enter the view only from rounds whose exchange
+completed both ways (residuals I computed myself, never against the stale mirror
+of a neighbour that is gone). One aligned window matters: a separate "my own last
+3 rounds" check next to the lagged gossiped window almost never passes in the same
+round at the noise floor, so an honest node would miss every agreed stop. A gossiped
+residual for one of my own edges is ignored, and one for another edge is taken
+from that edge's endpoint over any relayed copy. `run_completed` says
+`converged: true` exactly when this node detected consensus itself.
+
+Known limit: detection proves only the edges to honest neighbours. A hostile
+neighbour can zero its own edge with me (echoing my model) and forge every
+residual it relays, so a hospital whose every neighbour is hostile (a chain end
+next to the attacker) can be made to stop at any round, logged as converged.
+With one honest neighbour, a stop waits until that edge converged too.
 
 Membership changes (node/membership.py) land only at a round boundary, the same
 round on every node, so the head/tail schedule never breaks: positions are
@@ -214,7 +236,7 @@ class ChainRoundScheduler(Runner):
             self._peer_round.setdefault(m, 0)
             self._peer_alive[m] = True
         if changed:  # consensus must be re-established on the new chain
-            self.stop_at = self.converged_round = None
+            self.stop_at = self.converged_round = self._stop_offer = None
 
     async def _link_new_neighbours(self, run_id: str, r: int) -> None:
         """Full theta_hat snapshot from each new neighbour before any quantized packet crosses the link."""
@@ -228,7 +250,7 @@ class ChainRoundScheduler(Runner):
         self._needs_link = set(self.pos.neighbours)
         for s in peers.values():
             if s.get("stop_at"):
-                self._propose_stop(int(s["stop_at"]))
+                self._offer_stop(int(s["stop_at"]))
         # start from the new neighbour's published model rather than from zero
         got = await self._fetch_snapshot(self.pos.left or self.pos.right)
         if got is not None:
@@ -236,8 +258,9 @@ class ChainRoundScheduler(Runner):
 
     def _reset_run_state(self, start_round: int = 1) -> None:
         self.start_round = start_round
-        self.stop_at: int | None = None
+        self.stop_at: int | None = None  # the round I stop after (my own consensus, or a proposal I verified)
         self.converged_round: int | None = None
+        self._stop_offer: int | None = None  # earliest stop a neighbour proposed that I have not verified yet
         self.view: dict[int, dict[str, float]] = {}  # round -> edge -> residual (mine + gossiped)
         self._closed_upto = {m: start_round - 1 for m in self.pos.neighbours}  # windows closed up to this round
         self._peer_round = {m: 0 for m in self.pos.neighbours}  # latest round seen from each neighbour
@@ -256,31 +279,49 @@ class ChainRoundScheduler(Runner):
         return True
 
     async def receive(self, run_id: str, update: NeighborUpdate, meta: Mapping[str, str] | None = None) -> dict:
+        if self._too_far_ahead(run_id, update.round):
+            return await super().receive(run_id, update)
         if run_id == self.run_id and self.active and update.sender in self._peer_round:
             self._peer_round[update.sender] = max(self._peer_round[update.sender], update.round)
             self._peer_alive[update.sender] = True
             if update.round >= (self.epoch_start_round or 1):  # a stop agreed under an older chain is void
-                self._absorb(meta or {})
+                self._absorb(meta or {}, update.sender)
         return await super().receive(run_id, update)
 
-    def _absorb(self, meta: Mapping[str, str]) -> None:
+    def _absorb(self, meta: Mapping[str, str], sender: str) -> None:
+        # Known limit: for an edge whose endpoints are both not my neighbours, the first relayed value wins, so a
+        # hostile hospital can pre-fill residuals for edges it does not own. A stop is still adopted or proposed
+        # only after I detected consensus myself, on a window where my own edges were freshly exchanged. That
+        # proves only my edges to honest neighbours: if every neighbour is hostile (a chain end next to the
+        # attacker), it can echo my model, forge the rest and stop me at any round (module docstring). With one
+        # honest neighbour, an attacker can trim only the lead rounds after that edge converged. Authenticated
+        # per-edge residuals are follow-up work, together with the ledger / k-of-n run control.
         raw = meta.get(wire.H_VIEW)
         if raw:
+            own = {edge_key(self.pos.edge_with(m)) for m in self.pos.neighbours}
             try:
                 for rnd, edges in json.loads(raw).items():
                     mine = self.view.setdefault(int(rnd), {})
                     for e, v in edges.items():
-                        if e in self.edges and e not in mine:
+                        # my own edges: only what I computed; another edge: its endpoint's word beats a relayed copy
+                        if e in self.edges and e not in own and (e not in mine or sender in e.split("|")):
                             mine[e] = float(v)
             except (ValueError, TypeError, AttributeError):
                 log.warning("ignoring malformed residual view header")
         stop = meta.get(wire.H_STOP)
         if stop and stop.isdigit():
-            self._propose_stop(int(stop))
+            self._offer_stop(int(stop))
 
     def _propose_stop(self, r: int) -> None:
         if self.stop_at is None or r < self.stop_at:
             self.stop_at = r
+
+    def _offer_stop(self, r: int) -> None:
+        """Another hospital proposes stopping after round r: kept until I detect consensus myself (_finish_round)."""
+        if r < self.current_round or (self.stop_at is not None and r >= self.stop_at):
+            return  # already passed, or no earlier than the stop I hold
+        if self._stop_offer is None or r < self._stop_offer:
+            self._stop_offer = r
 
     def note_rejoin(self, requester: str, rejoin_round: int) -> None:
         """A restarted neighbour resumes at rejoin_round: it will never send packets for earlier rounds.
@@ -302,6 +343,7 @@ class ChainRoundScheduler(Runner):
     # -- the loop -------------------------------------------------------------
     async def _loop(self) -> None:
         run_id = self.run_id
+        stopped = False
         try:
             r = self.start_round
             while r <= self.total_rounds:
@@ -318,17 +360,20 @@ class ChainRoundScheduler(Runner):
                     local, completed, heard, missing = await self._tail_round(run_id, r)
                 await self._finish_round(run_id, r, local, completed, heard, missing)
                 if self.stop_at is not None and r >= self.stop_at:
+                    stopped = True
                     break
                 r += 1
                 if r <= self.total_rounds:
                     await asyncio.sleep(self.cfg.timing.round_pause_s)
             self.state = "completed"
             last = asdict(self.history[-1]) if self.history else {}
+            # converged only when this node detected consensus itself (a stop is never adopted without it)
             self.db.audit(node_id=self.cfg.node_id, event="run_completed", run_id=run_id, round_num=self.current_round,
-                          detail={"engine": self.engine.label, "converged_round": self.converged_round,
-                                  "stopped_at": self.current_round, **last})
-            log.info("run %s completed at round %d (consensus detected at %s) [%s]", run_id, self.current_round,
-                     self.converged_round, self.engine.label)
+                          detail={"engine": self.engine.label, "converged": self.converged_round is not None,
+                                  "ended": "consensus" if stopped else "round limit",
+                                  "converged_round": self.converged_round, "stopped_at": self.current_round, **last})
+            log.info("run %s completed at round %d (%s; consensus detected at %s) [%s]", run_id, self.current_round,
+                     "agreed stop" if stopped else "round limit", self.converged_round, self.engine.label)
         except asyncio.CancelledError:
             self.state = "stopped"
             raise
@@ -370,8 +415,9 @@ class ChainRoundScheduler(Runner):
         pkg = await asyncio.to_thread(self.engine.package_update, r)
         extra = {wire.H_SEQ: str(pkg.seq), wire.H_BASE: pkg.base or "", wire.H_PRODUCES: pkg.produces or "",
                  wire.H_VIEW: self._view_header(), wire.H_MODEL: self.engine.spec_hash}
-        if self.stop_at is not None:
-            extra[wire.H_STOP] = str(self.stop_at)
+        relay = self.stop_at if self.stop_at is not None else self._stop_offer  # each receiver verifies it itself
+        if relay is not None:
+            extra[wire.H_STOP] = str(relay)
         # no quantized packet on a link whose full snapshot exchange has not happened yet
         sent = await asyncio.gather(*(self._post_update(n, pkg, run_id, r, extra) for n in self.neighbours
                                       if n.id not in self._needs_link))
@@ -435,6 +481,10 @@ class ChainRoundScheduler(Runner):
     async def _apply(self, run_id: str, r: int, updates: list[NeighborUpdate]) -> set[str]:
         """Fold packets into the mirrors; resync any mirror that no longer matches. Returns in-sync senders."""
         res = await asyncio.to_thread(self.engine.apply_neighbor_update, updates)
+        for m, reason in res.rejected:
+            self.db.audit(node_id=self.cfg.node_id, event="update_rejected", run_id=run_id, round_num=r, sender=m,
+                          receiver=self.cfg.node_id, detail={"reason": reason, "action": "dropped; mirror resync",
+                                                             "engine": self.engine.label})
         ok = set(res.applied) | set(res.duplicate)
         for m in res.resync:
             if await self.resync_mirror(run_id, r, m, reason="packet base does not match my mirror"):
@@ -445,9 +495,15 @@ class ChainRoundScheduler(Runner):
         return ok
 
     async def _finish_round(self, run_id: str, r: int, local, completed: set[str], heard: int, missing: list[str]):
+        if local.rolled_back:
+            self.db.audit(node_id=self.cfg.node_id, event="round_rolled_back", run_id=run_id, round_num=r,
+                          detail={"reason": "the primal step produced a non-finite or out-of-range model; kept "
+                                            "the previous one", "engine": self.engine.label})
         await asyncio.to_thread(self.engine.dual_update, completed)
         residuals = await asyncio.to_thread(self.engine.residuals)
-        self.view.setdefault(r, {}).update(residuals)
+        # my own edges count toward consensus only on rounds whose exchange completed both ways (never a stale mirror)
+        fresh = {edge_key(self.pos.edge_with(m)) for m in completed if m in self.pos.neighbours}
+        self.view.setdefault(r, {}).update({e: v for e, v in residuals.items() if e in fresh})
         for old in [k for k in self.view if k < r - 4 * len(self.pos.chain)]:
             self.view.pop(old)
         ev = await asyncio.to_thread(self.engine.evaluate)
@@ -459,11 +515,23 @@ class ChainRoundScheduler(Runner):
                                   "reason": "no packet within round_timeout_s or neighbour down; reused the stale mirror",
                                   "engine": self.engine.label})
         if self.converged_round is None and self._detect_consensus():
-            self._propose_stop(r + len(self.pos.chain) + 1)
+            # the lead covers the gossip hops plus a fresh streak, so a neighbour whose residuals wobble at the
+            # noise floor can still confirm the stop with its own evidence before the agreed round
+            self._propose_stop(r + len(self.pos.chain) + 1 + CONVERGED_STREAK)
             self.db.audit(node_id=self.cfg.node_id, event="consensus_detected", run_id=run_id, round_num=r,
                           detail={"converged_round": self.converged_round, "stop_at": self.stop_at,
                                   "epsilon": self.cfg.epsilon, "engine": self.engine.label, "epoch": self.epoch,
                                   "chain": list(self.pos.chain)})
+        offer = self._stop_offer
+        if offer is not None and offer < r:  # stale: the agreed round has passed, never adopt it as "stop now"
+            self._stop_offer = offer = None
+        if (offer is not None and (self.stop_at is None or offer < self.stop_at)
+                and self.converged_round is not None):  # the same evidence a proposer needs (latched for the epoch)
+            self._stop_offer = None
+            self._propose_stop(offer)
+            self.db.audit(node_id=self.cfg.node_id, event="stop_accepted", run_id=run_id, round_num=r,
+                          detail={"proposed": offer, "stop_at": self.stop_at, "own_edges": residuals,
+                                  "epsilon": self.cfg.epsilon, "engine": self.engine.label})
         max_res = max(residuals.values()) if residuals else None
         m = RoundMetrics(r, ev.loss, ev.accuracy, local.train_loss, heard, len(self.neighbours),
                          max_residual=max_res, degraded=degraded)
@@ -533,8 +601,15 @@ class ChainRoundScheduler(Runner):
                           receiver=self.cfg.node_id,
                           detail={"reason": f"model spec {model} is not {self.engine.spec_hash}"})
             return None
-        snap = qengine.parse_snapshot(body, self.engine.d, int(resp.headers[wire.H_SEQ]),
-                                      int(resp.headers[wire.H_MIRROR_SEQ]))
+        try:  # a neighbour's snapshot replaces my mirror (or, on a rejoin, my own theta_hat): check it first
+            snap = qengine.parse_snapshot(body, self.engine.d, int(resp.headers[wire.H_SEQ]),
+                                          int(resp.headers[wire.H_MIRROR_SEQ]))
+            qengine.check_snapshot(snap)
+        except (KeyError, ValueError) as exc:
+            log.error("snapshot from %s refused: %s", m, exc)
+            self.db.audit(node_id=self.cfg.node_id, event="snapshot_rejected", run_id=self.run_id, sender=m,
+                          receiver=self.cfg.node_id, detail={"reason": str(exc)})
+            return None
         return snap, len(body)
 
     async def resync_mirror(self, run_id: str, r: int, m: str, *, reason: str, rejoin_round: int | None = None) -> bool:
@@ -597,7 +672,7 @@ class ChainRoundScheduler(Runner):
         self._needs_link = set(added)
         for s in peers.values():
             if s.get("stop_at"):
-                self._propose_stop(int(s["stop_at"]))
+                self._offer_stop(int(s["stop_at"]))
         self.state = "running"
         self._resume.set()
         snaps, total_bytes = {}, 0

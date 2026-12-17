@@ -27,6 +27,7 @@ class LocalRoundResult:
     round: int
     train_loss: float
     n_train: int
+    rolled_back: bool = False  # the step produced a non-finite model and was undone (ADMM engines)
 
 
 @dataclass(frozen=True)
@@ -98,3 +99,13 @@ class Engine(ABC):
     @abstractmethod
     def model_weights(self) -> np.ndarray:
         """A copy of this node's current model, [coefficients..., intercept] (GET /model)."""
+
+    @property
+    @abstractmethod
+    def max_update_bytes(self) -> int:
+        """The largest /update body a neighbour can legitimately send: anything longer is refused unread."""
+
+    @abstractmethod
+    def check_update(self, body: bytes) -> str | None:
+        """Why a neighbour's /update body cannot be used (wrong size or shape, non-finite or out-of-range
+        values), or None when it is well formed. Called before the packet is buffered."""
