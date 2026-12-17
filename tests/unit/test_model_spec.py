@@ -142,3 +142,26 @@ def test_config_model_key(tmp_path):
         build_config(raw | {"model": "cnn"})
     with pytest.raises(ValueError, match="needs an ADMM engine"):
         build_config({**raw, "engine": "gossip", "model": "mlp"})
+
+
+def test_per_block_ranges_cut_the_mlp_residual_at_two_bits():
+    """b=2 with one range for all 545 coordinates leaves the MLP chain far apart; one range per 16 coordinates
+    brings it ~20x closer, at 289 bytes a packet instead of 145 (b=4 with one range does better still)."""
+    def final(block):
+        engines = uci_chain("mlp", bits=2, rho=50.0)
+        for e in engines:
+            e.block_size = block
+        res = simulate(engines, 200, epsilon=1e-3)
+        assert res.final.payload_bytes == 4 * qz.payload_bytes(2, engines[0].d, block_size=block)
+        return res.final.max_residual
+
+    assert final(16) < final(None) / 10
+
+
+def test_config_block_size_key():
+    raw = {"node_id": "a", "data_slice": "x.csv", "shared_secret": "s", "engine": "qgadmm", "chain": ["a", "b"],
+           "neighbours": [{"id": "b", "url": "http://b:8000"}]}
+    assert build_config(raw).block_size == 0
+    assert build_config(raw | {"block_size": 64}).block_size == 64
+    with pytest.raises(ValueError, match="block_size"):
+        build_config(raw | {"block_size": -1})

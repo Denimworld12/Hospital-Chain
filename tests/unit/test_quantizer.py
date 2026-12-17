@@ -111,3 +111,105 @@ def test_decode_rejects_malformed_packets():
         qz.decode(qz.HEADER.pack(9, 1.0) + good[8:], 16)
     with pytest.raises(ValueError):
         qz.decode(qz.HEADER.pack(2, float("nan")) + good[8:], 16)
+
+
+# -- per-block ranges -------------------------------------------------------------------
+
+
+def layered_delta(d=1000, seed=5):
+    """One large block among small ones: the case a single range handles badly."""
+    delta = np.random.default_rng(seed).normal(0.0, 0.01, d)
+    delta[:50] *= 300
+    return delta
+
+
+@pytest.mark.parametrize("b,d,block", [(2, 1000, 100), (2, 1000, 64), (4, 545, 32), (8, 17, 4), (1, 9, 2), (2, 16, 15)])
+def test_per_block_wire_size_and_roundtrip(b, d, block):
+    delta = layered_delta(d)
+    pkt = qz.quantize(delta, np.zeros(d), b, np.random.default_rng(1), block)
+    n = math.ceil(d / block)
+    assert pkt.block == block and pkt.Rs.shape == (n,) and pkt.R == float(pkt.Rs.max())
+    body = qz.encode(pkt)
+    assert len(body) == math.ceil(b * d / 8) + 8 + 4 + 4 * n == qz.payload_bytes(b, d, block_size=block)
+    back = qz.decode(body, d)
+    assert (back.b, back.R, back.block) == (b, pkt.R, block)
+    np.testing.assert_array_equal(back.Rs, pkt.Rs)
+    np.testing.assert_array_equal(back.q, pkt.q)
+    # the receiver rebuilds the sender's snapshot to the last bit
+    base = np.random.default_rng(2).normal(size=d)
+    assert qz.reconstruct(base, back).tobytes() == qz.reconstruct(base, pkt).tobytes()
+
+
+def test_per_block_ranges_bound_each_block_and_cut_the_error():
+    d, block, b = 1000, 50, 2
+    delta = layered_delta(d)
+    pkt = qz.quantize(delta, np.zeros(d), b, np.random.default_rng(0), block)
+    for k, r in enumerate(pkt.Rs):
+        part = delta[k * block:(k + 1) * block]
+        assert r == np.float32(r) and r >= np.max(np.abs(part))  # float32 on the wire, never clips
+    rebuilt = qz.reconstruct(np.zeros(d), pkt)
+    Rk = np.repeat(pkt.Rs.astype(np.float64), block)
+    assert np.all(np.abs(rebuilt - delta) <= qz.step(b, Rk) + 1e-12)
+    one = qz.reconstruct(np.zeros(d), qz.quantize(delta, np.zeros(d), b, np.random.default_rng(0)))
+    # outside the large block, one range for everything is ~300x coarser
+    assert np.linalg.norm(rebuilt[block:] - delta[block:]) < np.linalg.norm(one[block:] - delta[block:]) / 20
+
+
+@pytest.mark.parametrize("b", [2, 4])
+def test_per_block_quantizer_is_unbiased(b):
+    d, block = 200, 25
+    delta = layered_delta(d)
+    rng = np.random.default_rng(11)
+    total = np.zeros(d)
+    for _ in range(2000):
+        pkt = qz.quantize(delta, np.zeros(d), b, rng, block)
+        total += qz.reconstruct(np.zeros(d), pkt)
+    Rk = np.repeat(pkt.Rs.astype(np.float64), block)
+    step = qz.step(b, Rk)
+    c = (delta + Rk) / step
+    p = c - np.floor(c)
+    sigma = step * np.sqrt(p * (1 - p)) / math.sqrt(2000)
+    assert np.all(np.abs(total / 2000 - delta) <= 5 * sigma + 1e-12)
+
+
+def test_an_unchanged_block_stays_exact():
+    d, block = 40, 10
+    delta = layered_delta(d)
+    delta[10:20] = 0.0
+    pkt = qz.quantize(delta, np.zeros(d), 2, np.random.default_rng(0), block)
+    assert pkt.Rs[1] == 0 and not pkt.q[10:20].any()
+    base = np.arange(d, dtype=np.float64)
+    np.testing.assert_array_equal(qz.reconstruct(base, qz.decode(qz.encode(pkt), d))[10:20], base[10:20])
+
+
+def test_without_blocks_or_with_one_block_the_packet_is_the_single_range_format():
+    d = 16
+    delta = fixed_delta(d)
+    plain = qz.encode(qz.quantize(delta, np.zeros(d), 2, np.random.default_rng(4)))
+    for block in (None, 0, 16, 1024):
+        assert qz.encode(qz.quantize(delta, np.zeros(d), 2, np.random.default_rng(4), block)) == plain
+        assert qz.payload_bytes(2, d, block_size=block) == 12
+    # the full-precision path ignores blocks; a no-change packet stays the bare header
+    fp = qz.quantize(delta, np.zeros(d), qz.FULL_PRECISION_BITS, np.random.default_rng(0), 4)
+    assert fp.block == 0 and len(qz.encode(fp)) == 4 * d + 8 == qz.payload_bytes(qz.FULL_PRECISION_BITS, d, block_size=4)
+    same = qz.quantize(delta, delta, 2, np.random.default_rng(0), 4)
+    assert same.no_change and len(qz.encode(same)) == 8 == qz.payload_bytes(2, d, no_change=True, block_size=4)
+
+
+def test_decode_rejects_malformed_per_block_packets():
+    d, block = 40, 10
+    good = qz.encode(qz.quantize(layered_delta(d), np.zeros(d), 2, np.random.default_rng(0), block))
+    head = qz.HEADER.unpack_from(good)
+    Rs = np.frombuffer(good[12:28], dtype="<f4")
+    rest = good[28:]
+
+    def packet(block_size=block, ranges=Rs, R=head[1], body=rest):
+        return (qz.HEADER.pack(head[0], R) + qz.BLOCK.pack(block_size)
+                + np.asarray(ranges, dtype="<f4").tobytes() + body)
+
+    assert qz.decode(packet(), d).block == block
+    for bad in (good[:-1], good[:10], packet(block_size=0), packet(block_size=d), packet(block_size=7),
+                packet(ranges=np.r_[Rs[:3], -1.0]), packet(ranges=np.r_[Rs[:3], np.nan]), packet(R=head[1] * 2),
+                packet(body=rest + b"\x00"), qz.HEADER.pack(qz.BLOCKED | 9, 1.0) + good[8:]):
+        with pytest.raises(ValueError):
+            qz.decode(bad, d)

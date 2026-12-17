@@ -279,3 +279,22 @@ def test_engine_labels_are_honest():
 
 def test_logistic_is_the_default_task():
     assert uci_chain()[0].task == LOGISTIC
+
+
+def test_per_block_ranges_keep_mirrors_exact_and_reach_the_same_consensus():
+    plain = simulate(uci_chain(), 300, epsilon=1e-3)
+    engines = uci_chain()
+    for e in engines:
+        e.block_size = 4  # d = 16: four ranges a packet
+    pairs = edge_pairs(engines)
+
+    def check(rec):
+        for left, right in pairs:
+            assert left.state.theta_hat.tobytes() == right.state.mirrors[left.pos.node_id].tobytes(), rec.round
+            assert right.state.theta_hat.tobytes() == left.state.mirrors[right.pos.node_id].tobytes(), rec.round
+
+    blocked = simulate(engines, 300, epsilon=1e-3, on_round=check)
+    assert blocked.converged_at is not None
+    assert blocked.final.objective == pytest.approx(plain.final.objective, rel=0.01)
+    sent = [r.payload_bytes for r in blocked.rounds]
+    assert max(sent) == 4 * qz.payload_bytes(2, 16, block_size=4) == 4 * (12 + 4 + 16)

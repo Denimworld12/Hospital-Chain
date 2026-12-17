@@ -13,6 +13,8 @@ GADMM). The ADMM engines also read `chain` (node order 1..N),
 `checkpoint_dir` and `seed` (the node's RNG uses seed + its chain position), and
 `model` (`linear`, the default 16-parameter logistic regression, or `mlp`; see
 node/qgadmm/model_spec.py). Every hospital of one network must run the same model.
+`block_size` (Q-GADMM only; 0, the default, is one quantizer range for the whole
+vector) gives each block of that many coordinates its own range.
 The optional `assess` block overrides where the risk-assessment models are read from.
 
 Membership comes from one of two places:
@@ -199,6 +201,7 @@ class NodeConfig:
     local_epochs: int = 50
     lr: float = 0.01
     model: str = "linear"  # ADMM engines: the model spec's name (node/qgadmm/model_spec.py)
+    block_size: int = 0  # Q-GADMM: coordinates per quantizer range; 0 = one range for the whole vector
     epsilon: float = 1e-3
     checkpoint_every: int = 5
     checkpoint_dir: str = "/checkpoints"
@@ -267,6 +270,9 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
     model = str(raw.get("model") or "linear")
     if model not in MODELS:
         raise ValueError(f"{path}: unknown model {model!r}; use one of {list(MODELS)}")
+    block_size = int(raw.get("block_size") or 0)
+    if block_size < 0:
+        raise ValueError(f"{path}: block_size must be >= 0 (0: one quantizer range), got {block_size}")
     if model != "linear" and engine not in ADMM_ENGINES:
         raise ValueError(f"{path}: model {model!r} needs an ADMM engine (qgadmm or gadmm_fp); gossip trains the "
                          "linear model only")
@@ -322,6 +328,7 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
         local_epochs=int(raw.get("local_epochs", 50)),
         lr=float(raw.get("lr", 0.01)),
         model=model,
+        block_size=block_size,
         epsilon=float(raw.get("epsilon", 1e-3)),
         checkpoint_every=int(raw.get("checkpoint_every", 5)),
         checkpoint_dir=str(raw.get("checkpoint_dir", "/checkpoints")),
