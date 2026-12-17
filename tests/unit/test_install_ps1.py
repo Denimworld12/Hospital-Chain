@@ -157,6 +157,24 @@ def test_a_removed_laptop_rerun_is_told_so_and_stopped(tmp_path, hub):
     assert argvs[-1][-1] == "down", "the refused node is stopped, not left retrying"
 
 
+def test_a_laptop_that_left_is_not_put_back_by_a_re_run(tmp_path, hub):
+    enrolled_kit(tmp_path)
+    r, argvs = run_installer(tmp_path, hub, REGISTER_EXIT="4")
+    assert r.returncode == 1, r.stdout + r.stderr
+    out = r.stdout + r.stderr
+    assert "This hospital left the network" in out and "python -m node.leave --rejoin" in out and "Done" not in out
+    assert "has been stopped" in out and "keeps trying" not in out
+    assert argvs[-1][-1] == "down", "the node that left is stopped"
+
+
+def test_the_printed_leave_command_also_stops_the_hospital(tmp_path, hub):
+    enrolled_kit(tmp_path)
+    r, _ = run_installer(tmp_path, hub)
+    assert r.returncode == 0, r.stdout + r.stderr
+    leave = next(line for line in r.stdout.splitlines() if "Leave:" in line)
+    assert "exec node python -m node.leave; if ($?) { docker compose" in leave and leave.endswith(" down }"), leave
+
+
 @pytest.mark.parametrize("env, says", [
     ({"MEDCHAIN_DISPLAY_NAME": "St Mary's"}, "No join code given"),
     ({"MEDCHAIN_DISPLAY_NAME": "St Mary's", "MEDCHAIN_JOIN_CODE": "ABCD-EFGH"}, "That is not a join code"),

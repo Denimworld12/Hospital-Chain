@@ -226,6 +226,13 @@ for _ in $(seq 1 "$REGISTER_TRIES"); do
       "Delete the folder $DIR, ask the organiser for a new join code, then run the same command again." \
       "This computer's hospital has been stopped; nothing else was changed."
   }
+  [ $code -eq 4 ] && {
+    # it chose to leave: a re-run does not put it back (node/left.py); it only says how to come back
+    docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" down >/dev/null 2>&1
+    problem "This hospital left the network, and stays out until you ask to rejoin (${line%%; to come back*})." \
+      "To come back, run: $UP run --rm node python -m node.leave --rejoin   then run the same install command again." \
+      "This computer's hospital has been stopped; nothing else was changed."
+  }
   sleep 3
 done
 # node.registered prints one line; keep its last, so an answer from a slow node is not lost
@@ -250,7 +257,9 @@ else
 fi
 printf '  - Keep it plugged in and awake, with Docker and Tailscale running.\n'
 printf "  - Your hospital's files and keys are in %s (don't share that folder).\n\n" "$DIR"
-printf '  Watch it:  %s logs -f\n  Leave:     %s exec node python -m node.leave\n  Stop:      %s down\n' "$UP" "$UP" "$UP"
+# Leave takes the hospital out of the network for good (a restart or a re-run does not undo it), then stops it
+printf '  Watch it:  %s logs -f\n  Leave:     %s exec node python -m node.leave && %s down\n  Stop:      %s down\n' \
+  "$UP" "$UP" "$UP" "$UP"
 # a hospital that started but has not reached the hub ends with its own code, so a script can tell it from both
 # success (0) and failure (1)
 [ -n "$registered" ] || exit "$NOT_CONNECTED"

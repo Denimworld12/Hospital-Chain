@@ -324,6 +324,13 @@ public static class MedChainAcceptAnyCert {
             Problem "The organiser removed this laptop from the network: the hub refuses its keys ($why)." "Delete the folder $Dir, ask the organiser for a new join code, then run the same command again." "This laptop's hospital has been stopped; nothing else was changed."
             return
         }
+        if ($code -eq 4) {
+            # it chose to leave: a re-run does not put it back (node/left.py); it only says how to come back
+            docker compose --project-directory $Dir -f $compose down *> $null
+            $why = ("$line" -split '; to come back')[0]
+            Problem "This hospital left the network, and stays out until you ask to rejoin ($why)." "To come back, run: docker compose --project-directory `"$Dir`" -f `"$compose`" run --rm node python -m node.leave --rejoin   then run the same install command again." "This laptop's hospital has been stopped; nothing else was changed."
+            return
+        }
         Start-Sleep -Seconds 3
     }
     if (-not $registered) {
@@ -355,7 +362,8 @@ public static class MedChainAcceptAnyCert {
     Say ""
     $up = "docker compose --project-directory `"$Dir`" -f `"$compose`""
     Say "  Watch it:  $up logs -f"
-    Say "  Leave:     $up exec node python -m node.leave"
+    # Leave takes the hospital out of the network for good (a restart or a re-run does not undo it), then stops it
+    Say "  Leave:     $up exec node python -m node.leave; if (`$?) { $up down }"
     Say "  Stop:      $up down"
 }
 

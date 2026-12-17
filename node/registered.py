@@ -8,6 +8,8 @@ prints one plain line, and exits with:
     0  registered: the directory placed this hospital
     3  refused: the directory refuses this hospital's credential or keys (the organiser removed it); a
        new join code is needed
+    4  left: this hospital left the network, and stays out until its operator asks to rejoin
+       (`python -m node.leave --rejoin`, node/left.py)
     1  not yet: still starting, or the directory is not answering yet (the node keeps trying)
 """
 
@@ -22,6 +24,7 @@ import urllib.request
 from .config import load_config
 
 REFUSED = 3
+LEFT = 4
 
 
 def check() -> tuple[int, str]:
@@ -35,6 +38,8 @@ def check() -> tuple[int, str]:
     reg = status.get("registration") or {}
     if reg.get("state") in ("registered", "static"):
         return 0, f"registered as {status.get('node_id')}"
+    if reg.get("state") == "left":
+        return LEFT, reg.get("detail") or "this hospital left the network"
     if reg.get("state") == "refused":
         return REFUSED, f"the hub refuses this hospital: {reg.get('detail')}"
     return 1, f"not registered yet ({reg.get('detail') or reg.get('state') or 'starting'})"

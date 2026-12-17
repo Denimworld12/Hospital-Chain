@@ -2,7 +2,8 @@
 #
 #   make up  (= docker compose up -d --build --wait)   three hospitals (A - B - C); open http://localhost:8080
 #   docker compose --profile join up -d hospital-d      hospital D (Swiss data) joins, mid-run if one is going
-#   docker compose exec hospital-b python -m node.leave  hospital-b leaves; A and C bridge to each other
+#   docker compose exec hospital-b python -m node.leave  hospital-b leaves; A and C bridge to each other (kept
+#                                                        across restarts: `python -m node.leave --rejoin` brings it back)
 #   docker compose --profile spare up -d hospital-e     a spare fifth hospital, for longer chains
 #
 # Every node runs the same image; the mounted YAML config decides which hospital it is.

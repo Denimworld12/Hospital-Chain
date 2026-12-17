@@ -74,6 +74,11 @@ docker compose --project-directory "$HOME\MedChain" -f "$HOME\MedChain\deploy\no
 docker compose --project-directory "$HOME\MedChain" -f "$HOME\MedChain\deploy\node.yml" down
 ```
 
+Leaving is kept: a reboot, a Docker restart or running the installer again does not put
+your hospital back in the network. To come back later, run
+`docker compose --project-directory "$HOME\MedChain" -f "$HOME\MedChain\deploy\node.yml" run --rm node python -m node.leave --rejoin`,
+then the installer (or the `up -d` command) again.
+
 ## The kit way
 
 **What the organiser gives you:**
@@ -212,7 +217,12 @@ docker compose --project-directory . -f deploy/node.yml exec node python -m node
 docker compose --project-directory . -f deploy/node.yml down
 ```
 
-To start again later, run the `up -d` command from step 3 again.
+To start again later, run the `up -d` command from step 3 again. If you left (rather than
+only stopped), the node stays out of the network until you ask to rejoin first:
+
+```sh
+docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.leave --rejoin
+```
 
 ## Hotspot fallback
 
