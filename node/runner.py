@@ -160,7 +160,7 @@ class Runner:
 
     def _reset_wait(self) -> None:
         """Per-run wait state (a new run, a join, a rejoin)."""
-        self._rejoined_at: dict[str, int] = {}  # gossip rejoin: neighbour -> the round it held when I rejoined
+        self._rejoined_at: dict[str, int] = {}  # gossip rejoin: neighbour -> first round I wait for its update in
         self._reported_gives_up_at = 0.0  # the give-up time the hub last saw (in the newest run_waiting row)
         self.waiting: dict | None = None  # the wait in progress: whom, since when, until when (GET /status)
         self.run_end: dict | None = None  # why the run ended, when it ended at the wait limit (GET /status)
@@ -474,8 +474,11 @@ class Runner:
         so it holds at its current round until I send that round's update and take its own. The gossip baseline
         keeps no checkpoint: I rejoin with a fresh local model, which the next rounds' averaging pulls back
         towards my neighbours'. No round is lost or run twice at my neighbours: I start at the round each holds
-        (the lowest; from one already past it, I wait only for the rounds it has not closed). The ADMM engines
-        override this with their checkpoint rejoin (node/qgadmm/scheduler.py)."""
+        (the lowest). I never wait for a neighbour's update for a round it had already reached when I rejoined:
+        it may have sent that update to my old process, and having counted it as delivered it never sends it
+        again (waiting for it would deadlock us both until the wait limit). My own update closes that round for
+        it; if its update does arrive in time I average it in. The ADMM engines override this with their
+        checkpoint rejoin (node/qgadmm/scheduler.py)."""
         if self.active:
             return "busy"
         peers: dict[str, dict] = {}
@@ -505,7 +508,7 @@ class Runner:
         self.current_round, self.start_round, self.epoch_start_round = start - 1, start, start
         self.history = []
         self._reset_wait()
-        self._rejoined_at = rounds
+        self._rejoined_at = {m: held + 1 for m, held in rounds.items()}  # first round I wait for each one's update
         self.engine.reset()
         self.state = "running"
         self._resume.set()
@@ -769,7 +772,8 @@ class Runner:
 
     def _awaits_update(self, m: str, r: int) -> bool:
         """Whether round r still waits for m's own round-r update (an owed neighbour; ADMM: unless it is past r).
-        After a gossip rejoin, a neighbour that had already closed round r never sends it again."""
+        After a gossip rejoin, not for a round the neighbour had already reached: it may have sent that update to
+        my old process, and it never sends it again."""
         return r >= self._rejoined_at.get(m, 0)
 
     def _missing(self, run_id: str, r: int, recv: bool) -> dict[str, str]:

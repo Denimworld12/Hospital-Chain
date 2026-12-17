@@ -502,6 +502,46 @@ def test_a_restarted_gossip_hospital_rejoins_and_the_run_finishes(chain):
     assert rounds_of(b) == list(range(min(held.values()), 41))
 
 
+def test_a_gossip_hospital_that_dies_after_taking_its_neighbours_updates_rejoins_without_a_deadlock(chain):
+    """Hospital-b dies while it trains, after it has taken a's and c's updates for that round (training runs in a
+    worker thread, so its server keeps answering). Those updates went to the old process, and a and c counted them
+    as delivered, so they never send them again. Before, the restarted b waited for them while a and c waited for
+    b's next round, and all three ended at the wait limit. Now b does not wait for an update from a round its
+    neighbour had already reached when b rejoined: its own update closes that round, and the run finishes."""
+    import threading
+
+    nodes, cfgs = chain(engine="gossip", wait_limit_s=30.0)
+    start(nodes, rounds=30)
+    b = nodes["hospital-b"]
+    wait_until(lambda: b.runner.current_round >= 4, 60, "round 4")
+    gate, train = threading.Event(), b.engine.train_round
+
+    def slow(r):  # a slow laptop: it trains far longer than its neighbours wait for it
+        gate.wait(60)
+        return train(r)
+
+    b.engine.train_round = slow
+    a, c = nodes["hospital-a"], nodes["hospital-c"]
+    wait_until(lambda: all(s.status().get("waiting") and not s.runner._undelivered for s in (a, c)), 20,
+               "a and c have delivered their round to b and wait for b's")
+    held = {n: nodes[n].runner.current_round for n in ("hospital-a", "hospital-c")}
+    assert b.runner.current_round == min(held.values()), "b dies in the round a and c hold"
+    b.stop(abrupt=True)
+    gate.set()
+    nodes["hospital-b"] = b = NodeServer(cfgs["hospital-b"]).start()
+    (rejoined,) = wait_until(lambda: b.db.events("rejoined_run"), 30, "b rejoins")
+    assert rejoined["detail"]["rejoin_round"] == min(held.values())
+    wait_until(lambda: ended(nodes), 25, "the run finishes after the rejoin (no deadlock until the wait limit)", 0.2)
+    for n in CHAIN:
+        st = nodes[n].status()
+        assert st["run_state"] == "completed" and st["run_end"] is None, (n, st)
+    for n in ("hospital-a", "hospital-c"):
+        s = nodes[n]
+        assert rounds_of(s) == list(range(1, 31)), f"{n} lost or repeated a round"
+        assert not s.db.events("round_degraded")
+    assert rounds_of(b) == list(range(min(held.values()), 31))
+
+
 # -- the hub's give-up time stays current (review F7) ------------------------------------------------------------
 
 def test_after_an_organiser_pause_the_hub_sees_the_later_give_up_time(chain):
