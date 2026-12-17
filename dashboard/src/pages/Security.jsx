@@ -4,7 +4,7 @@ import { Banner, Button, Card, EmptyState, Skeleton, Status, Tag } from "../ui/i
 import { notAuthorized } from "../auth.js";
 import { Link } from "../router.js";
 import { activityLog, safetyPause, whenText } from "../activity.js";
-import { checkIns, checkInStatus, snapshotTime } from "../memberStatus.js";
+import { checkInFacts, checkIns, checkInStatus, snapshotTime } from "../memberStatus.js";
 
 // The Security tab (/app/security): what happened in the network and who did it (the activity log, in sentences),
 // what this hub can and can never see, and each hospital's signed check-ins. Nothing here can be edited.
@@ -108,6 +108,7 @@ function HubSees() {
 function CheckIns({ snapshot }) {
   const rows = checkIns(snapshot);
   const now = snapshotTime(snapshot);
+  const chain = snapshot?.topology?.chain || [];
   return (
     <Card title="Signed check-ins" data-testid="check-ins"
       lead="Each hospital signs a short status message every 10 seconds with its own key. The hub checks it against the key on record.">
@@ -117,11 +118,18 @@ function CheckIns({ snapshot }) {
             <ul className="check-ins">
               {rows.map((p) => {
                 const st = checkInStatus(p, now);
+                const facts = checkInFacts(p, chain);
                 return (
                   <li key={p.node_id} className="check-ins__row" data-node={p.node_id} data-proof={p.status}>
-                    <span className="check-ins__name" title={p.node_id}>{p.display_name}</span>
+                    <span className="check-ins__name">
+                      {p.display_name}
+                      <span className="check-ins__id">{p.node_id}</span>
+                    </span>
                     <Status tone={st.tone} label={st.label} />
-                    {p.rejection && <span className="check-ins__why">{p.rejection}</span>}
+                    {p.rejection && <span className="check-ins__why" data-testid="check-in-rejection">{p.rejection}</span>}
+                    <span className="check-ins__facts">
+                      {facts.map((f) => <span key={f.key} data-fact={f.key}>{f.text}</span>)}
+                    </span>
                   </li>
                 );
               })}

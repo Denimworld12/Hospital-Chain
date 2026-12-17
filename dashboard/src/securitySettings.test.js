@@ -36,7 +36,8 @@ const snapshot = {
   topology: { chain: ["hospital-a", "hospital-b"] },
   nodes: [{ node_id: "hospital-a", display_name: "Harbour General" }, { node_id: "hospital-b", display_name: "St Mary's" }],
   proofs: [
-    { node_id: "hospital-a", status: "verified", seconds_since_proof: 3, message: { image_version: "v1.1.0" } },
+    { node_id: "hospital-a", status: "verified", seconds_since_proof: 3, key_fingerprint: "SHA256:4f9a1c77e2",
+      message: { image_version: "v1.1.0", data_rows: 412 } },
     { node_id: "hospital-b", status: "stale", seconds_since_proof: 3 * 3600, message: { image_version: "v1.1.0" } },
   ],
 };
@@ -78,8 +79,23 @@ describe("the Security tab", () => {
 
   test("signed check-ins per hospital, with a dot and words", () => {
     const rows = text(security({ status: "ready", entries: [] }).match(/data-testid="check-ins".*?<\/section>/s)[0]);
-    assert.match(rows, /Harbour General Signature verified/);
-    assert.match(rows, /St Mary's None since 09:00/);
+    assert.match(rows, /Harbour General hospital-a Signature verified/);
+    assert.match(rows, /St Mary's hospital-b None since 09:00/);
+  });
+
+  test("each check-in shows the key it was signed with, how fresh it is, its rows and its place in the order", () => {
+    const card = (snap) => security({ status: "ready", entries: [] }, snap).match(/data-testid="check-ins".*?<\/section>/s)[0];
+    const harbour = text(card(snapshot).match(/<li[^>]*data-node="hospital-a".*?<\/li>/s)[0]);
+    assert.match(harbour, /Harbour General hospital-a Signature verified/);
+    assert.match(harbour, /Key SHA256:4f9a1c77e2/);
+    assert.match(harbour, /Last signed message 3 s ago/);
+    assert.match(harbour, /412 data rows/);
+    assert.match(harbour, /In the training order/);
+    const refused = { ...snapshot, proofs: [{ node_id: "hospital-b", status: "rejected", seconds_since_proof: 20,
+      rejection: "signature does not match the key on record" }] };
+    const mary = card(refused).match(/<li[^>]*data-node="hospital-b".*?<\/li>/s)[0];
+    assert.match(mary, /data-testid="check-in-rejection"[^>]*>signature does not match the key on record</);
+    assert.doesNotMatch(text(mary), /Key /, "no fingerprint line when the snapshot has none");
   });
 
   test("empty, loading and error states say what is going on", () => {

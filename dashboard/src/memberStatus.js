@@ -98,3 +98,19 @@ export function checkIns(snapshot) {
     return { ...p, display_name: names[id] || p.display_name || id };
   });
 }
+
+// The details under a hospital's check-in, as the old Signed check-ins page showed them: the key that signs its
+// messages (what an organiser checks against the fingerprint the hospital reads out), how long ago its last signed
+// message arrived, how many data rows it reports (a count, never the rows), and whether it is in the training order.
+// [{ key, text }], only the ones the snapshot knows.
+export function checkInFacts(proof, chain = []) {
+  const facts = [];
+  if (proof?.key_fingerprint) facts.push({ key: "fingerprint", text: `Key ${proof.key_fingerprint}` });
+  if (proof?.seconds_since_proof != null) {
+    facts.push({ key: "last", text: `Last signed message ${agoText(proof.seconds_since_proof)} ago` });
+  }
+  const rows = proof?.message?.data_rows;
+  if (rows != null) facts.push({ key: "rows", text: `${rows} data ${rows === 1 ? "row" : "rows"}` });
+  facts.push({ key: "order", text: chain.includes(proof?.node_id) ? "In the training order" : "Not in the training order" });
+  return facts;
+}
