@@ -219,6 +219,7 @@ const server = http.createServer(async (req, res) => {
 // The snapshot stream is for the logged-in admin only: the upgrade is refused without a session.
 const wss = new WebSocketServer({ noServer: true });
 server.on("upgrade", async (req, socket, head) => {
+  socket.on("error", () => {});
   try {
     if (new URL(req.url, "http://x").pathname !== "/ws" || !sameOrigin(req) || !(await auth.user(req))) {
       socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");

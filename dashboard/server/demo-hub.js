@@ -58,6 +58,7 @@ export function startDemoHub({
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   server.on("upgrade", (req, socket, head) => {
+    socket.on("error", () => {});
     if (parseUrl(req)?.pathname !== DEMO_WS || wss.clients.size >= maxClients) {
       socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       return;
