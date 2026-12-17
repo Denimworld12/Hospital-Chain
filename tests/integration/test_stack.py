@@ -508,8 +508,12 @@ def test_kill_a_tail_mid_round_the_run_waits_and_it_rejoins_from_its_checkpoint(
     assert {(n, r) for n, r in served} >= {(h, kill_node) for h in heads}
     waited = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'run_waiting'", (run_id,))
     assert {h for (h,) in waited} >= set(heads), "heads should log that the run waited while the tail was down"
-    resumed = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'run_wait_ended'", (run_id,))
-    assert {h for (h,) in resumed} >= set(heads), "heads should log how long the run waited"
+    # the heads leave the wait only once the rejoined tail's next update reaches them, a moment after its rejoin row
+    def heads_resumed():
+        rows = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'run_wait_ended'", (run_id,))
+        return {h for (h,) in rows} >= set(heads)
+
+    wait_until(heads_resumed, 60, what="heads log how long the run waited")
 
     wait_until(lambda: all(completed(n, run_id) for n in NODES), 240, what="run completes after the rejoin")
     final = {n: status(n)["current_round"] for n in NODES}
