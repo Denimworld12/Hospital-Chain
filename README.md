@@ -380,7 +380,7 @@ Open <http://localhost:8080> in a browser. It opens on MedChain's public landing
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens under `/app` (`/app/training`, `/app/nodes`, `/app/join-codes` and so on: each page
 has its own address, so a reload or a bookmark comes back to it, and a bookmark from before
-`/app` is sent on to its page). The landing and sign-in pages are only the UI's static
+`/app` is sent on to its page). The public pages (landing, sign-in and the two guides below) are only the UI's static
 files: they show no live data. Everything with data needs the admin's session: every
 `/api` route and the live snapshot WebSocket refuse a browser without one, on any page
 (`dashboard/server/auth.js`), and a signed-out visit to an `/app` page goes to the
