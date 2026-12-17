@@ -14,7 +14,9 @@ pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash
 STUBS = {
     "docker": """\
         echo "docker $*" >>"$STUB_LOG"
-        case " $* " in *" exec "*) echo "registration"; exit "${REGISTER_EXIT:-0}" ;; esac
+        # `docker compose exec -T` forwards its stdin to the container, as the real one does: under `curl | bash`
+        # that stdin is the rest of the script, so a call without </dev/null swallows it
+        case " $* " in *" exec "*) cat >/dev/null; echo "registration"; exit "${REGISTER_EXIT:-0}" ;; esac
         case " $* " in *" down "*) exit "${DOWN_EXIT:-0}" ;; esac
         case "$1" in
           run)
@@ -33,7 +35,7 @@ STUBS = {
 }
 
 
-def run_installer(tmp_path, **env):
+def run_installer(tmp_path, piped=False, **env):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     for name, body in STUBS.items():
@@ -43,8 +45,10 @@ def run_installer(tmp_path, **env):
     full = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "STUB_LOG": str(log),
             "MEDCHAIN_DIR": str(tmp_path / "MedChain"), "MEDCHAIN_HUB": "100.101.1.99",
             "ENROLLED_ID": "st-marys-3f9a", **env}
-    r = subprocess.run(["bash", str(ROOT / "deploy/install/install.sh")], env=full, stdin=subprocess.DEVNULL,
-                       start_new_session=True, capture_output=True, text=True, timeout=60)
+    script = ROOT / "deploy/install/install.sh"
+    # piped: as `curl -fsSL .../install.sh | bash` runs it, bash reading the script from its stdin
+    how = {"args": ["bash"], "input": script.read_text()} if piped else {"args": ["bash", str(script)], "stdin": subprocess.DEVNULL}
+    r = subprocess.run(**how, env=full, start_new_session=True, capture_output=True, text=True, timeout=60)
     return r, log.read_text() if log.exists() else ""
 
 
@@ -55,6 +59,17 @@ def test_an_unattended_install_enrolls_and_starts_the_hospital(tmp_path):
     assert [c.split()[1] for c in calls.splitlines()].count("run") == 1
     assert any(c.startswith("docker compose") and c.rstrip().endswith("up -d") for c in calls.splitlines())
     assert "ABCD-EFGH" not in r.stdout + r.stderr, "it never prints the join code"
+
+
+def test_piped_into_bash_it_runs_to_the_end_and_prints_the_commands(tmp_path):
+    """`curl ... | bash`: no command it runs may read bash's stdin, or the rest of the script is lost and it stops silently."""
+    r, calls = run_installer(tmp_path, piped=True, MEDCHAIN_DISPLAY_NAME="St Mary's",
+                             MEDCHAIN_JOIN_CODE="ABCD-EFGH-JKMN-PQRS-TVWX")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "node.registered" in calls
+    assert "Done. This computer is running hospital st-marys-3f9a" in r.stdout, r.stdout + r.stderr
+    for command in ("Watch it:", "Leave:", "Stop:"):
+        assert command in r.stdout
 
 
 def test_an_unattended_install_reports_why_enrollment_failed(tmp_path):
