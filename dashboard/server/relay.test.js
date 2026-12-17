@@ -127,3 +127,22 @@ test("prepareStart: refused past a stale member unless forced; a forced start sa
   assert.deepEqual(prepareStart(fresh, 7, { rounds: 5, force: true }, "admin"), { body: { rounds: 5, force: true } },
     "nothing was overridden, so nothing is recorded as forced");
 });
+
+test("the 409 calls a member reconnecting up to 60 s and offline from just past it, like the console", () => {
+  const at = (age) => startRefusal([member("hospital-a", 1), member("hospital-b", 2), member("hospital-c", age)], 7).body.detail;
+  assert.match(at(60), /hospital-c is reconnecting \(connection lost 60 s ago\)/);
+  assert.match(at(61), /hospital-c has been offline for 61 s/);
+  assert.match(at(7.5), /hospital-c is reconnecting/);
+});
+
+test("three or more missing members read as a list: A, B and C", () => {
+  const nodes = [member("hospital-a", 100), member("hospital-b", 200), member("hospital-c", 300)];
+  assert.match(startRefusal(nodes, 7).body.detail,
+    /^The run was not started\. hospital-a has been offline for 2 min, hospital-b has been offline for 3 min and hospital-c /);
+});
+
+test("silence over a day reads in hours until two days, then in days", () => {
+  assert.equal(silentFor(86400), "24 h");
+  assert.equal(silentFor(2 * 86400 - 3600), "47 h");
+  assert.equal(silentFor(2 * 86400), "2 days");
+});

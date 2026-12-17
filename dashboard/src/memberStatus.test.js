@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agoText, checkInStatus, clockTime, memberStatus, snapshotTime, statusText } from "./memberStatus.js";
+import { agoText, checkInStatus, clockTime, memberStatus, shortStatus, snapshotTime, statusText } from "./memberStatus.js";
 
 // 12:00 on the test machine's own clock, so the HH:MM reads the same in any timezone
 const NOON = new Date(2026, 11, 17, 12, 0, 0).getTime();
@@ -61,4 +61,24 @@ test("signed check-ins: verified, refused, none since HH:MM, none yet", () => {
   assert.equal(checkInStatus({ status: "stale", seconds_since_proof: 2 * 3600 }, NOON).label, "None since 10:00");
   assert.equal(checkInStatus({ status: "none" }, NOON).label, "None yet");
   assert.equal(checkInStatus(undefined, NOON).label, "None yet");
+});
+
+test("a negative age (the hub's clock stepped back) reads as 0 s, never as a negative time", () => {
+  assert.equal(agoText(-3), "0 s");
+});
+
+test("over a day reads in hours until two days, then in days", () => {
+  assert.equal(agoText(86400), "24 h");
+  assert.equal(agoText(2 * 86400), "2 days");
+});
+
+test("a quiet check-in with no age reads none recently, not a made-up time", () => {
+  assert.equal(checkInStatus({ status: "stale", seconds_since_proof: null }, NOON).label, "None recently");
+});
+
+test("the map's short status: never 'down', and no time for a member that never reported", () => {
+  assert.equal(shortStatus(memberStatus({ status: "alive" }, NOON)), "Online");
+  assert.equal(shortStatus(memberStatus(down(8), NOON)), "Reconnecting 8 s");
+  assert.equal(shortStatus(memberStatus(down(3 * 3600), NOON)), "Offline since 09:00");
+  assert.equal(shortStatus(memberStatus(down(null), NOON)), "Not connected yet");
 });

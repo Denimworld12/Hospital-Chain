@@ -224,3 +224,46 @@ test("no reason uses the old words: stale, down, heartbeat, Nodes", () => {
   const words = [startReadiness(s).reason, nextAction(s).title, nextAction(s).body, ...attention(s).map((i) => i.text)];
   for (const w of words) assert.doesNotMatch(w, /\bstale\b|\bdown\b|heartbeat|\bNodes\b/i, w);
 });
+
+test("the wait says start anyway only when Start anyway is offered: never past too few hospitals online", () => {
+  // one online, the rest reconnecting, offline or never seen: the server would refuse a forced start too
+  const s = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 20 }),
+    node("c", { status: "down", seconds_since_heartbeat: 3 * 3600 })], chain: ["hospital-a", "hospital-b", "hospital-c", "hospital-x"] });
+  const next = nextAction(s);
+  assert.equal(next.kind, "wait");
+  assert.equal(next.forceable, false);
+  assert.equal(startReadiness(s).forceable, undefined);
+  assert.doesNotMatch(next.body, /start anyway/i);
+  assert.match(next.body, /or remove them from the network\. A run needs at least 2 hospitals online; 1 is online now\.$/);
+});
+
+test("the wait says start anyway only when Start anyway is offered: never past different engines", () => {
+  const s = snap({ nodes: [node("a", { engine: "Q-GADMM (b=2)" }), node("b", { engine: "GADMM full precision" }),
+    node("c", { status: "down", seconds_since_heartbeat: 300 })] });
+  assert.doesNotMatch(nextAction(s).body, /start anyway/i);
+  assert.match(nextAction(s).body, /different engines/);
+  assert.doesNotMatch(nextAction(snap({ nodes: [node("a"), node("b")] }), "reconnecting").body || "", /start anyway/i);
+});
+
+test("the wait offers start anyway in its words exactly when it offers the button", () => {
+  const s = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 300 }), node("c")] });
+  assert.equal(nextAction(s).forceable, true);
+  assert.match(nextAction(s).body, /or start anyway\.$/);
+});
+
+test("a hospital that never connected is asked to connect, not to come back", () => {
+  const fresh = snap({ nodes: [node("a"), node("b")], chain: ["hospital-a", "hospital-b", "hospital-x"] });
+  assert.equal(nextAction(fresh).title, "Waiting for hospital-x to connect");
+  assert.match(nextAction(fresh).body, /Wait for it to connect, remove it from the network, or start anyway\.$/);
+  assert.match(startReadiness(fresh).reason, /Wait for it to connect, remove it/);
+  const mixed = snap({ nodes: [node("a"), node("b"), node("c", { status: "down", seconds_since_heartbeat: 300 })],
+    chain: ["hospital-a", "hospital-b", "hospital-c", "hospital-x"] });
+  assert.equal(nextAction(mixed).title, "Waiting for Hospital C and hospital-x to connect or come back online");
+});
+
+test("more than three hospitals waited for are counted in the title, not listed", () => {
+  const gone = ["b", "c", "d", "e"].map((id) => node(id, { status: "down", seconds_since_heartbeat: 300 }));
+  const s = snap({ nodes: [node("a"), node("f"), ...gone] });
+  assert.equal(nextAction(s).title, "Waiting for 4 hospitals to come back online");
+  assert.match(nextAction(s).body, /^Hospital B has been offline/);
+});

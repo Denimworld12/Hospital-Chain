@@ -16,8 +16,8 @@ export function silentFor(seconds) {
 }
 
 // A silent member in words, matching the console's status (src/memberStatus.js): reconnecting for the first
-// minute, offline after that, and "not connected yet" for one never heard from. Durations only: the hub's clock
-// time could be in another timezone from the organiser's.
+// minute, offline after that, and "not connected yet" for one never heard from. Durations only: the 409 is
+// written on the hub, with no browser clock to show a time of day in.
 function memberSilence(seconds) {
   if (seconds == null) return "has joined but has not connected yet";
   if (seconds <= 60) return `is reconnecting (connection lost ${silentFor(seconds)} ago)`;

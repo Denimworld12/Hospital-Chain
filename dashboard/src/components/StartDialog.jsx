@@ -14,6 +14,7 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
   // the server can refuse a start the snapshot did not yet show a reason for (a member went stale between pushes):
   // its 409 says whether Start anyway may override it
   const [serverForceable, setServerForceable] = useState(false);
+  const [serverStale, setServerStale] = useState([]);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -21,6 +22,7 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
     if (open && !dialog.open) {
       setMessage("");
       setServerForceable(false);
+      setServerStale([]);
       dialog.showModal();
     }
     if (!open && dialog.open) dialog.close();
@@ -32,6 +34,10 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
   const engines = configuredEngines(snapshot);
   const down = downHospitals(snapshot);
   const now = snapshotTime(snapshot);
+  // who Start anyway goes ahead without: the snapshot's hospitals not online, else the ones the server's 409 named
+  const missingList = (down.length ? down : serverStale).map((n) => n.display_name || n.node_id);
+  const missing = missingList.length ? missingList.join(", ") : "the hospitals that are not online";
+  const missingPronoun = missingList.length === 1 ? "it" : "them";
 
   // force: start although a chain member is not online (the server refuses that start otherwise, RV-U7)
   const start = async (force = false) => {
@@ -44,6 +50,7 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
       else {
         setMessage(res.detail || res.error || "The nodes refused the request.");
         setServerForceable(res.force_available === true);
+        setServerStale(Array.isArray(res.stale) ? res.stale : []);
       }
     } catch {
       setMessage("Could not reach the dashboard server.");
@@ -82,13 +89,14 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
         </p>
         <p className="note">
           Each trains on its own patients and sends compressed updates to its neighbours only. The run stops at its
-          configured round limit, or earlier once the hospitals agree (consensus).
+          configured round limit, or earlier once the hospitals agree on one model.
         </p>
       </section>
       {!ready.ok && <p className="start-dialog__reason" id="start-dialog-reason">{ready.reason}</p>}
       {offerStartAnyway(ready, serverForceable) && (
         <p className="note" data-testid="start-force-note">
-          Start anyway begins the run without them. It is recorded under your name in the activity log.
+          Start anyway begins the run now, without {missing}. It waits for {missingPronoun} at every round and will
+          most likely end without agreement. It is recorded under your name in the activity log.
         </p>
       )}
       {message && <p className="start-dialog__reason" role="status">{message}</p>}

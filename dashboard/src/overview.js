@@ -46,6 +46,20 @@ function listed(words) {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+// Who a title names: the hospitals themselves, or their count once there are more than three (a long list of
+// names in the display font fills a phone screen).
+function named(list) {
+  return list.length > 3 ? `${list.length} hospitals` : listed(list.map(name));
+}
+
+// What the hospitals not online have to do before a run can start: "connect" for members that never have,
+// "come back" for members that went quiet, "connect or come back" for a mix.
+function comeBack(snapshot, down) {
+  const now = snapshotTime(snapshot);
+  const fresh = down.filter((n) => memberStatus(n, now).state === "not-connected").length;
+  return fresh === down.length ? "connect" : fresh ? "connect or come back" : "come back";
+}
+
 // "St Mary's has been offline since 09:12 (3 h ago)", one clause per hospital that is not online.
 function whoIsMissing(snapshot, down) {
   const now = snapshotTime(snapshot);
@@ -59,8 +73,8 @@ function missingReason(snapshot, down) {
   const allReconnecting = down.every((n) => memberStatus(n, now).state === "reconnecting");
   const lead = allReconnecting ? `Waiting a moment for ${listed(down.map(name))}. ` : "";
   return `${lead}${whoIsMissing(snapshot, down)}. A run started now would wait for ${itThem(down)} at every round `
-    + `and end without an agreed model. Wait for ${itThem(down)} to come back, remove ${itThem(down)} from the `
-    + "network, or start anyway.";
+    + `and end without an agreed model. Wait for ${itThem(down)} to ${comeBack(snapshot, down)}, remove `
+    + `${itThem(down)} from the network, or start anyway.`;
 }
 
 // A run state in words: "ended_without_consensus" (the round limit came before the hospitals agreed) reads as
@@ -137,10 +151,15 @@ export function nextAction(snapshot, connection = "live") {
   }
   const down = downHospitals(snapshot);
   if (down.length) {
+    // "or start anyway" only when Start anyway is really there: another reason (too few hospitals online,
+    // different engines, no live connection) blocks a forced start too, and then the body says that reason
     const ready = startReadiness(snapshot, connection);
-    return { kind: "wait", title: `Waiting for ${listed(down.map(name))} to come back online`,
-      body: `${whoIsMissing(snapshot, down)}. A run started now would wait for ${itThem(down)} at every round. `
-        + `Wait for ${itThem(down)}, remove ${itThem(down)} from the network, or start anyway.`,
+    const verb = comeBack(snapshot, down);
+    const ways = ready.forceable
+      ? `Wait for ${itThem(down)} to ${verb}, remove ${itThem(down)} from the network, or start anyway.`
+      : `Wait for ${itThem(down)} to ${verb}, or remove ${itThem(down)} from the network. ${ready.reason || ""}`.trim();
+    return { kind: "wait", title: `Waiting for ${named(down)} to ${verb === "connect" ? "connect" : `${verb} online`}`,
+      body: `${whoIsMissing(snapshot, down)}. A run started now would wait for ${itThem(down)} at every round. ${ways}`,
       to: "/app/nodes", cta: "See the hospitals", forceable: ready.forceable === true };
   }
   if (online.length < MIN_HOSPITALS) {

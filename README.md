@@ -589,7 +589,7 @@ shows each hospital's signed proof of origin.
 The Overview on a fresh hub, and during a run, and the Start dialog. (These three were
 captured from the dashboard UI fed a sample snapshot, not from a live stack.)
 
-![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "Needs 2 online hospitals (0 now)."](docs/screenshots/overview-empty.png)
+![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "A run needs at least 2 hospitals online; none are online now."](docs/screenshots/overview-empty.png)
 
 ![Overview during a run: TRAINING: ROUND 42 OF 200, four hospitals online, network loss, bytes this round, proofs verified, the chain and the network loss chart](docs/screenshots/overview.png)
 

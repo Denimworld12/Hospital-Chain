@@ -6,10 +6,11 @@ import stethoscope from "@assets/stethoscope.svg";
 import ecg from "@assets/ecg-wave.svg";
 import { useEffect, useRef, useState } from "react";
 import { Illustration, SectionHeading, StatusDot } from "./ui.jsx";
+import MemberStatus from "./MemberStatus.jsx";
 import { subscribeUpdates } from "../useSnapshot.js";
 import { Link } from "../router.js";
 import { H, W, chainLinks, chainMembers, layout } from "../topologyLayout.js";
-import { memberStatus, snapshotTime, statusText } from "../memberStatus.js";
+import { memberStatus, shortStatus, snapshotTime } from "../memberStatus.js";
 
 const ART = { lg: hospitalLg, md: hospitalMd, sm: hospitalSm };
 
@@ -142,12 +143,13 @@ export default function Topology({ snapshot }) {
                   transform={`rotate(${p.tilt} ${p.x} ${p.y})`}
                   opacity={p.status === "alive" ? 1 : 0.45}
                 />
-                <circle cx={p.x + p.size * 0.36} cy={p.y - p.size * 0.6} r="11" className={`topo__dot topo__dot--${p.status === "alive" ? "alive" : "down"}`} />
+                <circle cx={p.x + p.size * 0.36} cy={p.y - p.size * 0.6} r="11"
+                  className={`topo__dot topo__dot--${memberStatus(p, heardAt).state}`} />
                 <text x={p.x} y={p.y + p.size * 0.28 + 8} className="topo__name" textAnchor="middle">
                   {p.display_name}
                 </text>
                 <text x={p.x} y={p.y + p.size * 0.28 + 30} className="topo__meta" textAnchor="middle">
-                  {p.position}. {p.role} / {p.status === "alive" ? `round ${p.current_round || 0}` : `down ${Math.round(p.seconds_since_heartbeat || 0)}s`}
+                  {p.position}. {p.role} / {p.status === "alive" ? `round ${p.current_round || 0}` : shortStatus(memberStatus(p, heardAt))}
                 </text>
                 {!p.dense && p.patients != null && (
                   <text x={p.x} y={p.y + p.size * 0.28 + 50} className="topo__meta" textAnchor="middle">
@@ -161,7 +163,7 @@ export default function Topology({ snapshot }) {
         <ul className="topo__legend">
           {placed.map((n) => (
             <li key={n.node_id}>
-              <StatusDot status={n.status} label={false} /> {n.position}. {n.display_name} ({n.role}): {statusText(memberStatus(n, heardAt))}
+              {n.position}. {n.display_name} ({n.role}): <MemberStatus node={n} now={heardAt} />
             </li>
           ))}
           {left.map((n) => (

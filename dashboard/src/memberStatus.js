@@ -60,6 +60,14 @@ export function statusText(st) {
   return st.detail ? `${st.label} (${st.detail})` : st.label;
 }
 
+// A status short enough for a label on the topology map: "Online", "Reconnecting 8 s", "Offline since 09:12",
+// "Not connected yet". Never a made-up time for a member that has never reported.
+export function shortStatus(st) {
+  if (st.state === "reconnecting") return `Reconnecting ${st.detail}`;
+  if (st.state === "not-connected") return "Not connected yet";
+  return st.label;
+}
+
 // A hospital's signed check-ins (node/proof.py, every 10 s, checked by the hub): the words for its newest one.
 // A quiet hospital reads "None since 09:12" rather than a vague "no recent message".
 export function checkInStatus(proof, now = Date.now()) {
