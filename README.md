@@ -963,7 +963,8 @@ On A - B - C every ADMM variant reaches the centralized optimum; Q-GADMM b=2
 does it in 69 rounds and 3.3 kB against gossip's 204.8 kB after 400 rounds (and
 gossip's hospitals still disagree). At d = 16, b=4 needs even fewer total bytes
 (2.8 kB) because it reaches consensus in 44 rounds. On all five hospitals, b=2
-reaches consensus in 158 rounds and 15.2 kB.
+reaches consensus in 158 rounds and 15.2 kB (on the whole slices; on the
+benchmark's 70% training splits below it does in 4 of 10).
 
 ## Does every hospital gain? (benchmark)
 
@@ -972,39 +973,93 @@ python experiments/benchmark.py                 # ~20 minutes; --quick for a smo
 python experiments/benchmark.py --flower-python <python with flwr[simulation]>   # adds FedAvg in Flower
 ```
 
-For every site it compares, on that site's own held-out rows, a model trained
-on the site alone, the model the site holds after a Q-GADMM b=2 chain over every
-site (the production engine, in process), and that shared model with a local
-Platt recalibration fit on the site's own training rows. It repeats this over
-10 random 70/30 splits and reports 95% confidence intervals and the **worst
-site's gain** over local-only (per split, the minimum over sites). FedAvg in
-[Flower](https://flower.ai)'s simulator (`experiments/flower_fedavg.py`, run in
-its own environment) is an outside reference on the same rows. Two settings:
-the five UCI hospitals as they are (`data/slices/`), and the Kaggle cardio data
-(`data/cardio/`, 6,000 rows per repetition) dealt to 5 sites with Dirichlet
-label skew, alpha from 0.1 (strong) to 10 (almost none). Results:
-`experiments/out/benchmark.json` and `benchmark.png`.
+For every site it scores, on that site's own held-out rows:
 
-What it shows, honestly:
+- **base rate**: the site's training positive rate for every patient (the bar any
+  model has to clear);
+- **local-only**: sklearn's default logistic regression (L2, C=1, not tuned) on
+  the site's own training rows;
+- **shared**: one model for every site, the mean of the sites' models after a
+  Q-GADMM b=2 chain over every site's training rows (the production engine, in
+  process; no rows leave a site);
+- **shared + calibration**: that model with a local Platt recalibration, fit on
+  the site's own training rows (in-sample);
+- two references that a hospital would not run: **pooled**, the centralized
+  optimum the chain is after (an unpenalized logistic regression on all training
+  rows pooled), and **FedAvg** in [Flower](https://flower.ai)'s simulator
+  (`experiments/flower_fedavg.py`, its own environment; plain gradient descent,
+  no penalty).
 
-- **Sharing helps ranking where a site has little signal of its own.**
-  Hospital-c (140 rows) goes from AUC 0.64 to 0.69 and hospital-e (42 rows)
-  from 0.72 to 0.77, with accuracy up at a and c. The two large sites are level
-  on AUC; hospital-b loses a little accuracy (0.83 to 0.80).
-- **Uncalibrated, the shared model loses accuracy at small, skewed sites**
-  (hospital-d 0.95 to 0.79, hospital-e 0.89 to 0.82), because their base rate
-  (0.90-0.98) is far from the pooled one. Local calibration, which uses no
-  other site's data, takes them back to 0.94 and 0.87.
-- **The worst site still does not gain.** On the UCI sites the worst site's
-  accuracy gain is -0.05 [-0.06, -0.03] with calibration (-0.20 without), and
-  its AUC gain is -0.16 [-0.26, -0.06]: hospital-d's test split has about one
-  negative patient, so its AUC is mostly noise, but the claim "every hospital
-  gains" is not shown. Under Dirichlet label skew the calibrated worst-site
-  accuracy gain is between -0.03 and 0.00 at every alpha, against -0.05 to
-  -0.39 uncalibrated.
-- **FedAvg lands where Q-GADMM does** (same model class, same data): the
-  differences are inside the intervals, so the evidence is about what a shared
-  linear model does for each site, not about the training algorithm.
+Metrics are balanced accuracy (with sensitivity and specificity), ROC-AUC, and
+the Brier score and log-loss of the probabilities. Plain accuracy is in the JSON
+but is not used for claims: at a 90-98% positive site, predicting "positive" for
+everyone scores 0.90-0.98. Everything is repeated over 10 random 70/30 splits.
+Gains over local-only are paired per split. The intervals are **split-to-split
+variability**: the Nadeau-Bengio corrected resampled t, clipped to the metric's
+range. They describe these sites' rows resplit, not new patients or new
+hospitals. The **worst site's gain** (per split, the minimum over sites) comes
+with which site was worst and a no-effect reference, made by flipping the sign of
+each site's gain at random. A minimum of noisy differences is negative even when
+nothing changes.
+
+Two settings:
+- **The five UCI hospitals** as they are (`data/slices/`).
+- **The Kaggle cardio data** (`data/cardio/`, 6,000 rows per repetition), dealt to
+  5 sites with Dirichlet label skew, alpha from 0.1 (strong) to 10 (almost none).
+  - Draws are repeated until every site has 30 rows, so the skew is conditioned on
+    that.
+  - Features are z-scored with training-row statistics only.
+
+Results are in `experiments/out/benchmark.json` and `benchmark.png`.
+
+What the numbers support:
+
+- **Consensus was not always reached, but the shared model is the pooled one.**
+  - **UCI hospitals:** 4 of 10 chains reached consensus (edge residual < 1e-3)
+    within 300 rounds.
+    - The other 6 stalled at a residual of 3e-3 to 6e-3, with the sites' models
+      within 0.002 of each other in every coordinate.
+    - The shared model scores the same as the pooled reference at every site, to
+      within 0.004.
+  - **Cardio sweep:** no chain reached consensus at any alpha in 300 rounds.
+    - The final residuals were 0.006 to 0.97, and up to 0.22 between sites' models
+      at alpha 0.1 and 0.3.
+    - More rounds, a higher rho, more local steps and full precision did not get
+      them under 1e-3 in 400 rounds.
+    - There, "shared" is the average of models that do not yet agree.
+- **At the two small, 90-98% positive sites, nobody has a useful classifier.**
+  - Local-only at hospital-d and hospital-e predicts positive for everyone in
+    every split (balanced accuracy 0.50).
+  - Local calibration pulls the shared model back to nearly that: 0.50 and 0.53.
+    It restores the probabilities, not discrimination:
+    - Brier 0.056 vs 0.145 uncalibrated at d (base rate 0.050);
+    - 0.096 vs 0.140 at e (base rate 0.094).
+  - Uncalibrated, the shared model's balanced accuracy there (0.61, 0.75) varies
+    from 0.2 to 1.0 across splits: each test set has about 2 negative patients.
+- **No site's gain from sharing is shown.**
+  - Every paired gain of the shared model over local-only, in balanced accuracy or
+    AUC, has an interval that includes zero.
+  - The largest is at hospital-c (140 rows): +0.045 AUC [-0.002, +0.092] and
+    +0.052 balanced accuracy [-0.002, +0.107], suggestive at most.
+  - Hospital-e's +0.05 AUC [-0.20, +0.30] is no evidence either way.
+  - The two large sites are level.
+  - The shared model's probabilities are worse than local-only at b, d and e
+    (Brier), and calibration narrows that gap.
+- **Neither "every hospital gains" nor "a small hospital loses" is shown.**
+  - On the UCI sites the calibrated worst-site balanced accuracy gain is -0.025
+    [-0.057, +0.008], against -0.059 expected with no effect at all.
+  - The worst site moves between splits: b in 7, d in 2, e in 1.
+  - The AUC worst-site gain is -0.16, against a no-effect -0.14.
+  - The one clear worst-site loss is the uncalibrated shared model's Brier score:
+    -0.109 [-0.165, -0.052], against a no-effect -0.067. Calibrated, it is -0.027
+    against -0.021.
+  - Under Dirichlet skew, the calibrated worst-site gains sit inside the no-effect
+    reference at every alpha.
+  - At alpha 0.1, 26 of the 50 site test sets hold one class and are left out of
+    AUC and balanced accuracy.
+- **FedAvg lands where Q-GADMM and the pooled fit do** (same model class, same
+  rows), so this is evidence about a shared linear model, not about the training
+  algorithm.
 
 ## How MedChain differs from Flower and NVIDIA FLARE
 
