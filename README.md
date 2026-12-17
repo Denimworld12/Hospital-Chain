@@ -827,8 +827,8 @@ it is not once hospitals run on separate machines. So:
     first relayed value wins). The stop gate limits the damage: a node adopts or
     proposes a stop only after it has detected consensus itself, on rounds where
     its own edges were freshly exchanged and below epsilon, so a relaying
-    attacker can at most trim the last few lead rounds. Authenticated per-edge residuals are follow-up work, together
-    with the ledger / k-of-n run control.
+    attacker can at most trim the last few lead rounds. Authenticated per-edge
+    residuals are follow-up work, together with the ledger / k-of-n run control.
   - **The gossip baseline** checks only the size and finiteness of a
     neighbour's weights, so one finite but absurd packet can still ruin its
     model. It is the comparison baseline, not the production engine.
