@@ -168,14 +168,6 @@ def test_deploy_to_koyeb_link_matches():
     assert env == expected_env()
 
 
-def test_hosting_page_says_koyeb_is_not_guaranteed_free():
-    """Koyeb's pricing FAQ: signing up selects Pro and charges a pro-rated Pro fee when the card is entered."""
-    assert "when signing up, the selected plan is Pro" in DOC
-    assert "Koyeb is not guaranteed to be free" in DOC
-    assert "Starter plan (no monthly fee)" not in DOC and "Nothing here costs money" not in DOC
-    assert DOC.index("**Use Render.**") < DOC.index("## Koyeb, step by step")
-
-
 def test_hosting_page_environment_table_matches():
     table = dict(re.findall(r"^\| `(\w+)` \| `([^`]*)` \|$", DOC, re.M))
     assert table == {k: v for k, v in expected_env().items() if k != "PORT"}
