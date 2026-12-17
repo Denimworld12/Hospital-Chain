@@ -48,7 +48,6 @@ import secrets
 import shutil
 import ssl
 import sys
-import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -280,8 +279,9 @@ def slice_name(answer: dict) -> str | None:
     return (answer.get("data_slice") or {}).get("name") or None
 
 
-def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
-    """The same layout as a scripts/provision.py kit, so deploy/node.yml runs it unchanged."""
+def write_kit(out: Path, answer: dict, keys: Keys, env: str, runtime: str = "docker") -> None:
+    """The same layout as a scripts/provision.py kit, so deploy/node.yml runs it unchanged (and so does the native
+    bundle's `medchain-node start --kit`, node/native.py). `runtime` only picks the commands its README shows."""
     node_id = answer["node_id"]
     pki = out / "pki"
     _write(pki / node_id / "tls.key", _pem_key(keys.tls), private=True)
@@ -299,33 +299,38 @@ def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
         _write(out / "data" / f"{node_id}.csv", answer["data_slice"]["csv"])
     else:
         (out / "data").mkdir(parents=True, exist_ok=True)
+    native = runtime == "native"
+    launcher = os.environ.get("MEDCHAIN_LAUNCHER") or "medchain-node"  # the bundle's launcher sets its own path
+    run = f'"{launcher}"' if " " in launcher else launcher
+    validate = (f"{run} data validate data/{node_id}.csv" if native else
+                f"docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.data "
+                f"validate /data/{node_id}.csv")
     data_note = ("The node trains on `data/{id}.csv`, which never leaves this computer." if has_slice
                  else "Put this hospital's data export at `data/{id}.csv` (it never leaves this computer) and check it\n"
-                      "first: `docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.data "
-                      "validate /data/{id}.csv`\n(add `--mapping` if its columns or codes differ from the schema; "
-                      "`python -m node.data schema` lists them).").format(id=node_id)
+                      "first: `{validate}`\n(add `--mapping` if its columns or codes differ from the schema; "
+                      "`{schema}` lists them).").format(id=node_id, validate=validate,
+                                                        schema=f"{run} data schema" if native else
+                                                        "python -m node.data schema")
     engine = {"display_name": answer["display_name"], **answer["engine"]}
     _write(out / "config" / "node.yaml", f"# {answer['display_name']} ({node_id}): the engine settings every hospital "
                                          "of this network shares, from the hub.\n" + yaml.safe_dump(engine, sort_keys=False))
     (out / "deploy").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(NODE_COMPOSE, out / "deploy" / "node.yml")
-    _write(out / "README.md", textwrap.dedent(f"""\
-        # MedChain hospital: {answer['display_name']} (`{node_id}`)
-
-        Enrolled with a join code. This folder holds this hospital's private keys: don't share it.
-        {data_note}
-
-        ```sh
-        docker compose --project-directory . -f deploy/node.yml up -d     # start (or restart)
-        docker compose --project-directory . -f deploy/node.yml logs -f   # watch
-        docker compose --project-directory . -f deploy/node.yml exec node python -m node.leave   # leave (kept)
-        docker compose --project-directory . -f deploy/node.yml down      # stop
-        ```
-
-        After a leave, starting the node again does not put this hospital back in the network:
-        run `docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.leave --rejoin`
-        first.
-        """))
+    commands = ([f"{run} start --kit .        # run it in this window (the installer runs it in the background)",
+                 f"{run} logs --kit . -f      # watch",
+                 f"{run} leave --kit .        # leave the chain at the next round boundary (kept)",
+                 f"{run} stop --kit .         # stop"] if native else
+                ["docker compose --project-directory . -f deploy/node.yml up -d     # start (or restart)",
+                 "docker compose --project-directory . -f deploy/node.yml logs -f   # watch",
+                 "docker compose --project-directory . -f deploy/node.yml exec node python -m node.leave   # leave (kept)",
+                 "docker compose --project-directory . -f deploy/node.yml down      # stop"])
+    rejoin = (f"{run} leave --kit . --rejoin" if native else
+              "docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.leave --rejoin")
+    _write(out / "README.md", f"# MedChain hospital: {answer['display_name']} (`{node_id}`)\n\n"
+                              "Enrolled with a join code. This folder holds this hospital's private keys: don't share "
+                              f"it.\n{data_note}\n\n```sh\n" + "\n".join(commands) + "\n```\n\n"
+                              "After a leave, starting the node again does not put this hospital back in the network:\n"
+                              f"run `{rejoin}`\nfirst.\n")
     _write(out / ".env", env)
 
 
@@ -357,6 +362,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--image-version", default=os.environ.get("IMAGE_VERSION") or IMAGE_VERSION)
     ap.add_argument("--image", default=os.environ.get("MEDCHAIN_IMAGE") or None, help="the node image repository")
     ap.add_argument("--force", action="store_true", help="enroll again even if --out already holds an enrolled kit")
+    ap.add_argument("--runtime", choices=("docker", "native"), default="docker",
+                    help="how this kit is run: in the node image (deploy/node.yml), or by the native bundle's "
+                         "medchain-node (node/native.py); only changes the commands its README shows")
     # the install scripts pass free text through the environment (Windows PowerShell mangles quotes in arguments)
     ap.add_argument("--host-name", default=env("MEDCHAIN_HOST_NAME"),
                     help="this computer's name, for the dashboard's proof of origin (default: $MEDCHAIN_HOST_NAME)")
@@ -387,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
     host = {"hostname": args.host_name, "os": args.host_os, "booted_at": args.host_booted_at,
             "tailscale_device": args.tailscale_device}
     write_kit(args.out, answer, keys, kit_env(answer, hub_host, hub_port, advertise, args.port, args.image_version,
-                                              args.image, host))
+                                              args.image, host), runtime=args.runtime)
     data = (slice_name(answer) if slice_name(answer) is not None
             else f"none from the hub: put this hospital's export at {args.out / 'data' / (answer['node_id'] + '.csv')}")
     print(f"enrolled {answer['display_name']} as {answer['node_id']} (data: {data})")

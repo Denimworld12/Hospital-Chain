@@ -29,7 +29,7 @@ jobs:
         run: python experiments/compare_engines.py --out /tmp/compare-out-5 --no-sweep --chain hospital-a,hospital-b,hospital-c,hospital-d,hospital-e
 
   install-ps1-windows:
-    name: install.ps1 under Windows PowerShell 5.1 (stubbed docker and tailscale)
+    name: install.ps1 and install-native.ps1 under Windows PowerShell 5.1 (stubbed docker, tailscale and bundle)
     runs-on: windows-latest
     env:
       # the Windows PowerShell that ships with Windows, as friends run the installer; the stubs run in Git's bash
@@ -43,7 +43,7 @@ jobs:
       # cryptography: the stub hub's throwaway TLS certificate (tests/unit/stub_hub.py)
       - run: pip install pytest==8.3.4 cryptography==44.0.0
       - run: powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-      - run: python -m pytest tests/unit/test_install_ps1.py -v -rs
+      - run: python -m pytest tests/unit/test_install_ps1.py tests/unit/test_install_native_ps1.py -v -rs
 
   lint:
     name: ruff + eslint (changed files only)

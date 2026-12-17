@@ -160,7 +160,20 @@ test("the join guide says the code goes only into the installer, never into a we
 
 test("the join guide lists the four steps in order", () => {
   const titles = [...render(pages.join).html.matchAll(/guide__step-title">([^<]+)</g)].map((m) => text(m[1]));
-  assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Docker and Tailscale", "Run the installer", "You're in"]);
+  assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Tailscale", "Run the installer", "You're in"]);
+});
+
+test("the join guide shows each system its own native install command, and says the downloads are unsigned", () => {
+  const html = render(pages.join).html;
+  const systems = [...html.matchAll(/data-testid="join-os"><b>([^<]+)<\/b>/g)].map((m) => m[1]);
+  assert.deepEqual(systems, ["macOS:", "Linux:", "Windows:"]);
+  const t = text(html);
+  assert.match(t, /install-native\.sh \| MEDCHAIN_HUB=… bash/);
+  assert.match(t, /install-native\.ps1 \| iex/);
+  assert.match(t, /no Docker and no Python/);
+  assert.match(t, /not code-signed yet/);
+  assert.match(t, /More info ?, then Run anyway/);
+  assert.doesNotMatch(t, /Install Docker/);
 });
 
 test("both pages say what really leaves a hospital, and the limits of the privacy claim", () => {

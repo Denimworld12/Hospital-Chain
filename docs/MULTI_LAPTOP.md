@@ -6,17 +6,69 @@ laptop. Your laptop runs one hospital. It trains on the small data file in your 
 and the only thing it sends out is model updates, to the one or two laptops next to
 it in the chain.
 
-You do not need to know Docker or programming. There are two ways in:
+You do not need to know Docker or programming. There are three ways in:
 
-- **One command with a join code (start here).** Install two apps, then paste one
-  command and answer two questions. No zip file, no files to edit, no secret to type.
+- **One command with a join code, no Docker (start here).** Install Tailscale, then
+  paste one command and answer two questions. MedChain comes as one download for your
+  system that brings everything it needs.
+- **The same with Docker**, for a release without the native download, or if you
+  prefer Docker.
 - **A kit** (a zip from the organiser) and three commands, further down. It still works.
 
-**What you need:** a laptop (Windows 10/11, Mac or Linux) with at least 8 GB of
-memory, about 5 GB of free disk space, and permission to install apps. Keep it
-plugged in.
+**What you need:** a laptop with at least 8 GB of memory, about 3 GB of free disk space
+(5 GB with Docker), and permission to install apps. It runs Windows 10/11 (x64), macOS 14
+or newer (Apple Silicon) or 13 or newer (Intel), or Linux with glibc 2.28 or newer (Ubuntu
+20.04 or later). Keep it plugged in.
 
-## The quick way: one command with a join code
+## The quickest way: one command, no Docker
+
+1. Install **Tailscale** and join the organiser's tailnet: the Tailscale half of step 1
+   of the kit way below. You do not need Docker.
+2. The organiser gives you a **join code** and the command for your system, with their
+   hub's address and their release (`<release>` below, e.g. `v1.2.0`) already in it. Their
+   dashboard shows it under the code.
+3. **Mac:** open **Terminal** and paste:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.sh | MEDCHAIN_HUB=100.101.1.99 bash
+   ```
+
+   **Linux:** the same command, in your terminal.
+
+   **Windows:** open **PowerShell** (Start menu, type "PowerShell") and paste:
+
+   ```powershell
+   $env:MEDCHAIN_HUB = "100.101.1.99"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.ps1 | iex
+   ```
+
+4. It checks Tailscale, the hub and disk space, and asks for your hospital's name and
+   the join code, as in the Docker way below. Then:
+   - it downloads MedChain for your system (about 250 MB) and checks it against the
+     release's checksums;
+   - it enrolls, making your keys on your laptop;
+   - it starts your hospital in the background;
+   - it says "Done" once the hub has placed it.
+
+   No administrator password is needed.
+5. Your hospital starts again by itself when you log in. On a Mac it runs as a launchd
+   agent, on Linux as a systemd user service, and on Windows from a shortcut in your
+   Startup folder. Run the same command again after an update, or to check on it: it
+   keeps your keys.
+
+At the end it prints three commands with their full paths: **Watch it**
+(`medchain-node logs --kit ~/MedChain -f`), **Leave** (`medchain-node leave --kit
+~/MedChain`) and **Stop**. If Windows asks whether Python may use the network, tick
+**Private networks** and allow.
+
+These downloads are **not code-signed yet**. With the command above you see no warning.
+If you download the program in a browser and open it by hand, see the README's
+[Install a hospital natively](../README.md#install-a-hospital-natively-no-docker) for what
+macOS and Windows show and how to allow it.
+
+The organiser's release must include the native downloads (`v1.1.0` does not). If the
+command says it could not download the MedChain program, use the Docker way below.
+
+## The quick way with Docker: one command with a join code
 
 1. Install **Docker Desktop** and **Tailscale** and join the organiser's tailnet:
    step 1 of the kit way below (only that step). Open Docker Desktop and wait for

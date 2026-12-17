@@ -48,6 +48,7 @@ Leeds General, which joined with a one-time join code. The run reached consensus
   - [How MedChain differs from Flower and NVIDIA FLARE](#how-medchain-differs-from-flower-and-nvidia-flare)
 - **Deploy and reference**
   - [Running on separate machines](#running-on-separate-machines)
+    - [Install a hospital natively (no Docker)](#install-a-hospital-natively-no-docker)
     - [The deployment: one file per laptop](#the-deployment-one-file-per-laptop)
     - [Provision one kit per hospital](#provision-one-kit-per-hospital)
     - [Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)
@@ -60,11 +61,13 @@ Leeds General, which joined with a one-time join code. The run reached consensus
 
 ## Quick start
 
-**1. Install what you need.** The installer checks for both and tells you if one is missing.
+**1. Install what you need.** The installer checks and tells you if something is missing.
 
-- **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows
-  or Mac, [Docker Engine](https://docs.docker.com/engine/install/) on Linux. Start it and
-  leave it running.
+- **Nothing else for MedChain itself** with the native installer: it downloads MedChain
+  for your computer (it brings its own Python; no Docker). With the Docker installer
+  instead, **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on
+  Windows or Mac, [Docker Engine](https://docs.docker.com/engine/install/) on Linux, started
+  and left running.
 - **Tailscale**, which connects the laptops to each other: [download it](https://tailscale.com/download),
   then log in.
   - **Windows or Mac:** click the Tailscale icon (system tray or menu bar), choose **Log
@@ -84,7 +87,24 @@ command fetches everything it needs. The same steps are on the dashboard's publi
    - **Windows:** Start menu, type `PowerShell`, press Enter.
    - **Mac:** open **Terminal**.
    - **Linux:** open your terminal.
-3. Paste the command and press Enter.
+3. Paste the command and press Enter. The dashboard shows one per system, for the release
+   the organiser's hub runs (`<release>` below):
+   - **macOS:**
+
+     ```sh
+     curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.sh | MEDCHAIN_HUB=100.x.y.z bash
+     ```
+
+   - **Linux:** the same command as macOS.
+   - **Windows:**
+
+     ```powershell
+     $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.ps1 | iex
+     ```
+
+   These native installers need a release whose GitHub release carries the native
+   bundles (see [Install a hospital natively](#install-a-hospital-natively-no-docker));
+   `v1.1.0` has none. **With Docker instead** (and for `v1.1.0`):
    - **Windows:**
 
      ```powershell
@@ -100,9 +120,11 @@ command fetches everything it needs. The same steps are on the dashboard's publi
      curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.sh | MEDCHAIN_HUB=100.x.y.z bash
      ```
 
-   It checks Docker, Tailscale, the hub and disk space, then starts the hospital.
+   It checks Tailscale, the hub and disk space (and Docker, for the Docker installer), then
+   starts the hospital.
 4. Type the hospital's name, then paste the join code.
-5. Wait until it says `Done`: about 5 minutes the first time (a 2 GB download). There is
+5. Wait until it says `Done`: a few minutes the first time (the native download is about
+   250 MB; the Docker image about 2 GB). There is
    nothing else to set up. If it ends with `Started, but not connected yet` instead (exit
    code 2), the hospital runs but the hub has not placed it: send the organiser the line
    after `The hospital says:`.
@@ -273,6 +295,12 @@ assessment as a PDF. Below it, an ECG image upload is classified as normal,
 myocardial infarction or abnormal heartbeat.
 
 ## Requirements
+
+A **hospital's computer** that joins a network with the native installer needs only
+Tailscale: macOS 14+ on Apple Silicon or 13+ on Intel, Windows 10/11 on x64, or Linux with
+glibc 2.28+ on x64 or arm64, and about 3 GB free
+([Install a hospital natively](#install-a-hospital-natively-no-docker)). Running the whole
+stack, the organiser's hub, or a hospital with the Docker installer needs:
 
 - **Docker** with the **Docker Compose v2** plugin (`docker compose ...`).
   Everything else runs inside containers: Python 3.12 with CPU-only PyTorch for
@@ -1357,6 +1385,107 @@ the hub machine's Tailscale IP.
 is the guide for someone who has never used Docker: installing Docker Desktop and
 Tailscale, the kit, the preflight, the hotspot fallback and a troubleshooting table.
 
+### Install a hospital natively (no Docker)
+
+A hospital does not need Docker or Python. Each release can carry a **self-contained
+node bundle** per system, built by [`.github/workflows/bundles.yml`](.github/workflows/bundles.yml)
+from [`packaging/bundle/build_bundle.py`](packaging/bundle/build_bundle.py): CPython from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone) plus the
+node's exact wheels (hash-pinned per platform in `packaging/bundle/locks/`), the node's code,
+and the ECG and risk models. It runs only its own Python, isolated (`-I`) from any Python
+on the computer.
+
+| System | Release file | Download | Unpacked |
+| --- | --- | ---: | ---: |
+| macOS 14+, Apple Silicon | `medchain-node-<release>-macos-arm64.tar.gz` | 258 MB | 766 MB |
+| macOS 13+, Intel | `medchain-node-<release>-macos-x64.tar.gz` | CI measures | |
+| Windows 10/11, x64 | `medchain-node-<release>-windows-x64.zip` | CI measures | |
+| Linux (glibc 2.28+), x64 | `medchain-node-<release>-linux-x64.tar.gz`, `medchain-node_<version>_amd64.deb` | CI measures | |
+| Linux (glibc 2.28+), arm64 | `medchain-node-<release>-linux-arm64.tar.gz`, `medchain-node_<version>_arm64.deb` | CI measures | |
+
+The macOS arm64 figures are from a local build (torch alone is 260 MB unpacked,
+onnxruntime 75 MB and scipy 67 MB); each workflow run writes every bundle's sizes to its
+summary. Compare the 2 GB node image. Intel Macs get torch 2.2.2, numpy 1.26.4 and
+onnxruntime 1.23.2, the last versions with Intel macOS wheels; the unit tests pass on those
+versions too.
+
+**The installers** are `deploy/install/install-native.sh` (macOS and Linux) and
+`deploy/install/install-native.ps1` (Windows). They take the same steps and give the same
+answers as the Docker installers (`install.sh`, `install.ps1`), which stay as the
+alternative. Each one:
+
+1. checks Tailscale, the hub, disk space and the join code;
+2. downloads the release's bundle for this computer and `SHA256SUMS`, and refuses a
+   download that does not match;
+3. unpacks it into `~/MedChain/program/<release>/`;
+4. enrolls with `medchain-node enroll`;
+5. starts the node in the background, so it starts again when you log in:
+   - macOS: a launchd agent, `~/Library/LaunchAgents/org.medchain.node.plist`;
+   - Linux: a systemd user service, `medchain-node.service`, or, with no user systemd,
+     a background process that says it will not restart;
+   - Windows: a hidden process, plus a shortcut in your own Startup folder;
+6. waits for the hub to place it, with the same exit codes (0 placed, 1 failed, 2 started
+   but not connected).
+
+No administrator rights are needed on any of them. A re-run keeps the keys and does not
+download a release that is already there. `MEDCHAIN_BUNDLE` points the installer at a
+bundle archive downloaded by hand (with `SHA256SUMS` beside it), or at an unpacked
+bundle folder, such as `/opt/medchain-node` from the `.deb`.
+
+Every bundle has the same commands. The installer prints them with their full path:
+
+```sh
+medchain-node logs --kit ~/MedChain -f      # watch
+medchain-node leave --kit ~/MedChain        # leave the chain at the next round boundary
+medchain-node health --kit ~/MedChain       # its /health on this computer
+medchain-node data validate FILE            # check a data export
+medchain-node --help                        # all of them (node/native.py)
+```
+
+To stop the node, use the service command the installer prints:
+`launchctl bootout gui/$(id -u)/org.medchain.node` on macOS,
+`systemctl --user stop medchain-node.service` on Linux, and
+`medchain-node stop --kit` elsewhere.
+
+**The bundles are not code-signed yet** (there are no signing credentials). With the
+install command, macOS and Windows show no warning: the installer downloads with `curl` or
+PowerShell, which do not mark files as coming from the internet. If you download a bundle
+in a browser and run it by hand:
+- **macOS** says it "cannot be opened because the developer cannot be verified".
+  Control-click (right-click) the program, choose **Open**, then **Open** again, or allow it
+  under System Settings > Privacy & Security > **Open Anyway**.
+- **Windows** SmartScreen says "Windows protected your PC". Click **More info**, then
+  **Run anyway**.
+
+On Windows, the first start may also ask whether Python may use the network: tick
+**Private networks** and Allow.
+
+**No telemetry and no auto-update.** The node talks only to the hub and the hospitals of
+its network, as in Docker. A new release is installed by running the installer again.
+
+**Building and releasing.** `python packaging/bundle/build_bundle.py build --target
+macos-arm64 --version v1.2.0` builds one bundle on a machine of that system. `lock`
+regenerates the lock files with `uv` after `node/requirements.txt` changes.
+
+The workflow builds all five bundles, each on its own system, then smoke-tests each one
+on a fresh runner with no Python set up (`packaging/bundle/smoke_bundle.py`). The smoke
+test:
+- unpacks the bundle and runs it with only its own Python;
+- fails if it loads a shared library from outside itself or the OS;
+- starts a local hub from the bundle and makes a join code;
+- runs `medchain-node enroll` and `start`;
+- requires `/health` (with the bundle's version) and the hub's placement;
+- installs and tests the `.deb` on Linux.
+
+It runs on release tags, on a manual run, and on pull requests that touch the packaging.
+**It publishes nothing by default**: the bundles and `SHA256SUMS` are the run's artifacts.
+Uploading them to an existing GitHub release needs a manual run with
+**upload_to_release** ticked.
+
+The build job has a clearly marked signing stub. It runs only when signing secrets exist,
+and it fails until real signing is written, so a run never ships bundles that look signed
+but are not.
+
 ### Windows step by step: Docker and Tailscale only
 
 These are the exact steps tested with the published `v1.1.0` on a clean Windows 11
@@ -1854,6 +1983,9 @@ docs/screenshots/    models/        scripts/       Makefile
   `make node-native` run the multi-laptop deployment in `deploy/`
   ([`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md)). `make demo-hub` runs the public,
   read-only demo hub (`deploy/demo-hub.yml`, see [The demo hub](#the-demo-hub)).
+- `packaging/bundle/` builds and smoke-tests the self-contained native node bundles
+  ([Install a hospital natively](#install-a-hospital-natively-no-docker)); `node/native.py`
+  is their `medchain-node` command, and `deploy/install/install-native.*` install them.
 - `observer/` is the telemetry ingest service (`python -m observer`, same image).
 - `directory/` is the membership directory (`python -m directory`, same image as
   the nodes). `scripts/pki.py` issues the CA, certificates, signing keys and
@@ -1907,7 +2039,11 @@ with its drop-oldest queue and local `audit.db` (`test_observer.py`) and the
 preflight's direct/relayed classification (`test_preflight.py`). It also covers the risk-assessment
 endpoints, the address overrides, the provisioning kits and three nodes as
 separate OS processes on the host's network address, checked by
-`scripts/verify_multihost.py`. `dashboard/server/snapshot.test.js` covers the
+`scripts/verify_multihost.py`. The native bundles' `medchain-node`, their installers (against a
+stand-in bundle) and the build's locks and workflow promises are covered by `test_native.py`
+(including the whole enroll, start, `/health`, placement and stop path through a real
+directory), `test_install_native_sh.py`, `test_install_native_ps1.py` and
+`test_bundle_build.py`. `dashboard/server/snapshot.test.js` covers the
 dashboard's topology, consensus, network loss and communication numbers across a
 join and a leave, and `model.test.js` the consensus model card. `replay.test.js` and `demo-hub.test.js` cover the
 demo hub: the recording's patches round-trip, its frames drop host facts, the shipped one is a real run
