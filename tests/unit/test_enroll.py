@@ -170,8 +170,14 @@ def test_a_hospital_enrolls_with_a_join_code_and_joins_the_chain(hub, tmp_path, 
     assert node.status()["display_name"] == "St Mary's Leeds"
     assert node.status()["patients"] == 62  # hospital-d.csv
     # registering taught it the dashboard's credential on this node (its own control token), as a hash only
+    # (the directory's push can put it in the chain before its registration answer, which carries the hash, lands)
     own = control.token(CONTROL_KEY, node_id)
-    model = httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: own}, verify=node.verify, timeout=10)
+
+    def model_with_own():
+        return httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: own}, verify=node.verify, timeout=10)
+
+    wait_until(lambda: model_with_own().status_code == 200, 10, "the node to learn the dashboard's credential")
+    model = model_with_own()
     assert model.status_code == 200 and model.json()["node_id"] == node_id, model.text
     for other in ("nope", ADMIN, control.token(CONTROL_KEY, "hospital-a")):
         assert httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: other}, verify=node.verify,
@@ -493,3 +499,17 @@ def test_a_removed_hospital_learns_it_was_removed(hub, tmp_path, monkeypatch):
                             "refused")
     assert "not a hospital this directory knows" in line
     assert node.status()["registration"]["state"] == "refused"
+
+
+def test_a_kit_hospitals_own_observer_token_hash_reaches_the_observer_when_it_registers(hub):
+    """H4: a kit hospital has an observer token of its own (scripts/provision.py), like an enrolled one; the directory
+    puts its hash from hospitals.yaml in hospital_keys, where the observer looks tokens up."""
+    token = "hospital-a-own-observer-token"
+    (hub.pki / "hospital-a" / pki.OBSERVER_TOKEN).write_text(token + "\n")
+    pki.write_hospitals(hub.pki, "directory", ["hospital-a"])
+    node = NodeServer(hub.cfgs["hospital-a"]).start()
+    hub.nodes.append(node)
+    want = hashlib.sha256(token.encode()).hexdigest()
+    wait_until(lambda: hub.db.keys.get("hospital-a", {}).get("observer_token_sha256") == want, 20,
+               "the kit hospital's token hash on record")
+    assert hub.db.keys["hospital-a"]["enrolled"] is False

@@ -1,11 +1,20 @@
 """MedChain observer: the one place telemetry lands. Nodes push to it; it never calls them.
 
     POST /ingest   a batch of a node's writes, {"node_id", "items": [{"kind", "payload"}, ...]}, with
-                   `Authorization: Bearer <token>`: the network's OBSERVER_TOKEN (kit hospitals), or
-                   the token a hospital got when it enrolled with a join code, which only ever
-                   writes as that hospital (directory/enroll.py). Each item is one Database write
-                   (node/db.py: heartbeat, audit, record_metrics, ...), applied with the same
-                   methods, so the Postgres schema and the dashboard are unchanged.
+                   `Authorization: Bearer <token>`: a hospital's own token (made for its kit by
+                   scripts/provision.py, or when it enrolled with a join code: directory/enroll.py),
+                   or the network's OBSERVER_TOKEN (the single-machine stack), which is refused for
+                   any hospital that has a token of its own, and refused outright with
+                   OBSERVER_NETWORK_TOKEN_WRITES=false (the hub, deploy/hub.yml: no hospital there
+                   needs it, and a kit made before per-hospital tokens still holds it).
+                   Either way a batch writes only as its own `node_id`: every item must be written as
+                   that hospital, and an audit row may name another hospital as the sender only of
+                   something this one received (stored with `detail.reported_by`). A run record
+                   (create_run, which names no hospital, and the dashboard shows the newest run) is
+                   written only once two hospitals have sent the same run id, length and engine, so
+                   no lone member makes up the dashboard's run (RUN_WRITERS). Each item is one
+                   Database write (node/db.py: heartbeat, audit, record_metrics, ...), applied with
+                   the same methods, so the Postgres schema and the dashboard are unchanged.
     POST /proof    a node's signed proof-of-origin message (node/proof.py): accepted only if its
                    Ed25519 signature verifies against the key the directory has on record for that
                    hospital (hospital_keys); anything else is refused and written to the audit log
@@ -18,7 +27,8 @@ waits for it: nodes queue their writes and send them from a background thread
 clock skew does not mark a node down.
 
 Settings (environment): OBSERVER_PORT (8200), BIND_HOST, DATABASE_URL,
-OBSERVER_TOKEN or OBSERVER_TOKEN_FILE, and TLS_CERT / TLS_KEY / TLS_CA for HTTPS.
+OBSERVER_TOKEN or OBSERVER_TOKEN_FILE, OBSERVER_NETWORK_TOKEN_WRITES (true; false refuses the network
+token on /ingest and /proof), and TLS_CERT / TLS_KEY / TLS_CA for HTTPS.
 """
 
 from __future__ import annotations
@@ -56,6 +66,7 @@ class ObserverSettings(BaseSettings):
     database_url: str | None = _env("DATABASE_URL")
     observer_token: str | None = _env("OBSERVER_TOKEN")
     observer_token_file: str | None = _env("OBSERVER_TOKEN_FILE")
+    network_token_writes: bool = _env("OBSERVER_NETWORK_TOKEN_WRITES", default=True)
     tls_cert: str | None = _env("TLS_CERT")
     tls_key: str | None = _env("TLS_KEY")
     tls_ca: str | None = _env("TLS_CA")
@@ -80,6 +91,7 @@ class Batch(BaseModel):
 
 
 OWNER_CACHE_S = 30.0
+RUN_WRITERS = 2  # hospitals that must send the same run record before it is written (a run needs two hospitals)
 PROOF_MAX_BYTES = 16 * 1024
 PROOF_AUDIT_EVERY_S = 300  # one audit row per hospital and reason in this window (a refused node retries every 10 s)
 
@@ -93,6 +105,20 @@ def foreign(item: Item, owner: str) -> bool:
     """True if this item would write as a hospital other than `owner` (a kind with no such field is not)."""
     field = IDENTITY.get(item.kind, "node_id")
     return field in item.payload and item.payload[field] != owner
+
+
+def claim(item: Item, owner: str) -> Item | None:
+    """The item as `owner` may store it. An audit row that names another hospital as its sender is that
+    hospital's word only about something `owner` received, kept marked `reported_by` it; None if it names another
+    hospital as the sender of something `owner` was not the receiver of (words in that hospital's mouth)."""
+    p = item.payload
+    if item.kind != "audit" or p.get("sender") in (None, owner):
+        return item
+    if p.get("receiver") != owner:
+        return None
+    detail = p.get("detail")
+    kept = detail if isinstance(detail, dict) else {} if detail is None else {"value": detail}
+    return Item(kind=item.kind, payload={**p, "detail": {**kept, "reported_by": owner}})
 
 
 def create_app(settings: ObserverSettings | None = None, database: Database | None = None) -> FastAPI:
@@ -123,12 +149,33 @@ def create_app(settings: ObserverSettings | None = None, database: Database | No
         owners[digest] = (time.monotonic(), rows[0][0] if rows else None)
         return owners[digest][1]
 
-    async def authorize(request: Request, node_id: str) -> str | None:
-        """None for the network token; else the hospital whose own token this is (it must be `node_id`)."""
+    holders: dict[str, tuple[float, bool]] = {}  # hospital -> (when looked up, whether it has a token of its own)
+
+    def has_own_token(node_id: str) -> bool:
+        hit = holders.get(node_id)
+        if hit and time.monotonic() - hit[0] < OWNER_CACHE_S:
+            return hit[1]
+        rows = db.fetch("SELECT 1 FROM hospital_keys WHERE node_id = %s AND observer_token_sha256 IS NOT NULL",
+                        (node_id,))
+        if rows:  # only a yes is cached: a hospital that just got its own token is never written as from a stale no
+            if len(holders) > 1024:
+                holders.clear()
+            holders[node_id] = (time.monotonic(), True)
+        return bool(rows)
+
+    async def authorize(request: Request, node_id: str) -> str:
+        """The hospital this request writes as, always `node_id`: the hospital whose own token this is, or, with
+        the network token, `node_id` if it has no token of its own (the single-machine stack, an old kit)."""
         auth = request.headers.get("Authorization", "")
         given = auth[7:].encode() if auth.startswith("Bearer ") else b""
         if given and hmac.compare_digest(given, token):
-            return None  # the network token (kit hospitals, the single-machine stack)
+            if not settings.network_token_writes:
+                raise HTTPException(403, detail="this observer takes telemetry only with a hospital's own token, "
+                                                "not the network's (a kit made before per-hospital tokens: replace it)")
+            if await asyncio.to_thread(has_own_token, node_id):
+                raise HTTPException(403, detail=f"{node_id} has an observer token of its own: the network's token "
+                                                f"does not write as {node_id}")
+            return node_id
         owner = await asyncio.to_thread(token_owner, hashlib.sha256(given).hexdigest()) if given else None
         if owner is None:
             raise HTTPException(401, detail="a valid observer token is required")
@@ -158,17 +205,52 @@ def create_app(settings: ObserverSettings | None = None, database: Database | No
         last_seen[sender] = (boot, seq)
         return msg, hashlib.sha256(rows[0][0].encode()).hexdigest()[:16]
 
-    def apply(batch: Batch, owner: str | None) -> tuple[int, list[str]]:
+    runs_seen: dict[tuple, set[str]] = {}  # (run_id, total_rounds, engine) -> the hospitals that sent it
+    runs_written: dict[str, None] = {}  # run ids already written (insertion-ordered, bounded)
+
+    def create_run(item: Item, owner: str) -> None:
+        """Write a run record once RUN_WRITERS different hospitals have sent the same one (each member of a run
+        writes it when the run starts), so a lone member cannot make up the run the dashboard shows. Taken, not
+        written, until then; written once per run id."""
+        p = item.payload
+        if p.get("run_id") in runs_written:
+            return
+        key = (p.get("run_id"), p.get("total_rounds"), p.get("engine"))
+        try:
+            writers = runs_seen.setdefault(key, set())
+        except TypeError:  # an unhashable field: not a run record any node writes
+            raise TypeError("create_run: run_id, total_rounds and engine must be plain values") from None
+        writers.add(owner)
+        if len(writers) < RUN_WRITERS:
+            return
+        db.create_run(**p)
+        runs_written[p["run_id"]] = None
+        for k in [k for k in runs_seen if k[0] == p["run_id"]]:
+            del runs_seen[k]
+        if len(runs_written) > 1024:
+            del runs_written[next(iter(runs_written))]
+        if len(runs_seen) > 1024:
+            runs_seen.clear()
+
+    def apply(batch: Batch, owner: str) -> tuple[int, list[str]]:
         """Apply each item; refuse (only) the ones of an unknown kind, or that write as another hospital."""
         applied, rejected = 0, []
         for i, item in enumerate(batch.items):
             if item.kind not in KINDS:
                 rejected.append(f"{i}: unknown kind {item.kind!r}")
                 continue
-            if owner is not None and foreign(item, owner):
-                rejected.append(f"{i}: {item.kind}: {owner}'s token writes only as {owner}")
+            if foreign(item, owner):
+                rejected.append(f"{i}: {item.kind}: this batch writes only as {owner}")
+                continue
+            if (item := claim(item, owner)) is None:
+                rejected.append(f"{i}: audit: {owner} may name another hospital as the sender only of what it "
+                                "received itself")
                 continue
             try:
+                if item.kind == "create_run":
+                    create_run(item, owner)
+                    applied += 1
+                    continue
                 getattr(db, item.kind)(**item.payload)
                 applied += 1
             except TypeError as exc:  # wrong or missing fields for that write

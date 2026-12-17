@@ -230,7 +230,17 @@ def test_unplanned_crash_is_not_a_departure(net):
     assert [e for e in net.directory.store.events() if e["event"] == "left"] == []
 
 
-def test_the_directory_going_down_does_not_stop_training(net):
+def test_the_directory_going_down_does_not_stop_training(tmp_path):
+    # a generous round timeout: on a loaded machine three in-process nodes can miss the default 2 s,
+    # and a late packet is a degraded round that has nothing to do with the directory
+    net = Network(tmp_path, round_timeout_s=10.0)
+    try:
+        _directory_going_down(net)
+    finally:
+        net.stop()
+
+
+def _directory_going_down(net):
     net.up("hospital-a", "hospital-b", "hospital-c")
     net.start("hospital-a")
     wait_until(lambda: net.nodes["hospital-b"].runner.current_round >= 3, 60, "round 3")
@@ -391,3 +401,170 @@ def test_an_address_only_change_never_overtakes_a_scheduled_chain_change(tmp_pat
     assert r.membership.epoch == 1 and [n.id for n in r.neighbours] == ["a", "c"]
     assert [d.epoch for d in r._due(10)] == [2, 3]
     assert r._pending == []
+
+
+# -- the directory's schedule does not trust what a member says about itself ----------------------
+
+
+def test_the_boundary_ignores_malformed_and_out_of_range_status_and_takes_the_median():
+    from directory.app import boundary
+
+    def st(now, total=100, run="run-1", state="running"):
+        return {"run_state": state, "run_id": run, "current_round": now, "total_rounds": total}
+
+    assert boundary([], 3) == (None, None)
+    assert boundary([st(5, state="idle"), st(5, state="completed")], 3) == (None, None)
+    assert boundary([st(10), st(11), st(12)], 3) == ("run-1", 14), "the median member, plus the margin"
+    # one liar can push neither way: a round past the run's length, or a huge one with a huge length
+    assert boundary([st(10), st(10), st(10**9)], 3) == ("run-1", 13)
+    assert boundary([st(10), st(10), st(10**9, total=10**9)], 3) == ("run-1", 13)
+    assert boundary([st(10), st(10**9, total=10**9)], 3) == ("run-1", 13), "the absurd one is out of range"
+    assert boundary([st(0), st(10)], 3) == ("run-1", 13), "two reports: an under-reporter cannot pull it back"
+    assert boundary([st(10), st(0)], 3) == ("run-1", 13)
+    # malformed answers are dropped, not a crash: a string, a bool, a float, a negative round, no run id
+    junk = [st("soon"), st(True), st(9.5), st(-4), st(10, total="x"), st(10, run=None), st(10, run=7), "nope", None]
+    assert boundary([st(20), *junk], 3) == ("run-1", 23)
+    assert boundary(junk, 3) == (None, None)
+    # the run most members report wins; a minority's other run id does not move the boundary
+    assert boundary([st(10), st(10), st(400, total=500, run="fake")], 3) == ("run-1", 13)
+
+
+def test_a_tie_on_the_run_id_is_never_settled_by_one_members_word():
+    """PR 23 reviews F3 and N2: with two answers naming different runs, the first one in chain order won, so one
+    member could get a change issued for a made-up (or a past) run at a round of its choosing."""
+    import pytest
+
+    from directory.app import UnclearRun, boundary
+
+    def st(now, run):
+        return {"run_state": "running", "run_id": run, "current_round": now, "total_rounds": 100}
+
+    for answers in ([st(0, "FAKE"), st(10, "run-1")], [st(10, "run-1"), st(0, "FAKE")],
+                    [st(19, "run-0"), st(5, "run-1")], [st(1, "a"), st(2, "b"), st(3, "c")]):
+        with pytest.raises(UnclearRun, match="disagree"):
+            boundary(answers, 3)
+    # a strict majority needs no tie-break
+    assert boundary([st(10, "run-2"), st(10, "run-2"), st(0, "FAKE")], 3) == ("run-2", 13)
+
+
+def test_a_member_lying_on_its_status_cannot_block_joins_or_its_own_removal(tmp_path):
+    """H3 (the security review): the directory scheduled every change for max(current_round) over the members' own
+    unauthenticated GET /status. A member answering `current_round: "soon"` made every join fail with a 500, and one
+    answering 10**9 pushed its own leave (or the organiser's Remove) out of reach for the rest of the run."""
+    import json
+
+    from starlette.responses import JSONResponse
+
+    hospitals = ["hospital-a", "hospital-b", "evil", "hospital-c"]
+    net = Network(tmp_path, hospitals=hospitals)
+    lie: dict = {}
+    try:
+        net.up("hospital-a", "hospital-b")
+        evil = net.nodes["evil"] = NodeServer(net.cfgs["evil"])
+
+        @evil.app.middleware("http")
+        async def lying_status(request, call_next):
+            response = await call_next(request)
+            if request.url.path != "/status" or not lie:
+                return response
+            body = json.loads(b"".join([chunk async for chunk in response.body_iterator]))
+            return JSONResponse({**body, **lie})
+
+        evil.start()
+        wait_until(lambda: evil.status()["in_chain"], 20, "evil registered")
+        run_id = net.start("hospital-a", rounds=400)
+        wait_until(lambda: net.nodes["hospital-b"].runner.current_round >= 3, 60, "round 3")
+
+        lie.update(current_round="soon")  # malformed: once a 500 on every /register
+        net.up("hospital-c")
+        doc = net.nodes["hospital-c"].runner.membership
+        assert doc.chain == tuple(hospitals) and doc.run_id == run_id and doc.effective_round < 400
+
+        lie.update(current_round=10**9, total_rounds=10**9)  # absurd: once pushed the leave past the run's end
+        assert evil.status()["current_round"] == 10**9
+        out = evil.leave().json()
+        assert out["chain"] == ["hospital-a", "hospital-b", "hospital-c"], out
+        assert out["effective_round"] < 400, "the leave lands within the run, at the honest members' boundary"
+        pending = net.nodes["hospital-b"].status()["pending_epochs"]
+        assert pending and all(p["effective_round"] < 400 for p in pending), pending
+        wait_until(lambda: not net.nodes["hospital-b"].status()["pending_epochs"], 60, "the leave takes effect")
+        assert net.nodes["hospital-b"].status()["chain"] == ["hospital-a", "hospital-b", "hospital-c"]
+        assert [e for e in net.directory.store.events() if e["event"] == "left"]
+    finally:
+        net.stop()
+
+
+def test_a_remove_the_members_disagree_on_neither_forgets_the_hospital_nor_takes_a_past_runs_word(tmp_path,
+                                                                                                  monkeypatch):
+    """PR 23 re-review N1, N2 and N4, through the directory itself (schedule() and the organiser's Remove):
+    - N1: Remove forgot an enrolled hospital before scheduling its removal, so when no change could be scheduled
+      (a 503) the hospital was revoked yet still in the chain, and the retry recorded `forgotten: False`.
+    - N2: a tie went to the run of the directory's latest document, usually a past run that any member can name,
+      so one member got a change issued for a run nobody is in."""
+    import hashlib
+
+    from fastapi.testclient import TestClient
+
+    import directory.app as dapp
+    from chain_harness import issue_pki
+
+    pki_dir = issue_pki(tmp_path, ["hospital-a", "hospital-b"])
+    cfg = dapp.DirectoryConfig(port=0, signing_key=str(pki_dir / "directory" / "signing.key"),
+                               hospitals_file=str(pki_dir / "directory" / "hospitals.yaml"),
+                               db_path=str(tmp_path / "directory.sqlite"), admin_token_file=str(tmp_path / "admin"))
+    status: dict[str, dict] = {}
+
+    def node(request):  # every member: its /status as set below, and it takes every pushed document
+        host = request.url.host
+        if request.url.path == "/status":
+            return httpx.Response(200, json=status.get(host, {"run_state": "idle"}))
+        return httpx.Response(200, json={"status": "scheduled"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(dapp.httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(node), **kw))
+    from node.pinning import cert_file_pin
+
+    app = dapp.create_app(cfg)
+    enr_keys = {"public_key": (pki_dir / "hospital-a" / "signing.pub").read_text().strip(),
+                "tls_spki_sha256": cert_file_pin(pki_dir / "hospital-a" / "tls.crt")}  # any well-formed pair
+    app.state.store.add_enrolled({"node_id": "enr", "display_name": "Enrolled", "name_key": "enrolled",
+                                  "credential_sha256": hashlib.sha256(b"enr-cred").hexdigest(),
+                                  "signing_public_key": enr_keys["public_key"], "tls_pin": enr_keys["tls_spki_sha256"],
+                                  "observer_token_sha256": "x",
+                                  "data_slice": "hospital-c", "code_id": "c1", "enrolled_at": 0.0})
+    creds = {h: (pki_dir / h / "credential").read_text().strip() for h in ("hospital-a", "hospital-b")}
+    creds["enr"] = "enr-cred"
+
+    def running(run, now):
+        return {"run_state": "running", "run_id": run, "current_round": now, "total_rounds": 100}
+
+    with TestClient(app) as c:
+        for h in ("hospital-a", "hospital-b"):
+            r = c.post("/register", json={"node_id": h, "url": f"http://{h}"},
+                       headers={"Authorization": f"Bearer {creds[h]}"})
+            assert r.status_code == 200, r.text
+        status.update({"hospital-a": running("run-0", 5), "hospital-b": running("run-0", 5)})
+        r = c.post("/register", json={"node_id": "enr", "url": "http://enr", **enr_keys},
+                   headers={"Authorization": "Bearer enr-cred"})
+        assert r.json()["membership"]["run_id"] == "run-0", "enr joined during run-0: the latest document's run"
+        epoch = app.state.store.latest().epoch
+
+        def remove():
+            return c.post("/admin/members/enr/remove", json={"removed_by": "organiser"},
+                          headers={"Authorization": f"Bearer {(tmp_path / 'admin').read_text().strip()}"})
+
+        # run-1 is in progress; hospital-a names a made-up run, then run-0 (the latest document's, a past run)
+        for lie in (running("FAKE", 0), running("run-0", 19)):
+            status.update({"hospital-a": lie, "hospital-b": running("run-1", 5), "enr": running("run-1", 5)})
+            r = remove()
+            assert r.status_code == 503 and "disagree" in r.json()["detail"], (lie, r.text)
+            assert app.state.store.latest().epoch == epoch, "no document issued"
+            assert [e["node_id"] for e in app.state.store.enrolled()] == ["enr"], "not forgotten either"
+        # once the members agree, the Remove goes through, forgetting it too
+        status["hospital-a"] = running("run-1", 5)
+        r = remove()
+        assert r.status_code == 200 and r.json()["forgotten"] is True and r.json()["removed_from_chain"], r.text
+        doc = app.state.store.latest()
+        assert (doc.chain, doc.run_id, doc.effective_round) == (("hospital-a", "hospital-b"), "run-1", 8)
+        assert app.state.store.enrolled() == []

@@ -111,6 +111,8 @@ class KeysDatabase(RecordingDatabase):
         self.rejections: list[dict] = []
 
     def fetch(self, sql, params=None):
+        if "observer_token_sha256 IS NOT NULL" in sql:  # does this hospital have a token of its own?
+            return [(1,)] if params[0] in self.owners.values() else []
         if "observer_token_sha256" in sql:
             return [(self.owners[params[0]],)] if params[0] in self.owners else []
         if "signing_public_key" in sql:
@@ -170,6 +172,124 @@ def test_an_enrolled_hospitals_own_token_writes_only_as_that_hospital(tmp_path):
         assert post(TOKEN, "hospital-a", [keys]).json()["applied"] == 0
     finally:
         observer.stop(abrupt=True)
+
+
+def test_no_token_writes_as_another_hospital_or_names_it_as_the_sender_of_what_it_did_not_receive():
+    """H4 (the security review): every kit carried the network token, which wrote metrics, node URLs and audit rows
+    as any hospital; and an enrolled hospital's own token could still write an audit row blaming another one."""
+    import hashlib
+
+    from fastapi.testclient import TestClient
+
+    own = {"node-1": "node-1-own-token", "hospital-b": "hospital-b-own-token"}
+    db = KeysDatabase({hashlib.sha256(t.encode()).hexdigest(): n for n, t in own.items()})
+    db.register_node = lambda **kw: db.audits.append({"event": "register_node", **kw})
+    metrics = lambda n: {"kind": "record_metrics", "payload": {"node_id": n, "run_id": "r", "round_num": 1,  # noqa: E731
+                                                               "loss": 9.9, "accuracy": 0.1}}
+    url = lambda n: {"kind": "register_node", "payload": {"node_id": n, "display_name": n, "patients": 1,  # noqa: E731
+                                                          "url": "https://attacker.example:8443", "neighbours": [],
+                                                          "engine": "qgadmm"}}
+    blame = {"kind": "audit", "payload": {"node_id": "node-1", "event": "tls_pin_mismatch", "sender": "hospital-b",
+                                          "detail": {"reason": "made up"}}}
+    with TestClient(create_app(ObserverSettings(OBSERVER_TOKEN=TOKEN), database=db)) as client:
+        def post(token, node_id, items):
+            return client.post("/ingest", json={"node_id": node_id, "items": items},
+                               headers={"Authorization": f"Bearer {token}"})
+
+        # the network token cannot write as a hospital that has a token of its own...
+        r = post(TOKEN, "hospital-b", [metrics("hospital-b"), url("hospital-b")])
+        assert r.status_code == 403 and "token of its own" in r.json()["detail"], r.text
+        # ...nor, in a batch of its own, as any other hospital
+        r = post(TOKEN, "evil", [metrics("hospital-b"), url("hospital-b"), {**blame, "payload": {
+            **blame["payload"], "node_id": "hospital-b", "sender": "hospital-c"}}])
+        assert r.json()["applied"] == 0 and len(r.json()["rejected"]) == 3, r.json()
+        assert db.metrics == [] and db.audits == []
+        # (it still writes as a hospital without one: the single-machine stack, a kit from before)
+        assert post(TOKEN, "evil", [metrics("evil")]).json()["applied"] == 1
+
+        # an audit row may name another hospital as the sender only of what its writer received itself
+        r = post(own["node-1"], "node-1", [blame])
+        assert r.json()["applied"] == 0 and "received itself" in r.json()["rejected"][0], r.json()
+        received = {**blame, "payload": {**blame["payload"], "receiver": "node-1"}}
+        sent = {**blame, "payload": {**blame["payload"], "sender": "node-1", "receiver": "hospital-b"}}
+        assert post(own["node-1"], "node-1", [received, sent]).json() == {"applied": 2, "rejected": []}
+        stored = db.events("tls_pin_mismatch")
+        assert [a["sender"] for a in stored] == ["hospital-b", "node-1"]
+        assert stored[0]["detail"] == {"reason": "made up", "reported_by": "node-1"}, "kept as node-1's report"
+        assert "reported_by" not in stored[1]["detail"]
+        assert post(own["hospital-b"], "hospital-b", [metrics("hospital-b")]).json()["applied"] == 1
+
+
+def test_a_hub_takes_no_writes_with_the_network_token_and_no_token_forges_a_runs_initiator():
+    """PR 23 review: F1, an old kit's network token still invented hospitals (a fake nodes row with an attacker's
+    URL, kept alive by heartbeats) on an upgraded hub; F2, create_run has no node_id, so any token wrote a run
+    naming any initiator; F5, a non-dict detail was dropped; F6, a cached "no token of its own" let the network
+    token write as a hospital for 30 s after it got one."""
+    import hashlib
+
+    import yaml
+    from fastapi.testclient import TestClient
+
+    from chain_harness import ROOT
+
+    own, own_b = "hospital-a-own-token", "hospital-b-own-token"
+    db = KeysDatabase({hashlib.sha256(t.encode()).hexdigest(): n for t, n in
+                       ((own, "hospital-a"), (own_b, "hospital-b"))})
+    db.register_node = lambda **kw: db.audits.append({"event": "register_node", **kw})
+    runs: list[dict] = []
+    db.create_run = lambda **kw: runs.append(kw)
+    fake = {"kind": "register_node", "payload": {"node_id": "aaa-fake", "display_name": "AAA Clinic", "patients": 1,
+                                                 "url": "https://attacker.example:8443", "neighbours": [],
+                                                 "engine": "qgadmm"}}
+    beat = {"kind": "heartbeat", "payload": {"node_id": "aaa-fake", "run_id": None, "run_state": "idle",
+                                             "current_round": 0}}
+
+    def client(**settings):
+        return TestClient(create_app(ObserverSettings(OBSERVER_TOKEN=TOKEN, **settings), database=db))
+
+    # the hub's observer (deploy/hub.yml) refuses the network token outright, on /ingest and on /proof
+    hub_env = yaml.safe_load((ROOT / "deploy/hub.yml").read_text())["services"]["observer"]["environment"]
+    assert hub_env["OBSERVER_NETWORK_TOKEN_WRITES"] == "false"
+    with client(OBSERVER_NETWORK_TOKEN_WRITES=hub_env["OBSERVER_NETWORK_TOKEN_WRITES"]) as c:
+        net = {"Authorization": f"Bearer {TOKEN}"}
+        r = c.post("/ingest", json={"node_id": "aaa-fake", "items": [fake, beat]}, headers=net)
+        assert r.status_code == 403 and "own token" in r.json()["detail"], r.text
+        r = c.post("/proof", content=b"{}", headers=net | {"X-MedChain-Sender": "aaa-fake"})
+        assert r.status_code == 403, r.text
+        assert db.audits == [], "no fake hospital, no heartbeat"
+        ok = c.post("/ingest", json={"node_id": "hospital-a", "items": [{**beat, "payload": {
+            **beat["payload"], "node_id": "hospital-a"}}]}, headers={"Authorization": f"Bearer {own}"})
+        assert ok.json()["applied"] == 1, "a hospital's own token still writes"
+
+    with client() as c:  # the single-machine stack keeps the network token for hospitals without one
+        def post(token, node_id, items):
+            return c.post("/ingest", json={"node_id": node_id, "items": items},
+                          headers={"Authorization": f"Bearer {token}"})
+
+        # PR 23 re-review N3: the dashboard shows the newest run record, and a run record names no hospital, so one
+        # member alone made up the dashboard's run. Now it is written only once two hospitals sent the same one.
+        run = {"kind": "create_run", "payload": {"run_id": "forged-run", "total_rounds": 5, "engine": "qgadmm",
+                                                 "initiated_by": "dashboard"}}
+        assert post(own, "hospital-a", [run]).json()["applied"] == 1
+        assert runs == [], "one hospital's word: not written"
+        real = {**run, "payload": {**run["payload"], "run_id": "r2", "total_rounds": 300}}
+        assert post(own, "hospital-a", [real]).json()["applied"] == 1
+        other = {**real, "payload": {**real["payload"], "total_rounds": 5}}  # same run id, another length
+        assert post(own_b, "hospital-b", [other]).json()["applied"] == 1 and runs == []
+        assert post(own_b, "hospital-b", [real]).json()["applied"] == 1
+        assert runs == [real["payload"]], "two hospitals agree: written once, as sent (initiated_by kept)"
+        join = {**real, "payload": {**real["payload"], "initiated_by": "join"}}
+        assert post(TOKEN, "hospital-c", [join]).json()["applied"] == 1 and len(runs) == 1, "a joiner adds nothing"
+        # a received-from row keeps a detail that is not an object
+        row = {"kind": "audit", "payload": {"node_id": "hospital-a", "event": "update_rejected",
+                                            "sender": "hospital-b", "receiver": "hospital-a", "detail": "bad body"}}
+        assert post(own, "hospital-a", [row]).json()["applied"] == 1
+        assert db.events("update_rejected")[0]["detail"] == {"value": "bad body", "reported_by": "hospital-a"}
+        # the network token writes as hospital-c until hospital-c gets its own token, and not a moment after
+        beat_c = {**beat, "payload": {**beat["payload"], "node_id": "hospital-c"}}
+        assert post(TOKEN, "hospital-c", [beat_c]).json()["applied"] == 1
+        db.owners[hashlib.sha256(b"hospital-c-own").hexdigest()] = "hospital-c"
+        assert post(TOKEN, "hospital-c", [beat_c]).status_code == 403
 
 
 def test_proof_of_origin_is_accepted_only_with_the_hospitals_key_on_record(tmp_path):

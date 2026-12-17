@@ -12,12 +12,15 @@ certificate that does not cover a party's requested names is re-issued):
     directory/tls.crt, tls.key     the directory's HTTPS certificate
     directory/signing.key, .pub    signs membership documents; every node gets signing.pub
     directory/hospitals.yaml       who may register, in placement order: id + SHA-256 of its credential
+                                   (+ SHA-256 of its own observer token, when scripts/provision.py made one)
     <service>/tls.crt, tls.key     another service's HTTPS certificate (the observer); nodes pin its key
     <hospital>/tls.crt, tls.key    the node's HTTPS certificate (SAN = the names it is reached by; peers
                                    pin its key, which the node registers with the directory)
     <hospital>/signing.key, .pub   signs its /update packets; the public half travels in the
                                    directory's membership documents
     <hospital>/credential          its pre-shared directory credential (only the hash leaves this folder)
+    <hospital>/observer-token      its own observer ingest token, made by scripts/provision.py for its kit
+                                   (only the hash leaves this folder; it writes telemetry only as that hospital)
 
 Self-signed for the demo; a real deployment would issue the TLS certificates from the
 hospitals' own PKI and keep the CA key offline (see README).
@@ -106,8 +109,17 @@ def ensure_identity(out: Path, name: str, hosts: list[str], *, credential: bool)
     return d
 
 
+OBSERVER_TOKEN = "observer-token"  # a hospital's own observer ingest token (scripts/provision.py)
+
+
 def credential_sha256(out: Path, hospital: str) -> str:
     return hashlib.sha256((out / hospital / "credential").read_text().strip().encode()).hexdigest()
+
+
+def token_sha256(out: Path, hospital: str) -> dict:
+    """{"observer_token_sha256": ...} for a hospital with its own observer token, else {}."""
+    path = out / hospital / OBSERVER_TOKEN
+    return {"observer_token_sha256": hashlib.sha256(path.read_text().strip().encode()).hexdigest()} if path.is_file() else {}
 
 
 def write_hospitals(out: Path, directory: str, hospitals: list[str]) -> Path:
@@ -115,7 +127,8 @@ def write_hospitals(out: Path, directory: str, hospitals: list[str]) -> Path:
     path = out / directory / "hospitals.yaml"
     known = [h["id"] for h in (yaml.safe_load(path.read_text()) or [])] if path.is_file() else []
     order = list(dict.fromkeys([*known, *hospitals]))
-    rows = [{"id": h, "credential_sha256": credential_sha256(out, h)} for h in order if (out / h / "credential").is_file()]
+    rows = [{"id": h, "credential_sha256": credential_sha256(out, h), **token_sha256(out, h)}
+            for h in order if (out / h / "credential").is_file()]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("# Hospitals allowed to register, in placement order (scripts/pki.py). Only hashes:\n"
                     "# each hospital keeps its own credential.\n" + yaml.safe_dump(rows, sort_keys=False))
