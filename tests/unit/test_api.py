@@ -137,13 +137,53 @@ timing: {{heartbeat_interval_s: 5, round_timeout_s: 0.3, round_pause_s: 0}}
         deadline = time.time() + 20
         while time.time() < deadline and c.get("/metrics").json()["run_state"] != "completed":
             time.sleep(0.2)
-        m = c.get("/model?weights=true", headers=AUTH).json()  # without TLS the shared secret also reads it
+        done = c.get("/model", headers=AUTH).json()  # without TLS the shared secret also reads it
+        assert done["run_state"] == "completed" and done["consensus"] is True and done["final"] is False
+        assert c.get("/model?weights=true", headers=AUTH).status_code == 409, "not released by the organiser yet"
+        assert c.post("/model/release", json={"run_id": r["run_id"]}).status_code == 401
+        assert c.post("/model/release", json={"run_id": "run-other"}, headers=AUTH).status_code == 409
+        assert c.post("/model/release", json={"run_id": r["run_id"]}, headers=AUTH).json()["released"] is True
+        m = c.get("/model?weights=true", headers=AUTH).json()
         assert m["run_id"] == r["run_id"] and m["round"] == 2 and m["run_state"] == "completed" and m["final"]
         assert len(m["weights"]) == 16 and any(w != 0 for w in m["weights"]) and m["patients"] == 303
         assert "weights" not in c.get("/model", headers=AUTH).json(), "weights only when asked for"
         score = m["held_out"]
         assert score["n_test"] == 76 and 0.5 < score["accuracy"] <= 1 and 0.5 < score["auc"] <= 1
         assert token not in cfg.read_text()
+
+
+def test_a_paused_gossip_run_keeps_its_weights(tmp_path):
+    """The gossip baseline has no consensus test, so only a completed run counts: paused is still mid-run, and the
+    organiser cannot release it."""
+    cfg = tmp_path / "node.yaml"
+    cfg.write_text(f"""node_id: test-node
+port: 18996
+data_slice: {ROOT / 'data/slices/hospital-a.csv'}
+shared_secret: {SECRET}
+checkpoint_dir: {tmp_path / 'ckpt'}
+neighbours:
+  - id: peer
+    url: http://127.0.0.1:9
+training: {{rounds: 400}}
+timing: {{heartbeat_interval_s: 5, round_timeout_s: 0.1, round_pause_s: 0}}
+""")
+    with TestClient(create_app(load_config(cfg), database=NullDatabase())) as c:
+        run_id = c.post("/round/start", json={}, headers=AUTH).json()["run_id"]
+        deadline = time.time() + 20
+        while time.time() < deadline and c.get("/status").json()["current_round"] < 2:
+            time.sleep(0.05)
+        assert c.post("/round/pause", headers=AUTH).status_code == 200
+        while time.time() < deadline and c.get("/status").json()["run_state"] != "paused":
+            time.sleep(0.05)
+        m = c.get("/model", headers=AUTH).json()
+        assert m["run_state"] == "paused" and m["consensus"] is False and m["final"] is False
+        assert c.post("/model/release", json={"run_id": run_id}, headers=AUTH).status_code == 409
+        assert c.get("/model?weights=true", headers=AUTH).status_code == 409
+        assert c.post("/round/stop", headers=AUTH).status_code == 200
+        while time.time() < deadline and c.get("/status").json()["run_state"] == "paused":
+            time.sleep(0.05)
+        assert c.get("/model", headers=AUTH).json()["consensus"] is False, c.get("/status").json()["run_state"]
+        assert c.post("/model/release", json={"run_id": run_id}, headers=AUTH).status_code == 409
 
 
 def test_leave_is_only_for_the_node_itself(client):

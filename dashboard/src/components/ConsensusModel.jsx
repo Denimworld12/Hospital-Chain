@@ -9,7 +9,8 @@ const num = (v, digits = 3) => (v == null ? "-" : Number(v).toFixed(digits));
 
 // The model the hospitals trained together (server/model.js). While a run is on the hub gets numbers only: the run
 // and round, the largest residual between neighbours, and each hospital's score on its own held-out patients. The
-// weights appear once the run has finished at consensus, as one hospital's copy of the agreed model.
+// weights appear only after every hospital on the run finished at consensus, as one hospital's copy of the agreed
+// model. The card says only what the numbers show: a run where some hospitals stopped and others still run is "mixed".
 // In the read-only demo the card is the one recorded with the snapshot (`recorded`): it calls no /api.
 export default function ConsensusModel({ runId, recorded = null }) {
   const readOnly = useReadOnly();
@@ -52,7 +53,7 @@ export default function ConsensusModel({ runId, recorded = null }) {
       <div className="card consensus__card">
         <div className="consensus__head">
           <h3 className="consensus__title">Consensus model</h3>
-          {card?.available && card.converged_round != null && card.run_state !== "ended_without_consensus" && (
+          {card?.available && card.all_done && card.converged_round != null && (
             <Pill className="status-pill--sage">Consensus at round {card.converged_round}</Pill>
           )}
           {card?.available && card.run_state === "ended_without_consensus" && (
@@ -89,12 +90,19 @@ export default function ConsensusModel({ runId, recorded = null }) {
               {card.final ? (
                 <>
                   The weights are {card.final_from?.display_name || card.final_from?.node_id}'s copy of the agreed
-                  model, fetched once, after the run finished.{" "}
+                  model, fetched from that one hospital after every hospital on the run finished at consensus.{" "}
                 </>
               ) : (
                 <span data-testid="consensus-model-no-weights">
-                  The hub never sees a hospital's weights during a run: the agreed model appears here once the run
-                  finishes at consensus.{" "}
+                  The dashboard asks no hospital for its weights until every hospital on the run has finished at
+                  consensus on the same round; then it shows one hospital's copy of the agreed model here.{" "}
+                  {card.run_state === "mixed" && "Some hospitals have stopped while others still train, so no model is shown. "}
+                  {card.older_versions?.length > 0 && (
+                    <>
+                      {card.older_versions.join(", ")} run{card.older_versions.length === 1 ? "s" : ""} an older
+                      MedChain version: the dashboard reads only its status, and no final model is shown for this run.{" "}
+                    </>
+                  )}
                 </span>
               )}
               {top.length > 0 && (

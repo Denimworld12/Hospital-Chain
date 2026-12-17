@@ -1,11 +1,32 @@
-// The consensus model card: what the hospitals trained together. The hub never holds a hospital's model while a
+// The consensus model card: what the hospitals trained together. The hub never asks for a hospital's model while a
 // run is on. Each node's GET /model gives only numbers: the run and round, its residual and convergence, and the
-// score of its current weights on its own held-out patients (never the patients). Weights reach the hub once, at
-// the end: when the run has finished at consensus (`final`), the card asks ONE hospital (the first that reports
-// final) for the agreed model with `?weights=true`. No other hospital's weights are fetched and nothing is averaged.
-// `get(node)` fetches one node's status from /model, `getFinal(node)` its final model; each resolves to JSON or throws.
+// score of its current weights on its own held-out patients (never the patients).
+//
+// Weights reach the hub only at the end, from one hospital: when EVERY hospital on the run answers, reports
+// `completed` at consensus by its own state, and all stopped on the same round, the card sends that hospital the
+// organiser's release (POST /model/release) and reads its agreed model (GET /model?weights=true). A lone hospital
+// that stopped early (for example one a forging neighbour talked into it) is never asked. The final model is kept
+// per run, so it is fetched once per dashboard server, and nothing is averaged.
+//
+// A node from before this change (no `model_api` 2 on /status) sends its weights on every GET /model, so the card
+// never calls /model on it: it reads that node's /status only (numbers, no weights).
 
-export async function consensusModel(nodes, get, getFinal) {
+export const MODEL_API = 2;
+
+// One node's status for the card. `fetchJson(node, path)` resolves to the node's JSON answer (or throws).
+export async function nodeStatus(node, fetchJson) {
+  const status = await fetchJson(node, "/status");
+  if ((status.model_api || 0) >= MODEL_API) return fetchJson(node, "/model");
+  return {
+    node_id: status.node_id, display_name: status.display_name, engine: status.engine, run_id: status.run_id,
+    run_state: status.run_state, round: status.current_round ?? null, converged_round: status.converged_round ?? null,
+    max_residual: null, consensus: false, final: false, held_out: null, features: [], legacy: true,
+  };
+}
+
+// `get(node)` resolves to one node's status (nodeStatus), `getFinal(node, runId)` releases and reads its final
+// model; `finals` keeps the final model per run.
+export async function consensusModel(nodes, get, getFinal, finals = new Map()) {
   const answers = await Promise.all(nodes.map(async (node) => {
     try {
       return { node, model: await get(node) };
@@ -36,35 +57,47 @@ export async function consensusModel(nodes, get, getFinal) {
   // consensus round counts either (a run whose agreement came in its last rounds can end split this way)
   const ended = same.some((m) => m.run_state === "ended_without_consensus");
   const residuals = same.map((m) => m.max_residual).filter((r) => r != null);
+  // every hospital on the run finished at consensus by its own state, on the same round, and none is unaccounted for
+  const allDone = !unreachable.length && same.every((m) => m.run_state === "completed" && m.consensus === true)
+    && new Set(same.map((m) => m.round)).size === 1;
+  const states = new Set(same.map((m) => m.run_state));
   const card = {
     available: true,
     run_id: runId,
-    run_state: ended ? "ended_without_consensus" : same[0].run_state,
+    run_state: ended ? "ended_without_consensus" : states.size === 1 ? same[0].run_state : "mixed",
     engine: same[0].engine,
     round: rounds.length ? Math.min(...rounds) : null,
     converged_round: ended ? null : same.map((m) => m.converged_round).find((r) => r != null) ?? null,
     max_residual: residuals.length ? Math.max(...residuals) : null,
     hospitals: same.length,
-    features: same[0].features || [],
+    features: same.find((m) => !m.legacy)?.features || [],
+    all_done: allDone,
     final: false,
     weights: null,
     final_from: null,
     held_out: { auc: weighted("auc"), accuracy: weighted("accuracy"), loss: weighted("loss"), n_test: nTest },
     per_hospital: same.map((m) => ({ node_id: m.node_id, display_name: m.display_name, round: m.round,
-                                     max_residual: m.max_residual, held_out: m.held_out })),
+                                     run_state: m.run_state, max_residual: m.max_residual, held_out: m.held_out,
+                                     legacy: !!m.legacy })),
+    older_versions: same.filter((m) => m.legacy).map((m) => m.node_id),
     unreachable,
   };
-  const source = same.find((m) => m.final === true);
-  if (ended || !source || !getFinal) return card;
-  try {
-    const fin = await getFinal(source._node);
-    if (fin?.run_id === runId && Array.isArray(fin.weights)) {
-      Object.assign(card, { final: true, weights: fin.weights, features: fin.features || card.features,
-                            final_from: { node_id: fin.node_id, display_name: fin.display_name,
-                                          held_out: fin.held_out } });
+  if (!allDone) return card;
+  let fin = finals.get(runId);
+  const source = same.find((m) => !m.legacy);
+  if (!fin && source && getFinal) {
+    try {
+      const got = await getFinal(source._node, runId);
+      if (got?.run_id === runId && Array.isArray(got.weights)) {
+        fin = { weights: got.weights, features: got.features || card.features,
+                final_from: { node_id: got.node_id, display_name: got.display_name, held_out: got.held_out } };
+        finals.set(runId, fin);
+        if (finals.size > 20) finals.delete(finals.keys().next().value); // keep the latest runs only
+      }
+    } catch (err) {
+      card.final_error = `${source.node_id}: ${err.message}`;
     }
-  } catch (err) {
-    card.final_error = `${source.node_id}: ${err.message}`;
   }
+  if (fin) Object.assign(card, { final: true, ...fin });
   return card;
 }
