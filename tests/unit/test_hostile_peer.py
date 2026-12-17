@@ -260,3 +260,42 @@ def test_packets_far_ahead_of_the_current_round_are_not_kept(pair):
         assert (run_id, far) not in a.runner._inbox
     finally:
         a.post("/round/stop", json={})
+
+
+def gossip_runner(tmp_path):
+    from node.config import load_config
+    from node.db import NullDatabase
+    from node.runner import Runner
+    from node.writer import DbWriter
+
+    cfg = load_config(write_configs(tmp_path, ["hospital-a", "hospital-b"])["hospital-a"])
+    return Runner(cfg, engine=None, db=DbWriter(NullDatabase()), client=None)
+
+
+def far_update(round_num):
+    return NeighborUpdate("hospital-b", round_num, b"x", wire.checksum(b"x"), "qgadmm-packet", 1, "", None)
+
+
+def test_the_gossip_baseline_refuses_rounds_far_ahead_but_takes_nearby_ones(tmp_path):
+    import asyncio
+
+    r = gossip_runner(tmp_path)
+    r.state, r.run_id, r.current_round = "running", "run-1", 5
+    reach = r.current_round + len(r.membership.chain) + r.AHEAD_ROUNDS
+    res = asyncio.run(r.receive("run-1", far_update(reach + 1)))
+    assert res["on_time"] is False and ("run-1", reach + 1) not in r._inbox
+    asyncio.run(r.receive("run-1", far_update(reach)))
+    assert ("run-1", reach) in r._inbox
+
+
+def test_rounds_far_ahead_are_refused_for_another_run_and_while_idle(tmp_path):
+    import asyncio
+
+    r = gossip_runner(tmp_path)
+    limit = len(r.membership.chain) + r.AHEAD_ROUNDS
+    for state, run_id in (("idle", None), ("running", "run-1")):
+        r.state, r.run_id = state, run_id
+        asyncio.run(r.receive("other-run", far_update(limit + 1)))
+        assert ("other-run", limit + 1) not in r._inbox, state
+        asyncio.run(r.receive("other-run", far_update(1)))  # an honest first round, before the start flood arrives
+        assert ("other-run", 1) in r._inbox, state

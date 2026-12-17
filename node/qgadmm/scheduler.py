@@ -190,9 +190,6 @@ class ChainRoundScheduler(Runner):
     # A lagging neighbour's pending packets are still needed (each builds on the last), so keep far more
     # than the gossip baseline does; a packet that is dropped anyway is recovered by a snapshot resync.
     INBOX_ROUNDS = 1024
-    # How far past my current round a packet of my run may be and still be buffered (beyond the chain length:
-    # no honest neighbour gets that far ahead while it still waits for me). Bounds what one neighbour can park here.
-    AHEAD_ROUNDS = 32
 
     def __init__(self, cfg, engine: "qengine.QGADMMEngine", db, client: httpx.AsyncClient, *, checkpoint_path, **kw):
         self.pos = engine.pos
@@ -271,11 +268,8 @@ class ChainRoundScheduler(Runner):
         return True
 
     async def receive(self, run_id: str, update: NeighborUpdate, meta: Mapping[str, str] | None = None) -> dict:
-        if run_id == self.run_id and self.active and update.round > self.current_round + len(self.pos.chain) + \
-                self.AHEAD_ROUNDS:
-            log.warning("dropping %s's packet for round %d: I am at round %d", update.sender, update.round,
-                        self.current_round)
-            return {"participating": True, "on_time": False}
+        if self._too_far_ahead(run_id, update.round):
+            return await super().receive(run_id, update)
         if run_id == self.run_id and self.active and update.sender in self._peer_round:
             self._peer_round[update.sender] = max(self._peer_round[update.sender], update.round)
             self._peer_alive[update.sender] = True
@@ -284,6 +278,10 @@ class ChainRoundScheduler(Runner):
         return await super().receive(run_id, update)
 
     def _absorb(self, meta: Mapping[str, str], sender: str) -> None:
+        # Known limit: for an edge whose endpoints are both not my neighbours, the first relayed value wins, so a
+        # hostile hospital can pre-fill residuals for edges it does not own. A stop is still adopted or proposed
+        # only after my own exchanged edges have converged (_own_converged). Authenticated per-edge residuals
+        # are follow-up work, together with the ledger / k-of-n run control.
         raw = meta.get(wire.H_VIEW)
         if raw:
             own = {edge_key(self.pos.edge_with(m)) for m in self.pos.neighbours}

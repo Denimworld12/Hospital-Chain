@@ -812,7 +812,12 @@ it is not once hospitals run on separate machines. So:
   round proposed by another hospital is adopted only once this node's own edges
   have been below epsilon for 3 rounds. A run that hits its round limit first is
   logged `run_completed` with `converged: false`
-  (`tests/unit/test_hostile_peer.py`).
+  (`tests/unit/test_hostile_peer.py`). Known limit: a hostile hospital can
+  still pre-fill residuals for edges it does not own (both endpoints are not
+  this node's neighbours; the first relayed value wins). The stop gate limits
+  the damage, since a node adopts or proposes a stop only after its own
+  exchanged edges have converged. Authenticated per-edge residuals are
+  follow-up work, together with the ledger / k-of-n run control.
 - **Who may start, stop or take a hospital out.** No secret is shared by the
   whole network: a hospital that enrolls with a join code never receives one,
   and a kit carries none. Each endpoint checks:
