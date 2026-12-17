@@ -28,6 +28,7 @@ up:
 hub:
 	@test -f "$(HUB_ENV)" || { echo "no $(HUB_ENV): run scripts/provision.py first, or copy deploy/hub.env.example there and fill it in"; exit 2; }
 	docker compose --project-directory . --env-file "$(HUB_ENV)" -f deploy/hub.yml up -d --wait
+	@echo "the hub listens for hospitals on $$(sed -n 's/^HUB_BIND_IP=//p' "$(HUB_ENV)" | tail -1) (HUB_BIND_IP in $(HUB_ENV))"
 
 # the public, read-only demo hub: the UI and a recorded network on a loop, nothing live (deploy/demo-hub.yml)
 demo-hub:

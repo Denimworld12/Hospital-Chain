@@ -434,7 +434,9 @@ Docker on your own laptop. Docker is all you need: no Python, no `make`.
 
    The dashboard is at <http://localhost:8080>. Postgres listens on this laptop
    only. The directory and the observer listen on `HUB_BIND_IP`: your Tailscale IP,
-   if `--directory` was one, or every interface otherwise.
+   if `--directory` was one or a name that resolves to one. Otherwise provisioning
+   warns and writes `127.0.0.1` (this laptop only): put your `tailscale ip -4` there.
+   It listens on every interface (`0.0.0.0`) only when you pass `--bind-ip 0.0.0.0`.
 3. **Run a hospital yourself**, for example the mid-run joiner:
    `make node KIT=kits/hospital-d`. This is the same `deploy/node.yml` a friend runs;
    without `make`: `docker compose --project-directory kits/hospital-d -f kits/hospital-d/deploy/node.yml up -d`.
