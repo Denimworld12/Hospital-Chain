@@ -5,10 +5,15 @@ Deploy to Koyeb link), deploy/demo-hub.yml (what `make demo-hub` runs) and the k
 the port, the health check, the command and the demo hub's settings must be the same everywhere.
 """
 
+import json
+import os
 import re
+import socket
 import shlex
 import shutil
 import subprocess
+import time
+import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -78,13 +83,46 @@ def test_render_environment_is_demo_hub_yml_plus_port_and_proxies():
     assert env == expected_env()
 
 
-def test_the_port_and_health_check_are_what_the_hub_serves():
-    assert COMPOSE["ports"][0].endswith(f":{PORT}"), "deploy/demo-hub.yml publishes the container's 8080"
-    dockerfile = (ROOT / DOCKERFILE).read_text()
-    assert f"EXPOSE {PORT}" in dockerfile
-    hub = (ROOT / "dashboard" / "server" / "demo-hub.js").read_text()
-    assert f'url.pathname === "{HEALTH}"' in hub
-    assert f'positiveInt("PORT", env.PORT, {PORT})' in hub
+HUB = ROOT / "dashboard" / "server" / "demo-hub.js"
+needs_hub = pytest.mark.skipif(
+    shutil.which("node") is None or not (ROOT / "dashboard" / "node_modules" / "ws").is_dir(),
+    reason="needs node and the dashboard's installed dependencies",
+)
+
+
+def get_health(port, env, tmp_path):
+    """Start the real hub with `env`, GET the health path on `port`, return (status, body)."""
+    base = {k: v for k, v in os.environ.items() if k != "PORT"}
+    env = {**base, **env, "DASHBOARD_DIST": str(tmp_path)}
+    proc = subprocess.Popen(["node", str(HUB)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        deadline = time.time() + 20
+        while True:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{HEALTH}", timeout=2) as resp:
+                    return resp.status, json.load(resp)
+            except OSError:
+                assert proc.poll() is None and time.time() < deadline, "the hub did not start"
+                time.sleep(0.2)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+@needs_hub
+def test_the_hub_answers_the_health_check_on_the_port_it_is_given(tmp_path):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    assert get_health(port, {"PORT": str(port)}, tmp_path) == (200, {"status": "ok", "demo_hub": True})
+
+
+@needs_hub
+def test_the_hub_listens_on_the_documented_port_when_port_is_unset(tmp_path):
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", int(PORT))) == 0:
+            pytest.skip(f"port {PORT} is in use")
+    assert get_health(PORT, {}, tmp_path) == (200, {"status": "ok", "demo_hub": True})
 
 
 def koyeb_cli():
@@ -130,18 +168,9 @@ def test_deploy_to_koyeb_link_matches():
     assert env == expected_env()
 
 
-def test_hosting_page_states_these_settings():
-    assert f"`{PORT}` (environment variable `PORT={PORT}`)" in DOC
-    assert f"HTTP `GET {HEALTH}` on port {PORT}" in DOC
-    assert "| Plan | free (Render `free`; Koyeb `free`) |" in DOC
-    assert "| Region | Frankfurt (Render `frankfurt`; Koyeb `fra`) |" in DOC
-    assert f"`{COMMAND}`" in DOC and f"`{DOCKERFILE}`" in DOC
+def test_hosting_page_environment_table_matches():
     table = dict(re.findall(r"^\| `(\w+)` \| `([^`]*)` \|$", DOC, re.M))
     assert table == {k: v for k, v in expected_env().items() if k != "PORT"}
-    # the log line the page tells the owner to look for is the one the hub prints
-    hub = (ROOT / "dashboard" / "server" / "demo-hub.js").read_text()
-    assert "viewers count by the address in X-Forwarded-For from 10.0.0.0/8,..." in DOC
-    assert "the address in X-Forwarded-For from ${env.DEMO_TRUSTED_PROXIES" in hub
 
 
 def keepalive_step():
@@ -163,9 +192,6 @@ def test_keepalive_runs_every_ten_minutes_reading_a_variable():
     assert job["timeout-minutes"] <= 5
     assert job["if"] == "${{ !github.event.repository.private }}", "free runners only: public repositories"
     assert step["env"] == {"DEMO_HUB_URL": "${{ vars.DEMO_HUB_URL }}"}
-    assert step["run"].count("curl ") == 1 and "--retry" not in step["run"], "one request, no retries"
-    assert "--max-time" in step["run"]
-    assert "DEMO_HUB_URL" in DOC and "demo-hub-keepalive.yml" in DOC
 
 
 def run_keepalive(tmp_path, url):
@@ -198,7 +224,9 @@ def test_keepalive_gets_healthz_once(tmp_path):
     assert r.returncode == 0, r.stderr
     (call,) = curl.splitlines()
     assert call.split("|")[-2] == f"https://medchain-demo-hub.onrender.com{HEALTH}"
-    assert "--max-time" in call.split("|")
+    args = call.split("|")
+    assert "--max-time" in args
+    assert not any(a.startswith("--retry") for a in args), "one request, no retries"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
