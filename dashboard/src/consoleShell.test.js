@@ -93,7 +93,7 @@ describe("the console header", () => {
     // a page that is not there: no tab is current
     assert.deepEqual(current("/app/nope"), []);
     // and the class follows the same tab
-    assert.equal([...header("/app/runs/communication").matchAll(/console-tabs__item--active/g)].length, 1);
+    assert.equal([...header("/app/network/join-codes").matchAll(/console-tabs__item--active/g)].length, 1);
   });
 
   test("carries the run chip, linking to Runs, and who is signed in with the way out", () => {
