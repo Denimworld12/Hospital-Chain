@@ -70,7 +70,9 @@ test("start is refused while a chain member is stale, naming it and how long it 
   const nodes = [member("hospital-a", 1), member("hospital-b", 2), member("hospital-c", 3 * 3600, { display_name: "St Mary's" })];
   const out = startRefusal(nodes, 7);
   assert.equal(out.status, 409);
-  assert.match(out.body.detail, /^St Mary's has not been heard from for 3 h: .*Remove it on Nodes, or start anyway\.$/);
+  assert.equal(out.body.detail, "The run was not started. St Mary's has been offline for 3 h. A run started now would "
+    + "wait for it at every round and end without an agreed model. Wait for it to come back, remove it from the network, "
+    + "or start anyway: a forced start is recorded under your name.");
   assert.deepEqual(out.body.stale.map((n) => n.node_id), ["hospital-c"]);
   assert.equal(out.body.force_available, true);
 });
@@ -82,7 +84,7 @@ test("a chain whose members are all fresh lets the start through", () => {
 test("a member the chain lists but that never sent a heartbeat counts as stale; one that left does not", () => {
   const nodes = [member("hospital-a", 1), member("hospital-b", 2)];  // hospital-c has no row at all
   const out = startRefusal(nodes, 7);
-  assert.match(out.body.detail, /hospital-c has never been heard from/);
+  assert.match(out.body.detail, /hospital-c has joined but has not connected yet/);
   const left = [member("hospital-a", 1, { chain: ["hospital-a", "hospital-b"], epoch: 4 }), member("hospital-b", 2),
                 member("hospital-c", 3 * 3600, { in_chain: false })];
   assert.equal(startRefusal(left, 7), null, "a hospital that left the chain is not waited for");
@@ -90,14 +92,15 @@ test("a member the chain lists but that never sent a heartbeat counts as stale; 
 
 test("several stale members are all named", () => {
   const nodes = [member("hospital-a", 1), member("hospital-b", 120), member("hospital-c", 40)];
-  assert.match(startRefusal(nodes, 7).body.detail,
-    /^hospital-b has not been heard from for 2 min; hospital-c has not been heard from for 40 s: .*Remove them on Nodes/);
+  assert.match(startRefusal(nodes, 7).body.detail, new RegExp("^The run was not started\\. hospital-b has been offline "
+    + "for 2 min and hospital-c is reconnecting \\(connection lost 40 s ago\\)\\. .*remove them from the network"));
 });
 
 test("silence reads in seconds, minutes or hours", () => {
   assert.equal(silentFor(12.4), "12 s");
   assert.equal(silentFor(240), "4 min");
   assert.equal(silentFor(3 * 3600 + 100), "3 h");
+  assert.equal(silentFor(3 * 86400), "3 days");
 });
 
 test("a forced start tells the node who forced it past which stale members, so its audit log records it", async () => {

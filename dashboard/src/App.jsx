@@ -65,11 +65,16 @@ function ControlStrip({ snapshot, connection, onStart }) {
           {!running && !ready.ok && (
             <span className="control-strip__reason" id="start-reason" data-testid="start-reason">{ready.reason}</span>
           )}
-          {/* a down hospital can be overridden: the dialog says what that costs and offers "Start anyway" */}
-          <PillButton variant="primary" onClick={onStart} disabled={busy || !(ready.ok || ready.forceable)} aria-busy={running}
+          <PillButton variant="primary" onClick={onStart} disabled={busy || !ready.ok} aria-busy={running}
             aria-describedby={!running && !ready.ok ? "start-reason" : undefined} data-testid="start-run">
             {running ? `Training: round ${round} of ${run.total_rounds}` : "Start a run"}
           </PillButton>
+          {/* a hospital that is not online can be overridden, as a separate choice: the dialog says what that costs */}
+          {!running && ready.forceable && (
+            <PillButton variant="secondary" onClick={onStart} disabled={busy} data-testid="start-run-force">
+              Start anyway...
+            </PillButton>
+          )}
           {state === "paused" ? (
             <PillButton variant="secondary" onClick={() => act("resume")} disabled={busy}>
               Resume

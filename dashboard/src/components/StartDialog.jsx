@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { EngineChip, PillButton } from "./ui.jsx";
 import { configuredEngines, downHospitals, offerStartAnyway, onlineHospitals, startReadiness } from "../overview.js";
+import { memberStatus, snapshotTime, statusText } from "../memberStatus.js";
 import { control } from "../useSnapshot.js";
 
 // "Start a training run": what will run (the engine, the hospitals) before anything starts. The engine is the
@@ -30,8 +31,9 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
   // what the online hospitals report now, not the last run's engine (the config may have changed since)
   const engines = configuredEngines(snapshot);
   const down = downHospitals(snapshot);
+  const now = snapshotTime(snapshot);
 
-  // force: start although a chain member is down (the server refuses that start otherwise, RV-U7)
+  // force: start although a chain member is not online (the server refuses that start otherwise, RV-U7)
   const start = async (force = false) => {
     setBusy(true);
     setMessage("");
@@ -71,7 +73,12 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
         <p className="eyebrow">Hospitals ({online.length} online)</p>
         <p className="start-dialog__who" data-testid="start-hospitals">
           {online.length ? online.map((n) => n.display_name || n.node_id).join(" - ") : "No hospital is online."}
-          {down.length > 0 && <span className="start-dialog__down"> (down: {down.map((n) => n.display_name || n.node_id).join(", ")})</span>}
+          {down.length > 0 && (
+            <span className="start-dialog__down">
+              {" "}(not online: {down.map((n) => `${n.display_name || n.node_id}, ${statusText(memberStatus(n, now))}`)
+                .join("; ")})
+            </span>
+          )}
         </p>
         <p className="note">
           Each trains on its own patients and sends compressed updates to its neighbours only. The run stops at its
@@ -79,6 +86,11 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
         </p>
       </section>
       {!ready.ok && <p className="start-dialog__reason" id="start-dialog-reason">{ready.reason}</p>}
+      {offerStartAnyway(ready, serverForceable) && (
+        <p className="note" data-testid="start-force-note">
+          Start anyway begins the run without them. It is recorded under your name in the activity log.
+        </p>
+      )}
       {message && <p className="start-dialog__reason" role="status">{message}</p>}
       <div className="start-dialog__actions">
         <PillButton variant="secondary" onClick={onClose}>Cancel</PillButton>

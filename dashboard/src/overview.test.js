@@ -11,14 +11,17 @@ const node = (id, extra = {}) => ({
   current_round: 0, seconds_since_heartbeat: 1, ...extra,
 });
 
+// the snapshot's moment, at 12:00 on the test machine's own clock, so "offline since" reads the same in any timezone
+const NOON = new Date(2026, 11, 17, 12, 0, 0);
+
 function snap({ nodes = [], chain = nodes.map((n) => n.node_id), run = null, ...rest } = {}) {
-  return { engine: "Q-GADMM (b=2)", nodes, topology: { chain, links: [], left: [] }, run, proofs: [], network_loss: [],
+  return { generated_at: NOON.toISOString(), engine: "Q-GADMM (b=2)", nodes, topology: { chain, links: [], left: [] }, run, proofs: [], network_loss: [],
     comm: { round: 0, bytes_this_round: 0, failed_this_round: 0 }, ...rest };
 }
 
 test("a fresh network: Start is disabled, and the next action is to invite the first hospital", () => {
   const s = snap();
-  assert.deepEqual(startReadiness(s), { ok: false, reason: "Needs 2 online hospitals (0 now)." });
+  assert.deepEqual(startReadiness(s), { ok: false, reason: "A run needs at least 2 hospitals online; none are online now." });
   const next = nextAction(s);
   assert.equal(next.kind, "invite-first");
   assert.equal(next.to, "/app/join-codes");
@@ -27,7 +30,7 @@ test("a fresh network: Start is disabled, and the next action is to invite the f
 
 test("one hospital online is not enough to start: invite one more", () => {
   const s = snap({ nodes: [node("a")] });
-  assert.deepEqual(startReadiness(s), { ok: false, reason: "Needs 2 online hospitals (1 now)." });
+  assert.deepEqual(startReadiness(s), { ok: false, reason: "A run needs at least 2 hospitals online; 1 is online now." });
   assert.equal(nextAction(s).kind, "invite-more");
   assert.match(nextAction(s).body, /Hospital A is online/);
 });
@@ -41,8 +44,9 @@ test("only the chain's alive hospitals count as online", () => {
   assert.equal(startReadiness(s).ok, false);
   const next = nextAction(s);
   assert.equal(next.kind, "wait");
-  assert.match(next.body, /Hospital B is down/);
-  assert.deepEqual(attention(s), [{ key: "down-hospital-b", text: "Hospital B is down (no heartbeat for 42 s).", to: "/app/nodes" }]);
+  assert.match(next.body, /^Hospital B is reconnecting \(connection lost 42 s ago\)\. /);
+  assert.deepEqual(attention(s), [{ key: "down-hospital-b", text: "Hospital B is reconnecting (connection lost 42 s ago).",
+    to: "/app/nodes" }]);
 });
 
 test("two online hospitals and no run: Start is ready and is the next action", () => {
@@ -85,10 +89,12 @@ test("attention lists a failed run, hospitals missing from it, refused proofs an
       { node_id: "hospital-b", display_name: "Hospital B", status: "verified" }],
   });
   assert.deepEqual(attention(s).map((i) => i.key), ["run", "missing-hospital-c", "proof-hospital-a"]);
-  assert.equal(attention(s)[2].text, "Hospital A's signed status was refused: unknown key");
+  assert.equal(attention(s)[0].text, "Run r-8 failed. The activity log says where it stopped.");
+  assert.equal(attention(s)[1].text, "Hospital C never took part in run r-8, so the model did not learn from its patients.");
+  assert.equal(attention(s)[2].text, "Hospital A's signed check-in was refused: unknown key");
   const lossy = snap({ nodes: [node("a"), node("b")], run: { run_id: "r-9", state: "running", total_rounds: 20 },
     comm: { round: 5, bytes_this_round: 10, failed_this_round: 2 } });
-  assert.deepEqual(attention(lossy), [{ key: "failed", text: "2 updates failed to arrive in round 5.", to: "/app/communication" }]);
+  assert.deepEqual(attention(lossy), [{ key: "failed", text: "2 updates did not arrive in round 5.", to: "/app/communication" }]);
 });
 
 test("the key numbers: hospitals online, network loss, bytes this round, proofs verified", () => {
@@ -131,19 +137,22 @@ test("a hospital down in the middle of the chain: two are online, but a run woul
   assert.equal(onlineHospitals(s).length, 2);
   const ready = startReadiness(s);
   assert.equal(ready.ok, false);
-  assert.match(ready.reason, /^Hospital B is down: a run would stall at its neighbours and end without agreement\. .*or start anyway\.$/);
+  assert.equal(ready.reason, "Hospital B has been offline since 11:55 (5 min ago). A run started now would wait for it "
+    + "at every round and end without an agreed model. Wait for it to come back, remove it from the network, or start anyway.");
   assert.equal(ready.forceable, true, "the organiser may start anyway (the server asks for force too)");
   const next = nextAction(s);
   assert.equal(next.kind, "wait");
+  assert.equal(next.title, "Waiting for Hospital B to come back online");
   assert.doesNotMatch(next.body, /ready to train/);
-  assert.match(next.body, /Hospital B is down/);
+  assert.match(next.body, /^Hospital B has been offline since 11:55 \(5 min ago\)\. .*or start anyway\.$/);
+  assert.equal(next.forceable, true, "the next action offers Start anyway beside the wait");
 });
 
 test("a chain hospital that never sent a heartbeat has not reported yet (no made-up 0 s)", () => {
   const s = snap({ nodes: [node("a"), node("b")], chain: ["hospital-a", "hospital-b", "hospital-x"] });
-  assert.deepEqual(attention(s).map((i) => i.text), ["hospital-x has not reported yet."]);
+  assert.deepEqual(attention(s).map((i) => i.text), ["hospital-x has joined but has not connected yet."]);
   const silent = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: null })] });
-  assert.deepEqual(attention(silent).map((i) => i.text), ["Hospital B has not reported yet."]);
+  assert.deepEqual(attention(silent).map((i) => i.text), ["Hospital B has joined but has not connected yet."]);
 });
 
 test("only a down hospital can be overridden: a running run or too few hospitals cannot", () => {
@@ -180,4 +189,38 @@ test("Start anyway is offered for a down hospital, or when the server found a me
   assert.equal(offerStartAnyway(fine), false);
   assert.equal(offerStartAnyway(fine, true), true, "the server's 409 said force_available");
   assert.equal(offerStartAnyway(startReadiness(snap({ nodes: [node("a")] })), true), false);
+});
+
+test("a hospital silent for under a minute is reconnecting: Start waits a moment for it, and may still start anyway", () => {
+  const s = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 23 }), node("c")] });
+  const ready = startReadiness(s);
+  assert.equal(ready.ok, false);
+  assert.equal(ready.forceable, true, "the server refuses at 7 s, so the override is offered from 7 s too");
+  assert.match(ready.reason, /^Waiting a moment for Hospital B\. Hospital B is reconnecting \(connection lost 23 s ago\)\. /);
+});
+
+test("several hospitals not online are all named, each with its own status", () => {
+  const s = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 3 * 3600 }),
+    node("c", { status: "down", seconds_since_heartbeat: 30 }), node("d")] });
+  const ready = startReadiness(s);
+  assert.equal(ready.reason, "Hospital B has been offline since 09:00 (3 h ago) and Hospital C is reconnecting "
+    + "(connection lost 30 s ago). A run started now would wait for them at every round and end without an agreed "
+    + "model. Wait for them to come back, remove them from the network, or start anyway.");
+  assert.equal(nextAction(s).title, "Waiting for Hospital B and Hospital C to come back online");
+  assert.deepEqual(attention(s).map((i) => i.text), ["Hospital B has been offline since 09:00 (3 h ago).",
+    "Hospital C is reconnecting (connection lost 30 s ago)."]);
+});
+
+test("the wait offers no Start anyway when another reason blocks the start too", () => {
+  const s = snap({ nodes: [node("a", { engine: "Q-GADMM (b=2)" }), node("b", { engine: "GADMM full precision" }),
+    node("c", { status: "down", seconds_since_heartbeat: 300 })] });
+  assert.equal(nextAction(s).kind, "wait");
+  assert.equal(nextAction(s).forceable, false);
+});
+
+test("no reason uses the old words: stale, down, heartbeat, Nodes", () => {
+  const s = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 300 }), node("c")],
+    chain: ["hospital-a", "hospital-b", "hospital-c", "hospital-x"] });
+  const words = [startReadiness(s).reason, nextAction(s).title, nextAction(s).body, ...attention(s).map((i) => i.text)];
+  for (const w of words) assert.doesNotMatch(w, /\bstale\b|\bdown\b|heartbeat|\bNodes\b/i, w);
 });

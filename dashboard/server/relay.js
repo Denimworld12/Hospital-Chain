@@ -6,11 +6,27 @@
 import crypto from "node:crypto";
 import { currentTopology } from "./snapshot.js";
 
-// "3 h", "4 min", "12 s": how long a hospital has been silent, for a sentence.
+// "2 days", "3 h", "4 min", "12 s": how long a hospital has been silent, for a sentence (the same steps as the
+// console's agoText, src/memberStatus.js).
 export function silentFor(seconds) {
+  if (seconds >= 2 * 86400) return `${Math.round(seconds / 86400)} days`;
   if (seconds >= 5400) return `${Math.round(seconds / 3600)} h`;
   if (seconds >= 90) return `${Math.round(seconds / 60)} min`;
   return `${Math.round(seconds)} s`;
+}
+
+// A silent member in words, matching the console's status (src/memberStatus.js): reconnecting for the first
+// minute, offline after that, and "not connected yet" for one never heard from. Durations only: the hub's clock
+// time could be in another timezone from the organiser's.
+function memberSilence(seconds) {
+  if (seconds == null) return "has joined but has not connected yet";
+  if (seconds <= 60) return `is reconnecting (connection lost ${silentFor(seconds)} ago)`;
+  return `has been offline for ${silentFor(seconds)}`;
+}
+
+// "A", "A and B", "A, B and C"
+function listed(words) {
+  return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
 // Start's guard (usability finding RV-U7): a chain member that has stopped sending heartbeats, such as a laptop
@@ -26,14 +42,14 @@ export function startRefusal(nodes, staleAfter) {
     .map((n) => ({ node_id: n.node_id, display_name: n.display_name || n.node_id,
                    seconds_since_heartbeat: n.seconds_since_heartbeat ?? null }));
   if (!stale.length) return null;
-  const said = stale.map((n) => (n.seconds_since_heartbeat == null ? `${n.display_name} has never been heard from`
-    : `${n.display_name} has not been heard from for ${silentFor(n.seconds_since_heartbeat)}`));
-  const one = stale.length === 1;
+  const said = stale.map((n) => `${n.display_name} ${memberSilence(n.seconds_since_heartbeat)}`);
+  const it = stale.length === 1 ? "it" : "them";
   return {
     status: 409,
     body: {
-      detail: `${said.join("; ")}: a run would wait for ${one ? "it" : "them"} at every round and end without `
-        + `agreement. Remove ${one ? "it" : "them"} on Nodes, or start anyway.`,
+      detail: `The run was not started. ${listed(said)}. A run started now would wait for ${it} at every round and `
+        + `end without an agreed model. Wait for ${it} to come back, remove ${it} from the network, or start `
+        + "anyway: a forced start is recorded under your name.",
       stale,
       force_available: true,
     },

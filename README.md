@@ -547,11 +547,12 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN
 shows each hospital's signed proof of origin.
 
 - The **OVERVIEW** says what the network is doing and the one thing to do next: invite the
-  first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is down,
+  first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is not
+  online (with **START ANYWAY...** beside the wait),
   start a run, or watch the run that is going. Under it are the four numbers that matter
   (hospitals online, network training loss, bytes this round, proofs verified), the chain with
-  each hospital's status, the network loss chart, and what needs attention (a hospital that is
-  down, a refused signed status, a failed run, a hospital that never took part in a run,
+  each hospital's status (Online, Reconnecting, Offline since HH:MM), the network loss chart, and
+  what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
 - The five tabs are **NETWORK** (**OVERVIEW**, **TOPOLOGY**, **NODES**, **JOIN CODES**), **RUNS**
   (**TRAINING MONITOR**, **COMMUNICATION**), **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
@@ -561,8 +562,11 @@ shows each hospital's signed proof of origin.
   `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
   node's config and restarting them) and the hospitals that will train, before anything starts.
   The button is disabled while it could only fail, and says why next to it: with fewer than two
-  online hospitals in the chain ("Needs 2 online hospitals (1 now)."), while a hospital in the
-  chain is down (a run would stall at its neighbours: wait for it, or remove it on **NODES**),
+  online hospitals in the chain ("A run needs at least 2 hospitals online; 1 is online now."),
+  while a hospital in the chain is not online (it reads "Reconnecting" for its first minute
+  without a heartbeat, then "Offline since 09:12 (3 h ago)": a run would wait for it at every
+  round, so wait for it, remove it from the network, or press the separate **START ANYWAY...**,
+  which the server records under your name),
   while the hospitals report different engines, while a run is going, or while the dashboard
   has no live connection. The engine shown is the one the online hospitals report now, not the
   last run's, and with no run going the bar under the navigation shows it as "next run". While a run is going the button shows

@@ -2,17 +2,15 @@ import { useState } from "react";
 import { PillButton, SectionHeading } from "../components/ui.jsx";
 import { notAuthorized } from "../auth.js";
 import { useReadOnly } from "../capabilities.js";
+import { checkInStatus, snapshotTime } from "../memberStatus.js";
 
 // Proof of origin: what each hospital's own machine says about itself, in messages signed with the
 // key that signs its training updates and checked by the observer against the key the directory has
 // on record (node/proof.py). Nothing here comes from the dashboard or from a button press.
 
-const BADGE = {
-  verified: { cls: "status-pill--sage", text: "Signature verified" },
-  rejected: { cls: "status-pill--orange", text: "Rejected" },
-  stale: { cls: "status-pill--grey", text: "No recent message" },
-  none: { cls: "status-pill--grey", text: "Never verified" },
-};
+// the pill colour per check-in status; the words come from checkInStatus ("None since 09:12")
+const BADGE = { verified: "status-pill--sage", rejected: "status-pill--orange", stale: "status-pill--grey",
+  none: "status-pill--grey" };
 
 function duration(s) {
   if (s == null) return "-";
@@ -53,6 +51,7 @@ export default function Nodes({ snapshot }) {
   const [message, setMessage] = useState("");
   // the read-only demo: no Remove, and no host facts (its recording has none: server/replay.js publicSnapshot)
   const readOnly = useReadOnly();
+  const now = snapshotTime(snapshot);
   const chain = snapshot?.topology?.chain || [];
   const names = Object.fromEntries((snapshot?.nodes || []).map((n) => [n.node_id, n.display_name]));
   // every hospital the dashboard knows, with its newest proof (or none: a node that never sent one is listed too)
@@ -88,7 +87,7 @@ export default function Nodes({ snapshot }) {
             <thead>
               <tr>
                 <th>Hospital</th>
-                <th>Signature</th>
+                <th>Signed check-ins</th>
                 {!readOnly && (
                   <>
                     <th>Computer</th>
@@ -107,7 +106,7 @@ export default function Nodes({ snapshot }) {
               {proofs.map((p) => {
                 const m = p.message || {};
                 const host = m.host || {};
-                const badge = BADGE[p.status];
+                const badge = { cls: BADGE[p.status] || BADGE.none, text: checkInStatus(p, now).label };
                 return (
                   <tr key={p.node_id} data-node={p.node_id} data-proof={p.status}>
                     <td title={p.node_id}>

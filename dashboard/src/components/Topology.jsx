@@ -9,6 +9,7 @@ import { Illustration, SectionHeading, StatusDot } from "./ui.jsx";
 import { subscribeUpdates } from "../useSnapshot.js";
 import { Link } from "../router.js";
 import { H, W, chainLinks, chainMembers, layout } from "../topologyLayout.js";
+import { memberStatus, snapshotTime, statusText } from "../memberStatus.js";
 
 const ART = { lg: hospitalLg, md: hospitalMd, sm: hospitalSm };
 
@@ -84,6 +85,7 @@ export default function Topology({ snapshot }) {
   const nodes = snapshot?.nodes || [];
   const topology = snapshot?.topology || { chain: [], links: [], left: [] };
   const placed = layout(chainMembers(topology, nodes));
+  const heardAt = snapshotTime(snapshot);
   const links = chainLinks(placed);
   const centre = placed[Math.floor(placed.length / 2)];
   const alive = placed.filter((n) => n.status === "alive").length;
@@ -94,7 +96,7 @@ export default function Topology({ snapshot }) {
     <section className="topology section section--white" id="topology">
       <div className="page">
         <SectionHeading
-          eyebrow={`${alive} of ${placed.length} hospitals in the chain alive${topology.epoch != null ? ` / membership epoch ${topology.epoch}` : ""} / heartbeat every 5s`}
+          eyebrow={`${alive} of ${placed.length} hospitals in the chain online${topology.epoch != null ? ` / membership epoch ${topology.epoch}` : ""} / heartbeat every 5s`}
           title="Network topology"
           tagline="each hospital talks only to its neighbours"
         />
@@ -159,7 +161,7 @@ export default function Topology({ snapshot }) {
         <ul className="topo__legend">
           {placed.map((n) => (
             <li key={n.node_id}>
-              <StatusDot status={n.status} label={false} /> {n.position}. {n.display_name} ({n.role}): {n.status === "alive" ? "alive" : "down"}
+              <StatusDot status={n.status} label={false} /> {n.position}. {n.display_name} ({n.role}): {statusText(memberStatus(n, heardAt))}
             </li>
           ))}
           {left.map((n) => (
