@@ -67,11 +67,10 @@ Leeds General, which joined with a one-time join code. The run reached consensus
 
 **1. Install what you need.** The installer checks and tells you if something is missing.
 
-- **Nothing else for MedChain itself** with the native installer: it downloads MedChain
-  for your computer (it brings its own Python; no Docker). With the Docker installer
-  instead, **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on
+- **Docker**: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on
   Windows or Mac, [Docker Engine](https://docs.docker.com/engine/install/) on Linux, started
-  and left running.
+  and left running. (Once your organiser's release offers native downloads, the native
+  installer needs nothing else for MedChain itself: it brings its own Python, no Docker.)
 - **Tailscale**, which connects the laptops to each other: [download it](https://tailscale.com/download),
   then log in.
   - **Windows or Mac:** click the Tailscale icon (system tray or menu bar), choose **Log
@@ -92,23 +91,13 @@ command fetches everything it needs. The same steps are on the dashboard's publi
    - **Mac:** open **Terminal**.
    - **Linux:** open your terminal.
 3. Paste the command and press Enter. The dashboard shows one per system, for the release
-   the organiser's hub runs (`<release>` below):
-   - **macOS:**
+   the organiser's hub runs (`v1.2.0` below):
+   - **Mac or Linux:**
 
      ```sh
-     curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.sh | MEDCHAIN_HUB=100.x.y.z bash
+     curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.sh | MEDCHAIN_HUB=100.x.y.z bash
      ```
 
-   - **Linux:** the same command as macOS.
-   - **Windows:**
-
-     ```powershell
-     $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.ps1 | iex
-     ```
-
-   These native installers need a release whose GitHub release carries the native
-   bundles (see [Install a hospital natively](#install-a-hospital-natively-no-docker));
-   `v1.1.0` and `v1.2.0` have none. **With Docker instead** (and for `v1.1.0` and `v1.2.0`):
    - **Windows:**
 
      ```powershell
@@ -118,17 +107,24 @@ command fetches everything it needs. The same steps are on the dashboard's publi
      Running it again on a laptop that already joined failed with the `v1.1.0` installer
      ([#11](https://github.com/Denimworld12/Hospital-Chain/issues/11)); the `v1.2.0` installer fixes it.
 
-   - **Mac or Linux:**
+   **When your organiser's release offers native downloads** (no Docker; the dashboard
+   then shows these first; `v1.1.0` and `v1.2.0` have none, see
+   [Install a hospital natively](#install-a-hospital-natively-no-docker)), the command
+   names `install-native.sh` (macOS and Linux) or `install-native.ps1` (Windows) instead:
 
-     ```sh
-     curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.sh | MEDCHAIN_HUB=100.x.y.z bash
-     ```
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.sh | MEDCHAIN_HUB=100.x.y.z bash
+   ```
+
+   ```powershell
+   $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/<release>/deploy/install/install-native.ps1 | iex
+   ```
 
    It checks Tailscale, the hub and disk space (and Docker, for the Docker installer), then
    starts the hospital.
 4. Type the hospital's name, then paste the join code.
-5. Wait until it says `Done`: a few minutes the first time (the native download is 250 to
-   400 MB depending on the system; the Docker image about 2 GB). There is
+5. Wait until it says `Done`: a few minutes the first time (the Docker image is about
+   2 GB; the native download 250 to 400 MB depending on the system). There is
    nothing else to set up. If it ends with `Started, but not connected yet` instead (exit
    code 2), the hospital runs but the hub has not placed it: send the organiser the line
    after `The hospital says:`.
@@ -234,7 +230,7 @@ the live stack (`tests/integration/test_stack.py`).
 ### Signed check-ins: proof of origin
 
 The signed check-ins (today the **SIGNED CHECK-INS** page on the Security tab; the screenshot is the older
-**NODES** page from the same run as the screenshot at the top, which also showed each computer's host facts:
+Nodes page, since retired, from the same run as the screenshot at the top, which also showed each computer's host facts:
 those are now the hospital's own business and not shown to the organiser). Each hospital's signed
 status message is checked against the key the directory has on record. Leeds General
 joined with a join code. The others were started by the compose stack, so they show what
@@ -593,15 +589,15 @@ set it and restart the dashboard.
 
 The password is stored as a bcrypt hash. The session is an httpOnly, SameSite=Strict
 cookie (12 hours; **LOG OUT** in the top bar ends it and goes back to the landing page), and Postgres keeps only its
-SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN CODES**
-(admin) creates and revokes the one-time codes hospitals enroll with (see
+SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **INVITES**
+(Network) creates and revokes the one-time codes hospitals enroll with (see
 [Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **SIGNED CHECK-INS**
 (Security) shows each hospital's signed proof of origin.
 
 - The **NETWORK** tab says who is in, who is online and who is ready. An attention banner leads with
   what needs attention, with **REMOVE...** for the first hospital that is not online and **GO TO RUNS**; a
   next-step card says the one thing to do next: invite the
-  first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is not
+  first hospital (a link to **INVITES**), invite one more, wait for a hospital that is not
   online (with **START ANYWAY...** beside the wait),
   start a run, or watch the run that is going. Under it are three tiles (online now, ready to train, open
   invites), the member table (each hospital's status in words: Online with when it was last heard,
@@ -769,10 +765,11 @@ sleep 4
 docker kill hospital-b
 ```
 
-Within about 10 seconds, Hospital B's status dot turns orange and the
-**TOPOLOGY** page reads `2 OF 3 IN THE CHAIN ALIVE`. B stays in the chain: a
-crash is not a departure, so nothing is rewired. (These screenshots are from the
-three-hospital MVP.)
+Within about 15 seconds the **Network** tab says **Needs attention**: `Hospital B is
+reconnecting (connection lost 15 s ago)`, and how many updates did not arrive in the
+current round. B stays in the chain: a crash is not a departure, so nothing is
+rewired. (These screenshots are from the three-hospital MVP's Topology page, which the
+Network tab has since replaced.)
 
 ![Topology after docker kill hospital-b: B is down, A and C are alive (gossip-baseline MVP dashboard)](docs/screenshots/kill-topology.png)
 
@@ -1571,10 +1568,12 @@ onnxruntime 1.23.2, the last versions with Intel macOS wheels, and xgboost 3.0.5
 whose OpenMP needs are met by the libomp scikit-learn ships; the unit tests pass on those
 versions too.
 
-**Release step:** the hub's Join codes page leads with the Docker command until the hub is
+**Release step:** the hub's Network > Invites page leads with the Docker command until the hub is
 told its release carries these files. When a release does (the bundles workflow uploaded them),
 flip `NATIVE_BUNDLES=1` in the hub's `.env` (with `INSTALLER_VERSION` set to that release); the
-page then leads with the native commands and keeps Docker underneath.
+page then leads with the native commands and keeps Docker underneath. Pushing a tag
+attaches no bundles by itself: before flipping it, and before the README's Quick start
+leads with the native command, check that the release page on GitHub lists them.
 
 **The installers** are `deploy/install/install-native.sh` (macOS and Linux) and
 `deploy/install/install-native.ps1` (Windows). They take the same steps and give the same
@@ -1750,7 +1749,7 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
 
 7. **Make a join code.**
    - Open <http://localhost:8080>, press **SIGN IN** and log in as `admin` with that password.
-   - Click **JOIN CODES**, then **CREATE A JOIN CODE**.
+   - Click **INVITES**, then **CREATE AN INVITE**.
    - Send the friend the code and the **Windows (PowerShell)** command shown under it,
      which already has your hub address. Select the text and copy it (there is no Copy
      button). The code works once and for 4 hours by default (the **Valid for** box
@@ -1778,12 +1777,14 @@ That is about 2 to 4 clicks, 2 pastes and one typed name.
 
 **Back on the organiser's laptop:**
 
-- **Check the friend arrived.** **NODES** lists the friend's hospital as **SIGNATURE
-  VERIFIED**, with their computer's name, Windows version and Tailscale name.
+- **Check the friend arrived.** **Network > Members** lists the friend's hospital, and
+  **Security > Signed check-ins** shows it as **SIGNATURE VERIFIED** (the computer's
+  name and Windows version stay the hospital's own business and are not shown).
 - **Train.** On **RUNS**, press **START RUN**, then confirm. With two hospitals it converged at round 43 to
   45, about 15 seconds later.
 - **Stop.** **STOP** ends a run on every hospital, even when one went dark mid-run.
-- **Remove.** **REMOVE** on NODES takes a dead laptop out of the chain.
+- **Remove.** **Remove** on the hospital's row in **Network > Members** takes a dead
+  laptop out of the chain.
 
 **Known issue with the `v1.1.0` installer on Windows** ([#11](https://github.com/Denimworld12/Hospital-Chain/issues/11), fixed in `v1.2.0`):
 
@@ -1962,7 +1963,7 @@ A kit has to be made, zipped and sent, and it carries the hospital's private key
 For a hospital on another laptop there is a second way in, next to the kits (which
 keep working unchanged): a **join code**.
 
-1. The organiser creates a code on the dashboard's admin page. It works **once** and
+1. The organiser creates an invite on the dashboard's **Network > Invites** page. Its join code works **once** and
    **expires** (4 hours by default, `code_ttl_minutes` in the directory's config, up
    to 24 hours; the dashboard can set it per code). Five wrong tries revoke it, and
    the organiser can revoke it too. The directory keeps only its SHA-256. The
@@ -1994,7 +1995,7 @@ or `deploy/install/install.sh` (macOS, Linux), fetched from the release tag. It 
 Docker, Tailscale, the hub and disk space (each with a plain-English fix), asks for
 the name and the code, reads the Tailscale address, enrolls inside the published
 image (no Python, no checkout) and starts the node. Running it again keeps the
-enrollment. The dashboard's **JOIN CODES** page shows the command with the hub's
+enrollment. The dashboard's **INVITES** page shows the command with the hub's
 address filled in (`HUB_ADDRESS`). Nothing secret is typed or printed but the code.
 
 **Names.** The person enrolling types the hospital's display name as free text; it
@@ -2007,7 +2008,7 @@ name it enrolled with. `hospital-a` ... `hospital-e` stay as they are for `make 
 and the kits.
 
 The organiser can take a hospital out on its behalf (`POST /admin/members/<id>/remove`,
-the **Remove** button on **NODES**): a laptop that is off cannot call `/leave` itself, and
+the **Remove** button in **Network > Members**): a laptop that is off cannot call `/leave` itself, and
 until it is out, the hospitals beyond it never start a run (once such a run ends, the
 control strip flags it as incomplete). An enrolled hospital is forgotten at the same time:
 its credential and observer token stop working and its name is free again, even if it
@@ -2028,7 +2029,7 @@ The shipped hub is a **public-data demo**: `demo_data: true` in
 `config/directory.yaml` makes it hand each enrolling hospital one of the UCI slices.
 A real hub leaves `demo_data` out (or `false`): it holds and sends no patient rows,
 the kit's `data/` folder starts empty, and the hospital puts its own export at
-`data/<node id>.csv`. The **JOIN CODES** page then offers no slice.
+`data/<node id>.csv`. The **INVITES** page then offers no slice.
 
 `demo_data` must be an unquoted `true` or `false`: the directory refuses to start
 on anything else (a quoted `"false"` would otherwise read as on).

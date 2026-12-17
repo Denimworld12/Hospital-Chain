@@ -110,12 +110,12 @@ services:
       # each node's own control token, derived from /hub/node_control_key (server/control.js)
       DIRECTORY_ADMIN_URL: https://directory:${DIRECTORY_PORT:-8100}
       DIRECTORY_ADMIN_TOKEN_FILE: /hub/admin_token
-      # the install commands the Join codes page shows: where hospitals reach this hub
+      # the install commands the Invites page shows: where hospitals reach this hub
       HUB_ADDRESS: ${HUB_ADDRESS:-}
       HUB_DIRECTORY_PORT: ${DIRECTORY_PORT:-8100}
       # the release tag the install commands fetch the install scripts from (a test tag before a release)
       INSTALLER_VERSION: ${INSTALLER_VERSION:-v1.2.0}
-      # 1 once that release carries the native node bundles: the Join codes page then leads with the native commands
+      # 1 once that release carries the native node bundles: the Invites page then leads with the native commands
       NATIVE_BUNDLES: ${NATIVE_BUNDLES:-}
     volumes:
       - ${HUB_KIT}/pki/ca.crt:/pki/ca.crt:ro

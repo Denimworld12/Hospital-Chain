@@ -481,7 +481,7 @@ def build_directory_kit(url: str, out: Path, *, pki_dir: Path, observer_url: str
         order). It is re-read on
         every registration: to admit a new hospital, replace it with the refreshed file
         from the provisioning run. Or skip kits altogether: create a join code on the
-        dashboard's admin page and the hospital enrolls itself with it (its install
+        dashboard's Network > Invites page and the hospital enrolls itself with it (its install
         script runs `python -m node.enroll`). Keep `pki/ca.key` (the directory signs
         enrolled hospitals' certificates with it), `pki/directory/signing.key` (it signs
         every membership document) and `pki/observer/tls.key` private.
