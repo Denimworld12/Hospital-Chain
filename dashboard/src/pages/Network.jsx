@@ -67,9 +67,12 @@ function AttentionBanner({ banner, onRemove }) {
   );
 }
 
-function MembersTable({ rows, removing, onRemove }) {
+const OFFLINE_REASON = "Needs the live connection to your hub. This works again once it reconnects.";
+
+function MembersTable({ rows, removing, onRemove, live }) {
   return (
     <div className="members-wrap">
+      {!live && <p className="members__note" data-testid="members-offline">Remove is off. {OFFLINE_REASON}</p>}
       <table className="members" data-testid="members">
         <thead>
           <tr>
@@ -99,7 +102,7 @@ function MembersTable({ rows, removing, onRemove }) {
               </td>
               <td className="members__actions">
                 {r.removable && (
-                  <Button variant="quiet" size="sm" busy={removing.has(r.node_id)}
+                  <Button variant="quiet" size="sm" busy={removing.has(r.node_id)} disabled={!live}
                     onClick={() => onRemove({ node_id: r.node_id, name: r.name })} data-testid={`remove-${r.node_id}`}>
                     {removing.has(r.node_id) ? "Removing..." : "Remove..."}
                   </Button>
@@ -139,7 +142,7 @@ function TrainingOrder({ order }) {
   );
 }
 
-function OpenInvites({ invites, now, cancelling, onCancel, error }) {
+function OpenInvites({ invites, now, cancelling, onCancel, error, live }) {
   const action = <Link className="ui-btn ui-btn--secondary ui-btn--sm" to={JOIN_CODES}>Create an invite</Link>;
   return (
     <Card title="Open invites" titleAs="h3" actions={action} data-testid="open-invites"
@@ -152,6 +155,8 @@ function OpenInvites({ invites, now, cancelling, onCancel, error }) {
       ) : invites.length === 0 ? (
         <p className="members__note">No open invites. Create one when a hospital is ready to join.</p>
       ) : (
+        <>
+        {!live && <p className="members__note" data-testid="invites-offline">Cancel is off. {OFFLINE_REASON}</p>}
         <ul className="invites">
           {invites.map((c) => (
             <li key={c.code_id} className="invites__item" data-code={c.code_id}>
@@ -161,12 +166,13 @@ function OpenInvites({ invites, now, cancelling, onCancel, error }) {
                   {expiresText(c.expires_at, now)}{c.created_by ? ` · made by ${c.created_by}` : ""}
                 </span>
               </span>
-              <Button variant="quiet" size="sm" busy={cancelling.has(c.code_id)} onClick={() => onCancel(c.code_id)}>
+              <Button variant="quiet" size="sm" busy={cancelling.has(c.code_id)} disabled={!live} onClick={() => onCancel(c.code_id)}>
                 Cancel
               </Button>
             </li>
           ))}
         </ul>
+        </>
       )}
       <p className="members__note invites__note">
         The full code is shown once, when it is made. To send one again, cancel it and make a new one.
@@ -318,11 +324,11 @@ export default function Network({ snapshot, connection, username, onStart }) {
           ) : (
             <Card title="Members" titleAs="h3" lead="Every hospital in this network, in training order."
               className="network__members">
-              <MembersTable rows={rows} removing={removing} onRemove={openRemove} />
+              <MembersTable rows={rows} removing={removing} onRemove={openRemove} live={live} />
             </Card>
           )}
           {order.members.length > 0 && <TrainingOrder order={order} />}
-          <OpenInvites invites={invites} now={now} cancelling={cancelling} onCancel={cancel} error={inviteError} />
+          <OpenInvites invites={invites} now={now} cancelling={cancelling} onCancel={cancel} error={inviteError} live={live} />
         </div>
       </div>
       <RemoveDialog target={target} snapshot={snapshot} username={username} busy={busy} error={removeError}

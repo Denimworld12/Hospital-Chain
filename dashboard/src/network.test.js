@@ -136,6 +136,7 @@ test("without the live connection the page says it shows the last-known data, an
 describe("the Network page, rendered", () => {
   let server;
   let Network;
+  let CheckIns;
 
   before(async () => {
     server = await createServer({
@@ -145,6 +146,7 @@ describe("the Network page, rendered", () => {
       logLevel: "silent",
     });
     Network = (await server.ssrLoadModule("/src/pages/Network.jsx")).default;
+    CheckIns = (await server.ssrLoadModule("/src/pages/CheckIns.jsx")).default;
   });
 
   after(() => server?.close());
@@ -190,5 +192,25 @@ describe("the Network page, rendered", () => {
     assert.match(text(out), /Showing what it last sent, at 12:00/);
     // no Remove offered from a banner built on data that may be out of date
     assert.doesNotMatch(out, /data-testid="attention-remove"/);
+  });
+
+  test("without the live connection, Remove is disabled and says why; live, it is enabled", () => {
+    const off = render({ snapshot: mixed, connection: "reconnecting" });
+    const removes = (out) => [...out.matchAll(/<button[^>]*data-testid="remove-[^>]*>/g)].map((m) => m[0]);
+    assert.equal(removes(off).length, 4);
+    assert.ok(removes(off).every((b) => /aria-disabled="true"/.test(b)));
+    assert.match(text(off), /Remove is off\. Needs the live connection to your hub/);
+    const on = render({ snapshot: mixed });
+    assert.equal(removes(on).length, 4);
+    assert.ok(removes(on).every((b) => !/aria-disabled/.test(b)));
+    assert.doesNotMatch(text(on), /Remove is off/);
+  });
+
+  test("Security check-ins show no round-trip times or clock skew to the organiser", () => {
+    const proofs = [{ node_id: "hospital-a", display_name: "Hospital A", status: "verified", seconds_since_proof: 3,
+      message: { data_rows: 50, neighbours_rtt_ms: { "hospital-b": 12 }, clock_skew_s: 500 } }];
+    const out = text(renderToStaticMarkup(createElement(CheckIns, { snapshot: { ...allOnline, proofs } })));
+    assert.match(out, /Hospital A/);
+    assert.doesNotMatch(out, /round trip|round-trip|12 ms|clock (behind|ahead)/i);
   });
 });

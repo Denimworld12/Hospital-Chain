@@ -5,7 +5,7 @@ import { checkInStatus, snapshotTime } from "../memberStatus.js";
 // hospital's own machine says about itself, in messages signed with the key that signs its training updates and
 // checked by the observer against the key the directory has on record (node/proof.py). Nothing here comes from the
 // dashboard or from a button press. Removing a member is on the Network tab; a hospital's host facts (computer
-// name, operating system, uptime) are its own business and are not shown to the organiser.
+// name, operating system, round-trip times, clock) are its own business and are not shown to the organiser.
 
 // the pill colour per check-in status; the words come from checkInStatus ("None since 09:12")
 const BADGE = { verified: "status-pill--sage", rejected: "status-pill--orange", stale: "status-pill--grey",
@@ -21,16 +21,6 @@ function duration(s) {
 
 function ago(s) {
   return s == null ? "-" : s < 60 ? `${Math.round(s)} s ago` : `${duration(s)} ago`;
-}
-
-function Rtts({ rtts, names }) {
-  const entries = Object.entries(rtts || {});
-  if (!entries.length) return "no neighbours yet";
-  return entries.map(([id, ms]) => (
-    <div key={id} title={id}>
-      {names[id] || id}: {ms == null ? <span className="bad">no answer</span> : `${ms} ms`}
-    </div>
-  ));
 }
 
 export default function CheckIns({ snapshot }) {
@@ -55,7 +45,7 @@ export default function CheckIns({ snapshot }) {
         <p>
           Every node sends the observer a status message every 10 seconds, signed with the Ed25519 key that signs its
           training updates. The observer checks the signature against the key the directory has on record for that
-          hospital and refuses (and audits) anything else. Round-trip times are measured live.
+          hospital and refuses (and audits) anything else.
         </p>
         <div className="journal-wrap">
           <table className="journal" data-testid="proofs">
@@ -63,7 +53,6 @@ export default function CheckIns({ snapshot }) {
               <tr>
                 <th>Hospital</th>
                 <th>Signed check-ins</th>
-                <th>Round trip to neighbours</th>
                 <th className="num">Data rows</th>
                 <th>Last signed message</th>
                 <th>Chain</th>
@@ -84,17 +73,9 @@ export default function CheckIns({ snapshot }) {
                       {p.key_fingerprint && <div className="checksum">key {p.key_fingerprint}</div>}
                       {p.rejection && <div className="bad">{p.rejection}</div>}
                     </td>
-                    <td>
-                      <Rtts rtts={m.neighbours_rtt_ms} names={names} />
-                    </td>
                     <td className="num">{m.data_rows ?? "-"}</td>
                     <td>
                       {ago(p.seconds_since_proof)}
-                      {Math.abs(m.clock_skew_s || 0) > 60 && (
-                        <div className="bad" title="the hospital's clock differs from the hub's; proofs still count">
-                          clock {m.clock_skew_s > 0 ? "behind" : "ahead"} by {duration(Math.abs(m.clock_skew_s))}
-                        </div>
-                      )}
                     </td>
                     <td>{chain.includes(p.node_id) ? "in the training order" : "not in the training order"}</td>
                   </tr>
@@ -102,7 +83,7 @@ export default function CheckIns({ snapshot }) {
               })}
               {proofs.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="journal__empty">
+                  <td colSpan={5} className="journal__empty">
                     No signed status message yet. A node sends its first one about 10 seconds after it starts.
                   </td>
                 </tr>
