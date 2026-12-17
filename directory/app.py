@@ -72,7 +72,7 @@ from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from statistics import median_low
+from statistics import median_high, median_low
 
 import httpx
 import yaml
@@ -140,8 +140,8 @@ def boundary(reports: Iterable, margin_rounds: int) -> tuple[str | None, int | N
 
     Every answer is untrusted: one that is not a well-formed active run (a run id, and a current round within its
     total rounds) is ignored. The run is the one most members report; its length is the median member's total,
-    and the round is the median of the rounds within that length, so a minority that lies cannot move the
-    boundary out of reach. (None, None) when no member reports an active run."""
+    and the round is the upper median of the rounds within that length, so a minority that lies cannot move
+    the boundary out of reach, nor (when a removal leaves only two reports) pull it into the past. (None, None) when no member reports an active run."""
     runs = []
     for s in reports:
         if not isinstance(s, dict) or s.get("run_state") not in ACTIVE:
@@ -154,7 +154,7 @@ def boundary(reports: Iterable, margin_rounds: int) -> tuple[str | None, int | N
     run_id = Counter(r for r, _, _ in runs).most_common(1)[0][0]
     total = median_low(t for r, _, t in runs if r == run_id)
     # nonempty: the member whose total is the median reports a round within it
-    return run_id, median_low(n for r, n, _ in runs if r == run_id and n <= total) + margin_rounds
+    return run_id, median_high(n for r, n, _ in runs if r == run_id and n <= total) + margin_rounds
 
 
 def credential_hash(credential: str) -> str:

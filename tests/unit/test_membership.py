@@ -408,7 +408,9 @@ def test_the_boundary_ignores_malformed_and_out_of_range_status_and_takes_the_me
     # one liar can push neither way: a round past the run's length, or a huge one with a huge length
     assert boundary([st(10), st(10), st(10**9)], 3) == ("run-1", 13)
     assert boundary([st(10), st(10), st(10**9, total=10**9)], 3) == ("run-1", 13)
-    assert boundary([st(10), st(10**9, total=10**9)], 3) == ("run-1", 13), "two members: the lower one"
+    assert boundary([st(10), st(10**9, total=10**9)], 3) == ("run-1", 13), "the absurd one is out of range"
+    assert boundary([st(0), st(10)], 3) == ("run-1", 13), "two reports: an under-reporter cannot pull it back"
+    assert boundary([st(10), st(0)], 3) == ("run-1", 13)
     # malformed answers are dropped, not a crash: a string, a bool, a float, a negative round, no run id
     junk = [st("soon"), st(True), st(9.5), st(-4), st(10, total="x"), st(10, run=None), st(10, run=7), "nope", None]
     assert boundary([st(20), *junk], 3) == ("run-1", 23)
