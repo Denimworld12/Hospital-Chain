@@ -1519,8 +1519,7 @@ Upgrade notes:
 - With `demo_data` off, the enrollment answer still carries `data_slice`, with an
   empty name and CSV. An older enroll client then writes an empty
   `data/<node id>.csv` instead of crashing after its single-use code is spent; the
-  node refuses that file at startup ("empty file") until the hospital puts its
-  export there.
+  node fails at startup until the hospital puts its export there.
 - The model spec hash now covers the feature list and the data schema, so every
   node's `X-MedChain-Model` changes with this version. Upgrade all hospitals of a
   network together: an upgraded node refuses updates from an older one (409), and
@@ -1558,8 +1557,9 @@ the same check at startup: it trains on the usable rows, reports how many it ski
 file `validate` calls not usable.
 
 It reads comma-, semicolon- or tab-separated files, in UTF-8 or Windows-1252, with
-decimal commas in a semicolon file. Header names match ignoring case and surrounding
-spaces, and a column that appears twice is refused. A UCI-style 0-4 severity label is
+decimal commas in a semicolon file. Line 1 must be a header row (a headerless export
+is refused without echoing its first row). Header names match ignoring case and
+surrounding spaces, and a schema column that appears twice is refused. A UCI-style 0-4 severity label is
 not mapped silently; the report suggests the mapping
 (`values: {target: {"2": 1, "3": 1, "4": 1}}`).
 

@@ -553,7 +553,7 @@ def test_a_hub_without_demo_data_hands_out_no_patient_rows(tmp_path, monkeypatch
         assert answer["data_slice"] == {"name": "", "csv": ""} and enroll.slice_name(answer) is None
         old_kit_csv = tmp_path / "old.csv"
         old_kit_csv.write_text(answer["data_slice"]["csv"])  # what the older client writes
-        with pytest.raises(ValueError, match="empty file"):  # and its node then refuses it, naming the file
+        with pytest.raises(ValueError, match="empty file"):  # and an upgraded node refuses it, naming the file
             LocalTrainer(old_kit_csv, test_fraction=0.25, seed=7, learning_rate=0.005, local_epochs=2)
     finally:
         hub.stop()

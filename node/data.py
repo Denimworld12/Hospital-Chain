@@ -161,23 +161,36 @@ def _key(name: str) -> str:
 def read_rows(path: str | Path, mapping: Mapping | None = None) -> list[dict]:
     """The export's rows, in schema column names. Comma-, semicolon- or tab-separated (a semicolon file may use
     decimal commas), UTF-8 or Windows-1252; header names are matched ignoring case and surrounding spaces.
-    Error messages name files, columns and counts only, never a cell's value."""
+    Error messages name the file, the column names the schema or mapping expects, column positions, line
+    numbers and counts, never text read from the file: line 1 may be a patient when the export has no header row."""
     raw = Path(path).read_bytes()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        text = raw.decode("cp1252")
+        try:
+            text = raw.decode("cp1252")
+        except UnicodeDecodeError:
+            raise ValueError(f"{path}: not UTF-8 or Windows-1252 text") from None
     if not text.strip():
         raise ValueError(f"{path}: empty file")
     head = text.splitlines()[0]
     delim = max((",", ";", "\t"), key=head.count)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delim)
-    header = next(reader)
+    try:
+        header = next(reader)
+        body = list(reader)
+    except csv.Error:  # e.g. a field over the csv module's size limit; its message is replaced, not echoed
+        raise ValueError(f"{path}: cannot be read as CSV near line {reader.line_num}") from None
     keys = [_key(h) for h in header]
-    dupes = sorted({h for h in keys if keys.count(h) > 1 and h})
-    if dupes:
-        raise ValueError(f"{path}: the header has the column(s) {dupes} more than once")
     m = mapping or Mapping()
+    expected = [_key(m.source(c.name)) for c in schema()]
+    if not set(expected) & set(keys):
+        raise ValueError(f"{path}: line 1 has none of the schema's column names: is it a header row? The export "
+                         "needs one (`python -m node.data schema` lists the names; --mapping renames yours)")
+    dupes = sorted({k for k in keys if keys.count(k) > 1 and k in expected})
+    if dupes:  # only names the schema or mapping expects are echoed; others are not relevant to reading the file
+        positions = [i + 1 for i, k in enumerate(keys) if k in dupes]
+        raise ValueError(f"{path}: the header has the column(s) {dupes} more than once (columns {positions})")
     where = {}
     missing = []
     for c in schema():
@@ -189,7 +202,7 @@ def read_rows(path: str | Path, mapping: Mapping | None = None) -> list[dict]:
     if missing:
         raise ValueError(f"{path}: no column {missing} (map yours to the schema with --mapping; "
                          "`python -m node.data schema` lists the schema's columns)")
-    rows = [r for r in reader if any(cell.strip() for cell in r)]
+    rows = [r for r in body if any(cell.strip() for cell in r)]
     if not rows:
         raise ValueError(f"{path}: no data rows")
     return [m.apply({n: (r[i] if i < len(r) else "") for n, i in where.items()}, decimal_comma=delim == ";")

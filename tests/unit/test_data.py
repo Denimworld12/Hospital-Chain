@@ -208,3 +208,55 @@ def test_changing_the_schema_changes_the_wire_hash():
     spec = node_spec()
     assert replace(spec, schema="uci-heart-v1:0000000000000000").hash(15) != spec.hash(15)
     assert replace(spec, features=tuple(reversed(spec.features))).hash(15) != spec.hash(15)
+
+
+FAKE = ("Zebulon", "Quixote", "MRN99812", "31337", "8675309")
+
+
+def leaks(capsys, caplog, call):
+    """Everything a failing read can show: the return code, stdout, stderr, log records and the exception."""
+    import logging
+    import traceback
+    shown = []
+    with caplog.at_level(logging.DEBUG):
+        try:
+            shown.append(str(call()))
+        except Exception:  # noqa: BLE001 - the traceback text is what reaches a container log
+            shown.append(traceback.format_exc())
+    out = capsys.readouterr()
+    shown += [out.out, out.err, caplog.text]
+    caplog.clear()
+    text = "\n".join(shown).casefold()
+    return [v for v in FAKE if v.casefold() in text]
+
+
+def test_no_read_error_echoes_a_cell_value(tmp_path, capsys, caplog):
+    """Headerless exports (UCI's own processed.*.data) make line 1 a patient: no error may show its values."""
+    patient = "Zebulon,Zebulon,MRN99812,MRN99812,31337,31337,8675309,8675309,Quixote,Quixote,1"
+    cases = {
+        "headerless.csv": "\n".join([patient] * 25) + "\n",
+        "headerless-numeric.csv": "\n".join(["31337,31337,1,145,233,1,2,150,0,2.3,0"] * 25) + "\n",
+        "dupes.csv": "age,Zebulon,Zebulon,sex,cp,trestbps,chol,fbs,restecg,thalach,exang,oldpeak,target\n"
+                     + "54,1,1,1,4,140,239,0,0,160,0,1.2,1\n",
+        "huge.csv": HEADER + "\n" + "54,1,4,140,239,0,0,160,0,1.2,\"Zebulon" + "x" * 200_000 + "\"\n",
+        "bytes.csv": None,
+    }
+    for name, body in cases.items():
+        f = tmp_path / name
+        if body is None:  # not UTF-8, and 0x81 is undefined in Windows-1252
+            f.write_bytes((HEADER + "\n").encode() + b"54,1,4,140,239,0,0,160,0,\x81Zebulon,1\n")
+        else:
+            f.write_text(body)
+        assert data.main(["validate", str(f)]) in (1, 2), name  # not usable or not readable, never a traceback
+        capsys.readouterr()
+        for call in (lambda: data.main(["validate", str(f)]), lambda: data.main(["validate", str(f), "--json"]),
+                     lambda: data.read_rows(f),
+                     lambda: LocalTrainer(f, test_fraction=0.25, seed=7, learning_rate=0.005, local_epochs=2)):
+            assert leaks(capsys, caplog, call) == [], name
+    with pytest.raises(ValueError, match="is it a header row"):
+        data.read_rows(tmp_path / "headerless.csv")
+    with pytest.raises(ValueError, match=r"cannot be read as CSV near line 2"):
+        data.read_rows(tmp_path / "huge.csv")
+    # a real duplicate of a schema column is still named, with its positions
+    with pytest.raises(ValueError, match=r"\['age'\] more than once \(columns \[1, 2\]\)"):
+        data.read_rows(write(tmp_path, GOOD, header="AGE," + HEADER, name="dupe-age.csv"))
