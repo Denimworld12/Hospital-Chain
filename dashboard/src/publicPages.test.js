@@ -244,6 +244,23 @@ test("both pages say what really leaves a hospital, and the limits of the privac
   }
 });
 
+test("the public pages agree on what the organiser's hub can see: never a hospital's model mid-run (#64)", () => {
+  const how = text(render(pages.howItWorks).html);
+  assert.doesNotMatch(how, /read each node's model/);
+  assert.match(how, /read each hospital's training numbers during a run, the agreed model once every hospital has finished at consensus/);
+  for (const [name, Page] of Object.entries(pages)) {
+    // every documented hospital path runs with TLS and no network-wide secret
+    assert.doesNotMatch(text(render(Page).html), /shared secret/i, name);
+  }
+});
+
+test("the join guide's rejoin step is one an installer's hospital can run (#64)", () => {
+  const t = text(render(pages.join).html);
+  assert.doesNotMatch(t, /\(python -m node\.leave --rejoin\)/, "no bare Python command: an installer's hospital has no Python");
+  assert.match(t, /docker compose \.\.\. run --rm node python -m node\.leave --rejoin/);
+  assert.match(t, /Leave command the installer printed with --rejoin added/);
+});
+
 test("How it works is honest about the organiser's single signing key", () => {
   const t = text(render(pages.howItWorks).html);
   assert.match(t, /tamper-evident log \(not a blockchain\)/);

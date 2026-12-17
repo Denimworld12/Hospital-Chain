@@ -27,7 +27,10 @@ from .config import NodeConfig
 
 log = logging.getLogger("medchain.left")
 
-REJOIN_HOW = "to come back, run `python -m node.leave --rejoin` in this hospital's node, then start it again"
+REJOIN_HOW = ("to come back, ask to rejoin, then start it again: with Docker, `docker compose --project-directory "
+              "<its folder> -f <its folder>/deploy/node.yml run --rm node python -m node.leave --rejoin` (running "
+              "the install command again prints it in full); with the native install, the installer's Leave "
+              "command with --rejoin added")
 
 
 def path(cfg: NodeConfig) -> Path:

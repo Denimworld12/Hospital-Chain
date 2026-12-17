@@ -141,8 +141,11 @@ export function JoinGuideView({ native }) {
                 At <b>Done</b> the installer prints three commands: <b>Watch it</b>, <b>Leave</b> and <b>Stop</b>.
                 Keep them. <b>Leave</b> takes your hospital out of the chain at the next round boundary, your
                 neighbours join up behind you, and then it stops your hospital. Leaving is kept: a restart or
-                running the installer again does not put you back until you ask to rejoin
-                (<code>python -m node.leave --rejoin</code>).
+                running the installer again does not put you back until you ask to rejoin. With Docker, running the
+                install command again stops and prints the command that asks to rejoin
+                (<code>docker compose ... run --rm node python -m node.leave --rejoin</code>); with the native
+                install, run the <b>Leave</b> command the installer printed with <code>--rejoin</code> added. Then
+                run the install command again.
               </p>
             </li>
           </ol>
