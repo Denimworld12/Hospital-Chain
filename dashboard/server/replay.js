@@ -80,7 +80,7 @@ const COMM = ["round", "bytes_this_round", "full_precision_bytes_this_round", "r
   "failed_this_round", "hospitals_this_round", "total_bytes", "ref32_total_bytes", "coordinate_bytes_total", "messages_total",
   "d", "bits", "hospitals", "links", "packets_per_round"];
 const MODEL = ["available", "run_id", "run_state", "engine", "round", "converged_round", "hospitals", "features", "weights",
-  "max_distance"];
+  "max_distance", "max_residual", "all_done", "final", "older_versions"];
 
 export function publicSnapshot(s) {
   if (!isObject(s)) return s;
@@ -113,7 +113,9 @@ export function publicSnapshot(s) {
     out.model = {
       ...pick(s.model, MODEL),
       held_out: numbers(s.model.held_out),
-      per_hospital: list(s.model.per_hospital, (h) => ({ ...pick(h, ["node_id", "display_name", "round"]), held_out: numbers(h?.held_out) })),
+      per_hospital: list(s.model.per_hospital, (h) => ({ ...pick(h, ["node_id", "display_name", "round", "run_state", "max_residual"]), held_out: numbers(h?.held_out) })),
+      ...(isObject(s.model.final_from)
+        ? { final_from: { ...pick(s.model.final_from, ["node_id", "display_name"]), held_out: numbers(s.model.final_from.held_out) } } : {}),
       unreachable: list(s.model.unreachable, (u) => ({ node_id: u?.node_id })),
     };
   }
