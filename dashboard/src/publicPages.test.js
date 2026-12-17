@@ -167,7 +167,9 @@ test("both pages say what really leaves a hospital, and the limits of the privac
   for (const [name, Page] of Object.entries(pages)) {
     const t = text(render(Page).html);
     // the model itself, and the proof's details, leave too (node/main.py GET /model, node/proof.py)
-    assert.match(t, /trained model's weights/, name);
+    assert.match(t, /trained model's weights only after every hospital on the run has finished at consensus/, name);
+    assert.match(t, /made to stop early/, name);
+    assert.match(t, /During a run, your model's round, residual and its score on your held-out patients: numbers, never its weights/, name);
     assert.match(t, /Tailscale name, round-trip times/, name);
     // the README's privacy limits, and the research release's data source (the hub hands out the slices)
     assert.match(t, /no differential privacy and no secure aggregation/, name);

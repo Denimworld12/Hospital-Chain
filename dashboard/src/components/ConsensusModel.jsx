@@ -7,8 +7,10 @@ import { runStateLabel } from "../overview.js";
 const pct = (v) => (v == null ? "-" : `${Math.round(v * 100)}%`);
 const num = (v, digits = 3) => (v == null ? "-" : Number(v).toFixed(digits));
 
-// The model the hospitals trained together (each node's GET /model, averaged by server/model.js): the run and
-// round it comes from, how far apart the hospitals' copies still are, and its score on their held-out patients.
+// The model the hospitals trained together (server/model.js). While a run is on the hub gets numbers only: the run
+// and round, the largest residual between neighbours, and each hospital's score on its own held-out patients. The
+// weights appear only after every hospital on the run finished at consensus, as one hospital's copy of the agreed
+// model. The card says only what the numbers show: a run where some hospitals stopped and others still run is "mixed".
 // In the read-only demo the card is the one recorded with the snapshot (`recorded`): it calls no /api.
 export default function ConsensusModel({ runId, recorded = null }) {
   const readOnly = useReadOnly();
@@ -41,7 +43,7 @@ export default function ConsensusModel({ runId, recorded = null }) {
     };
   }, [runId, readOnly]);
 
-  const top = card?.available
+  const top = card?.available && card.final === true && Array.isArray(card.weights)
     ? card.features.map((f, i) => ({ f, w: card.weights[i] })).filter((x) => x.f !== "intercept")
         .sort((a, b) => Math.abs(b.w) - Math.abs(a.w)).slice(0, 5)
     : [];
@@ -51,7 +53,7 @@ export default function ConsensusModel({ runId, recorded = null }) {
       <div className="card consensus__card">
         <div className="consensus__head">
           <h3 className="consensus__title">Consensus model</h3>
-          {card?.available && card.converged_round != null && card.run_state !== "ended_without_consensus" && (
+          {card?.available && card.all_done && card.converged_round != null && (
             <Pill className="status-pill--sage">Consensus at round {card.converged_round}</Pill>
           )}
           {card?.available && card.run_state === "ended_without_consensus" && (
@@ -62,11 +64,10 @@ export default function ConsensusModel({ runId, recorded = null }) {
           <>
             <p className="consensus__meta" data-testid="consensus-model-meta">
               Run {card.run_id}, round {card.round ?? "-"} ({runStateLabel(card.run_state)}), from {card.hospitals} hospital
-              {card.hospitals === 1 ? "" : "s"}. The hospitals' copies are at most <strong>{num(card.max_distance, 4)}</strong>{" "}
-              apart (Euclidean distance from their mean).
+              {card.hospitals === 1 ? "" : "s"}. Largest residual between neighbouring hospitals:{" "}
+              <strong>{num(card.max_residual, 4)}</strong>.
               {card.run_state === "ended_without_consensus" && (
-                <> The run used up its rounds before they agreed, so this is an average of models that still differ,
-                not one shared model.</>
+                <> The run used up its rounds before they agreed, so there is no single shared model to show.</>
               )}
             </p>
             <dl className="node-card__stats">
@@ -86,6 +87,24 @@ export default function ConsensusModel({ runId, recorded = null }) {
             <p className="consensus__meta">
               Each hospital scores its copy on its own held-out patients, which never leave it; the score here is
               their patient-weighted mean.{" "}
+              {card.final ? (
+                <>
+                  The weights are {card.final_from?.display_name || card.final_from?.node_id}'s copy of the agreed
+                  model, fetched from that one hospital after every hospital on the run finished at consensus.{" "}
+                </>
+              ) : (
+                <span data-testid="consensus-model-no-weights">
+                  The dashboard asks no hospital for its weights until every hospital on the run has finished at
+                  consensus on the same round; then it shows one hospital's copy of the agreed model here.{" "}
+                  {card.run_state === "mixed" && "Some hospitals have stopped while others still train, so no model is shown. "}
+                  {card.older_versions?.length > 0 && (
+                    <>
+                      {card.older_versions.join(", ")} run{card.older_versions.length === 1 ? "s" : ""} an older
+                      MedChain version: the dashboard reads only its status, and no final model is shown for this run.{" "}
+                    </>
+                  )}
+                </span>
+              )}
               {top.length > 0 && (
                 <>
                   Largest weights:{" "}
@@ -99,7 +118,6 @@ export default function ConsensusModel({ runId, recorded = null }) {
                   .{" "}
                 </>
               )}
-              Each hospital serves its copy at <code>GET /model</code>.
             </p>
           </>
         ) : (

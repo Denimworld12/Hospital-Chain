@@ -288,6 +288,11 @@ class Database:
         self._execute("UPDATE hospital_keys SET observer_token_sha256 = NULL, enrolled = false, updated_at = now() "
                       "WHERE node_id = %s", (node_id,))
 
+    def member_removed(self, *, node_id: str) -> None:
+        """The organiser took a hospital out (the directory, never a node): its observer row leaves the chain, so the
+        dashboard's model gate stops waiting on a hospital that is gone. A node that starts again rewrites its row."""
+        self._execute("UPDATE nodes SET in_chain = false WHERE node_id = %s", (node_id,))
+
     def proof_accepted(self, *, node_id: str, sent_at: float, boot_id: str, seq: int, message: dict,
                        key_fingerprint: str) -> None:
         """The observer verified this hospital's proof-of-origin message (never written through /ingest)."""

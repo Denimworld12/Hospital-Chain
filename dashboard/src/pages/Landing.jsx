@@ -105,8 +105,8 @@ export default function Landing() {
         <div className="page">
           <p className="landing__footnote">
             Training never sends a patient row anywhere. Signed model updates go to neighbouring hospitals, and the
-            organiser&apos;s hub also gets training numbers, a signed proof of where each node runs and, when it asks,
-            model weights: <Link to={HOW_IT_WORKS}>what leaves a hospital</Link>. In this research release each
+            organiser&apos;s hub also gets training numbers, a signed proof of where each node runs and, once a run has
+            finished, the agreed model&apos;s weights: <Link to={HOW_IT_WORKS}>what leaves a hospital</Link>. In this research release each
             hospital&apos;s rows are a slice of the public UCI data, which the hub hands out when the hospital joins.
             Hospitals join with the one-time code their organiser sends them, typed into the installer on their own
             computer, never into this site.

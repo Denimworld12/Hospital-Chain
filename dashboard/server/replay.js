@@ -79,8 +79,10 @@ const CONSENSUS = ["edges", "epsilon", "latest_round", "latest_max", "reached", 
 const COMM = ["round", "bytes_this_round", "full_precision_bytes_this_round", "ref32_bytes_this_round", "messages_this_round",
   "failed_this_round", "hospitals_this_round", "total_bytes", "ref32_total_bytes", "coordinate_bytes_total", "messages_total",
   "d", "bits", "hospitals", "links", "packets_per_round"];
-const MODEL = ["available", "run_id", "run_state", "engine", "round", "converged_round", "hospitals", "features", "weights",
-  "max_distance"];
+// No "weights" here: a card's weights go public only when the card is final (the agreed model, read after every
+// hospital finished at consensus), never a hospital's model mid-run, whatever hub the recording came from.
+const MODEL = ["available", "run_id", "run_state", "engine", "round", "converged_round", "hospitals", "features",
+  "max_residual", "all_done", "final", "older_versions"];
 
 export function publicSnapshot(s) {
   if (!isObject(s)) return s;
@@ -112,8 +114,11 @@ export function publicSnapshot(s) {
   if (isObject(s.model)) {
     out.model = {
       ...pick(s.model, MODEL),
+      weights: s.model.final === true && Array.isArray(s.model.weights) ? s.model.weights.filter((w) => typeof w === "number") : null,
       held_out: numbers(s.model.held_out),
-      per_hospital: list(s.model.per_hospital, (h) => ({ ...pick(h, ["node_id", "display_name", "round"]), held_out: numbers(h?.held_out) })),
+      per_hospital: list(s.model.per_hospital, (h) => ({ ...pick(h, ["node_id", "display_name", "round", "run_state", "max_residual"]), held_out: numbers(h?.held_out) })),
+      ...(isObject(s.model.final_from)
+        ? { final_from: { ...pick(s.model.final_from, ["node_id", "display_name"]), held_out: numbers(s.model.final_from.held_out) } } : {}),
       unreachable: list(s.model.unreachable, (u) => ({ node_id: u?.node_id })),
     };
   }
