@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { APP_GROUPS, APP_ROUTES, GUIDE_PAGES, groupOf, resolve, safeNext, signInFor } from "./routes.js";
+import { APP_GROUPS, APP_ROUTES, DEMO_ROUTES, GUIDE_PAGES, groupOf, resolve, safeNext, signInFor } from "./routes.js";
 
 test("the landing page and the sign-in page are public pages", () => {
   assert.deepEqual(resolve("/"), { kind: "landing", path: "/" });
@@ -43,6 +43,20 @@ test("the dashboard opens on the Overview, with its pages in groups", () => {
   assert.equal(groupOf("/app/nope").label, "Overview");
   // every page is in exactly one group
   assert.equal(new Set(APP_ROUTES.map((r) => r.path)).size, APP_ROUTES.length);
+});
+
+test("the read-only demo is public, under /demo, with only the pages that show the run", () => {
+  assert.deepEqual(DEMO_ROUTES.map((r) => r.path), ["/demo", "/demo/nodes", "/demo/training", "/demo/communication", "/demo/audit"]);
+  for (const { path } of DEMO_ROUTES) assert.deepEqual(resolve(path), { kind: "demo", path });
+  // each stands for the dashboard page it replays: the topology is the demo's home, and there is no Overview
+  assert.deepEqual(DEMO_ROUTES.map((r) => r.app), ["/app/topology", "/app/nodes", "/app/training", "/app/communication", "/app/audit"]);
+  assert.deepEqual(resolve("/demo/"), { kind: "demo", path: "/demo" });
+  // the organiser's pages are not in the demo
+  assert.deepEqual(resolve("/demo/join-codes"), { redirect: "/demo" });
+  assert.deepEqual(resolve("/demo/assessment"), { redirect: "/demo" });
+  assert.deepEqual(resolve("/demos"), { redirect: "/" });
+  // signing in never sends the browser on to the demo
+  assert.equal(safeNext("/demo/nodes"), "/app");
 });
 
 test("an unknown page goes to the dashboard's home under /app and to the landing page elsewhere", () => {

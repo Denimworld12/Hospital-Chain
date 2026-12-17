@@ -22,7 +22,7 @@ export default function TrainingMonitor({ snapshot }) {
           title="Training monitor"
           tagline="each hospital learns on its own patients"
         />
-        <ConsensusModel runId={snapshot?.run?.run_id} />
+        <ConsensusModel runId={snapshot?.run?.run_id} recorded={snapshot?.model} />
         <ConsensusPanel snapshot={snapshot} />
         <NetworkLoss snapshot={snapshot} />
         <div className="card-grid">

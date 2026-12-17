@@ -237,7 +237,7 @@ def test_dashboard_renders():
     assert '<div id="root">' in html
     # path routing: the public pages and every dashboard page under /app load the same UI, no session needed
     # (it is the UI's data, /api and /ws, that needs one: test_the_dashboard_needs_the_admins_login)
-    for page in ["/how-it-works", "/join", "/signin", "/app", "/app/topology", "/app/nodes", "/app/join-codes"]:
+    for page in ["/how-it-works", "/join", "/signin", "/demo", "/demo/training", "/app", "/app/topology", "/app/nodes", "/app/join-codes"]:
         assert get(f"{DASHBOARD}{page}").text == html, page
     for asset in [p.split('"')[0] for p in html.split('src="')[1:]] + [p.split('"')[0] for p in html.split('href="')[1:]]:
         if asset.startswith("/assets/"):
@@ -254,6 +254,8 @@ def test_the_dashboard_needs_the_admins_login():
     assert httpx.get(f"{DASHBOARD}/api/admin/join-codes", timeout=5).status_code == 401
     with pytest.raises(InvalidStatus):
         connect(DASHBOARD.replace("http", "ws", 1) + "/ws", open_timeout=5)
+    with pytest.raises(InvalidStatus):  # the public demo stream is a demo hub's (server/demo-hub.js), never a real hub's
+        connect(DASHBOARD.replace("http", "ws", 1) + "/demo/ws", open_timeout=5)
     me = httpx.get(f"{DASHBOARD}/api/auth/me", timeout=5).json()
     assert me == {"authenticated": False, "username": None, "account_exists": True}
     bad = httpx.post(f"{DASHBOARD}/api/auth/login", json={"username": "admin", "password": "wrong"}, timeout=10)

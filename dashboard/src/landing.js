@@ -5,17 +5,18 @@
 // The landing page shows no live data and takes nothing from the visitor: no form, no join code (a
 // hospital types its code only into the installer on its own computer), no server call, no live stream.
 
-import { HOW_IT_WORKS, JOIN, SIGN_IN } from "./routes.js";
+import { DEMO, HOW_IT_WORKS, JOIN, SIGN_IN } from "./routes.js";
 
 // The public pages the landing page sends people to (routes.js): How it works and the hospital guide are
-// public pages of their own, like this one. The recorded demo is not built yet: until it is, its action has
-// no address (to: null) and the page shows "Demo coming soon" as plain text, never a link that goes nowhere.
+// public pages of their own, like this one. The demo (/demo) runs on a demo hub (server/demo-hub.js): there it
+// plays a recorded run; on a hub that runs a real network the demo page says so. An action with no address
+// (to: null) would show as plain text, never a link that goes nowhere.
 
 // The four ways in, in the order the hero shows them (sign in also sits top right).
 export const ACTIONS = [
   { id: "join", label: "Join as a hospital", to: JOIN, variant: "primary" },
   { id: "how", label: "How it works", to: HOW_IT_WORKS, variant: "secondary" },
-  { id: "demo", label: "Demo coming soon", to: null, variant: "soon" },
+  { id: "demo", label: "View the demo", to: DEMO, variant: "secondary" },
   { id: "signin", label: "Sign in", to: SIGN_IN, variant: "link" },
 ];
 
@@ -48,7 +49,7 @@ export const WAYS_IN = [
     id: "demo",
     eyebrow: "Curious",
     title: "Watch a run",
-    body: "A recorded run replayed in the real dashboard: hospitals joining, training and agreeing on one model. It is not built yet.",
+    body: "A recorded run played on a loop in the real dashboard, read-only: hospitals joining, training and agreeing on one model. Nothing in it is live.",
   },
   {
     id: "join",

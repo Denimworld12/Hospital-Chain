@@ -13,8 +13,6 @@
 // join codes (server/admin.js).
 
 import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { WebSocketServer } from "ws";
@@ -24,6 +22,7 @@ import { directoryAdmin } from "./admin.js";
 import { callNode } from "./control.js";
 import { consensusModel } from "./model.js";
 import { prepareStart, relayTo } from "./relay.js";
+import { send, serveStatic as serveFile } from "./static.js";
 
 const PORT = Number(process.env.PORT || 8080);
 const DIST = process.env.DASHBOARD_DIST || fileURLToPath(new URL("../dist", import.meta.url));
@@ -36,21 +35,6 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4 })
 pool.on("error", (err) => console.warn("postgres pool error:", err.message));
 const auth = new Auth(pool);
 auth.init().catch((err) => console.warn("admin accounts not ready yet:", err.message));
-
-const TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".svg": "image/svg+xml",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".json": "application/json",
-};
-
-function send(res, status, body, type = "application/json", headers = {}) {
-  res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store", ...headers });
-  res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
-}
 
 async function readJson(req) {
   let raw = "";
@@ -150,16 +134,7 @@ async function relayAssess(req, res, subpath, wanted) {
   }
 }
 
-function serveStatic(req, res) {
-  const url = new URL(req.url, "http://x");
-  let file = path.normalize(path.join(DIST, decodeURIComponent(url.pathname)));
-  if (!file.startsWith(DIST)) return send(res, 403, { detail: "forbidden" });
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, "index.html");
-  if (!fs.existsSync(file)) return send(res, 404, { detail: "dashboard not built" });
-  const type = TYPES[path.extname(file)] || "application/octet-stream";
-  res.writeHead(200, { "Content-Type": type, "Cache-Control": file.endsWith("index.html") ? "no-store" : "public, max-age=3600" });
-  fs.createReadStream(file).pipe(res);
-}
+const serveStatic = (req, res) => serveFile(DIST, req, res);
 
 // /api/auth/*: who is logged in (and whether the admin account exists), login and logout.
 async function authRoute(req, res, action) {
@@ -244,6 +219,7 @@ const server = http.createServer(async (req, res) => {
 // The snapshot stream is for the logged-in admin only: the upgrade is refused without a session.
 const wss = new WebSocketServer({ noServer: true });
 server.on("upgrade", async (req, socket, head) => {
+  socket.on("error", () => {});
   try {
     if (new URL(req.url, "http://x").pathname !== "/ws" || !sameOrigin(req) || !(await auth.user(req))) {
       socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");

@@ -10,14 +10,17 @@ import AuditLog from "./pages/AuditLog.jsx";
 import Assessment from "./pages/Assessment.jsx";
 import Nodes from "./pages/Nodes.jsx";
 import JoinCodes from "./pages/JoinCodes.jsx";
+import DemoBanner from "./components/DemoBanner.jsx";
+import { Capabilities, useReadOnly } from "./capabilities.js";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { Link } from "./router.js";
-import { APP_GROUPS, groupOf } from "./routes.js";
+import { APP, APP_GROUPS, DEMO_ROUTES, groupOf } from "./routes.js";
 import { configuredEngines, runStateLabel, startReadiness } from "./overview.js";
 
 // The run's state and its buttons, on every page. Start opens the Start dialog (engine and hospitals first);
 // with nothing it could start, it is disabled and says why instead of failing after the click.
 function ControlStrip({ snapshot, connection, onStart }) {
+  const readOnly = useReadOnly();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const run = snapshot?.run;
@@ -46,7 +49,7 @@ function ControlStrip({ snapshot, connection, onStart }) {
         <div className="control-strip__status">
           <span className="control-strip__run" data-testid="run-state">
             {run ? `${run.run_id} / ${runStateLabel(state)} / ${run.engine || snapshot?.engine}` : "No training run yet"}
-            {!running && engines.length > 0 && <span data-testid="configured-engine"> / next run: {engines.join(", ")}</span>}
+            {!running && !readOnly && engines.length > 0 && <span data-testid="configured-engine"> / next run: {engines.join(", ")}</span>}
             {run?.missing?.length > 0 && (
               <span className="bad" data-testid="run-missing">
                 {" "}- incomplete: {run.missing.map((n) => n.display_name).join(", ")} never took part
@@ -54,7 +57,7 @@ function ControlStrip({ snapshot, connection, onStart }) {
             )}
           </span>
         </div>
-        <div className="control-strip__actions">
+        {!readOnly && <div className="control-strip__actions">
           {!running && !ready.ok && (
             <span className="control-strip__reason" id="start-reason" data-testid="start-reason">{ready.reason}</span>
           )}
@@ -79,7 +82,7 @@ function ControlStrip({ snapshot, connection, onStart }) {
               Stop
             </PillButton>
           )}
-        </div>
+        </div>}
       </div>
       {message && <p className="page control-strip__message" role="status">{message}</p>}
     </div>
@@ -120,44 +123,69 @@ function SubNav({ group, route }) {
   );
 }
 
+// The read-only demo's top bar: its pages in one row (no organiser groups, no log out).
+function DemoNav({ route }) {
+  return (
+    <nav className="nav" aria-label="Demo pages">
+      {DEMO_ROUTES.map((r) => (
+        <Link key={r.path} to={r.path} className={`nav__item${route === r.path ? " nav__item--active" : ""}`}
+          aria-current={route === r.path ? "page" : undefined}>
+          {r.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 // The dashboard, under /app (main.jsx renders it only for a signed-in organiser); route is the page's path.
-export default function App({ route, username, onLogout }) {
-  const { snapshot, connection } = useSnapshot();
+// With demo, the pages that show the run under /demo (DEMO_ROUTES), read-only, fed by the demo hub's stream
+// (server/demo-hub.js): no Overview (its next steps are the organiser's), no Start, no organiser pages.
+export default function App({ route, username, onLogout, demo = false }) {
+  const { snapshot, connection } = useSnapshot({ demo });
   const [starting, setStarting] = useState(false);
   const start = () => setStarting(true);
   const group = groupOf(route);
+  // the dashboard page to show: a demo path stands for the /app page it replays
+  const page = demo ? DEMO_ROUTES.find((r) => r.path === route)?.app : route;
+  const waiting = demo && !snapshot;
 
   return (
-    <>
+    <Capabilities.Provider value={{ readOnly: demo }}>
       <header className="topbar">
         <div className="page topbar__inner">
-          <Link className="brand" to="/app">
+          <Link className="brand" to={demo ? "/" : APP}>
             <img src={favicon} alt="" width="28" height="28" />
             <span>MedChain</span>
           </Link>
-          <Nav route={route} username={username} onLogout={onLogout} />
-          <span className={`live live--${connection}`}>{connection === "live" ? "Live" : connection}</span>
+          {demo ? <DemoNav route={route} /> : <Nav route={route} username={username} onLogout={onLogout} />}
+          <span className={`live live--${demo && connection === "live" ? "demo" : connection}`}>
+            {connection === "live" ? (demo ? "Demo" : "Live") : connection}
+          </span>
         </div>
       </header>
-      {group.routes.length > 1 && <SubNav group={group} route={route} />}
-      <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />
-      <StartDialog open={starting} snapshot={snapshot} connection={connection} onClose={() => setStarting(false)} />
-      <main>
-        {route === "/app" && <Overview snapshot={snapshot} connection={connection} onStart={start} />}
-        {route === "/app/topology" && <Topology snapshot={snapshot} />}
-        {route === "/app/training" && <TrainingMonitor snapshot={snapshot} />}
-        {route === "/app/communication" && <Communication snapshot={snapshot} />}
-        {route === "/app/nodes" && <Nodes snapshot={snapshot} />}
-        {route === "/app/audit" && <AuditLog snapshot={snapshot} />}
-        {route === "/app/assessment" && <Assessment snapshot={snapshot} />}
-        {route === "/app/join-codes" && <JoinCodes />}
+      {demo && <DemoBanner loop={snapshot?.demo} connection={connection} />}
+      {!demo && group.routes.length > 1 && <SubNav group={group} route={route} />}
+      {/* the demo shows nothing until its first frame: no placeholder engine or "0 of 0 hospitals" */}
+      {!waiting && <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />}
+      {!demo && <StartDialog open={starting} snapshot={snapshot} connection={connection} onClose={() => setStarting(false)} />}
+      <main hidden={waiting}>
+        {!demo && page === "/app" && <Overview snapshot={snapshot} connection={connection} onStart={start} />}
+        {page === "/app/topology" && <Topology snapshot={snapshot} />}
+        {page === "/app/training" && <TrainingMonitor snapshot={snapshot} />}
+        {page === "/app/communication" && <Communication snapshot={snapshot} />}
+        {page === "/app/nodes" && <Nodes snapshot={snapshot} />}
+        {page === "/app/audit" && <AuditLog snapshot={snapshot} />}
+        {!demo && page === "/app/assessment" && <Assessment snapshot={snapshot} />}
+        {!demo && page === "/app/join-codes" && <JoinCodes />}
       </main>
       <footer className="footer">
         <div className="page">
-          The dashboard only observes training: it reads Postgres and the WebSocket and never coordinates it.
-          Risk assessments are relayed to one hospital node and not stored.
+          {demo
+            ? "A demo hub: a recorded training run on public data, played on a loop. Nothing here is live, and no hospital is contacted."
+            : <>The dashboard only observes training: it reads Postgres and the WebSocket and never coordinates it.
+              Risk assessments are relayed to one hospital node and not stored.</>}
         </div>
       </footer>
-    </>
+    </Capabilities.Provider>
   );
 }
