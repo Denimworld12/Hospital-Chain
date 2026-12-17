@@ -706,8 +706,9 @@ rejoin. This holds for a leave the organiser asks for from the dashboard
 leave, so that hospital also stays out until its operator rejoins, and the
 organiser has no way to undo it. To take a hospital out only until it starts
 again, use **Remove** instead (a kit hospital then re-registers when its node
-next starts; an enrolled one is forgotten and needs a new join code). `python -m node.leave` returns once the chain no longer has the
-hospital, so the commands printed for a hospital run it and then stop the node.
+next starts; an enrolled one is forgotten and needs a new join code). `python -m node.leave` returns once the chain no longer
+has the hospital, so the commands printed for a hospital run it and then stop
+the node.
 
 **A crash is not a departure.** A hospital that dies without notice stays in
 the chain: its neighbours skip it and reuse its last mirror until it comes back
