@@ -40,3 +40,16 @@ test("no run yet: nothing to show", async () => {
   const out = await consensusModel([node("a")], async () => model("a", [0, 0], { run_id: null }));
   assert.equal(out.available, false);
 });
+
+test("a hospital first in line on another run with a different feature count never poisons the mean", async () => {
+  const models = {
+    a: model("a", [9, 9, 9], { run_id: "run-0" }),
+    b: model("b", [1, 2]),
+    c: model("c", [1, 2.2]),
+  };
+  const out = await consensusModel([node("a"), node("b"), node("c")], async (n) => models[n.node_id]);
+  assert.equal(out.run_id, "run-1");
+  assert.equal(out.hospitals, 2);
+  assert.deepEqual(out.weights.map((w) => +w.toFixed(6)), [1, 2.1]);
+  assert.ok(out.weights.every(Number.isFinite) && Number.isFinite(out.max_distance));
+});

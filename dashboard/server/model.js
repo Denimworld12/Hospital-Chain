@@ -18,7 +18,8 @@ export async function consensusModel(nodes, get) {
   const runs = new Map();
   for (const m of models) if (m.run_id) runs.set(m.run_id, (runs.get(m.run_id) || 0) + 1);
   const runId = [...runs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  const same = models.filter((m) => m.run_id === runId && m.weights.length === models[0].weights.length);
+  const onRun = models.filter((m) => m.run_id === runId);
+  const same = onRun.filter((m) => m.weights.length === onRun[0]?.weights.length);
   if (!runId || !same.length) {
     return { available: false, hospitals: models.length, run_id: null, unreachable };
   }
