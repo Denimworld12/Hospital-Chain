@@ -1,6 +1,6 @@
 // node --test: the public landing page (src/landing.js, pages/Landing.jsx), rendered: its four ways in
 // (every link opens a real page), its honest copy, numbers that match the measured results, its heading
-// structure, and that neither it nor anything it imports talks to the server.
+// structure, and that it is static markup (its no-network guarantee is tested in publicPages.test.js).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,13 +11,10 @@ import { ACTIONS, LARGE_MODEL_RATIO, PAYLOAD_RATIO } from "./landing.js";
 import { HOW_IT_WORKS, JOIN, SIGN_IN, resolve } from "./routes.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const src = fileURLToPath(new URL(".", import.meta.url));
 const vite = await createServer({ root, configFile: `${root}/vite.config.js`, server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { createElement } = await import("react");
 const { default: Landing } = await vite.ssrLoadModule("/src/pages/Landing.jsx");
-// every module of the UI's own code that rendering the landing page loaded (its whole import graph)
-const loaded = [...vite.moduleGraph.idToModuleMap.keys()].filter((id) => id.startsWith(src) && /\.jsx?$/.test(id));
 const html = renderToStaticMarkup(createElement(Landing));
 const text = html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 const hrefs = [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]);
@@ -83,15 +80,7 @@ test("the page has one h1, a heading per section, and a heading per step and per
   assert.equal(count(/<li class="card landing__step"/g), 4);
 });
 
-test("the landing page is static: no form, and nothing it loads calls /api or opens a WebSocket", () => {
+test("the landing page is static markup: no form, input, button or script (network calls are trapped in publicPages.test.js)", () => {
   assert.doesNotMatch(html, /<(form|input|textarea|select|button|script)\b/);
   assert.match(text, /never into this site/);
-  // server rendering runs no effects, so check the code itself: every module of the page's import graph
-  assert.ok(loaded.some((id) => id.endsWith("/pages/Landing.jsx")) && loaded.length >= 4, loaded.join(" "));
-  for (const id of loaded) {
-    const code = readFileSync(id, "utf8");
-    for (const banned of [/\bfetch\s*\(/, /WebSocket/, /XMLHttpRequest/, /EventSource/, /sendBeacon/, /useSnapshot/, /useAuth/, /["'`]\/(api|ws)\b/]) {
-      assert.doesNotMatch(code, banned, `${id.slice(src.length)}: ${banned}`);
-    }
-  }
 });
