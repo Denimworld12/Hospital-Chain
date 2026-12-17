@@ -16,3 +16,5 @@ kits/
 .pki/
 # make node-native builds its own venv
 .venv-node/
+# Framingham teaching extract fetched by data/prepare_framingham.py (licence unknown, so not committed)
+data/cardio/framingham_cardiovascular.csv
