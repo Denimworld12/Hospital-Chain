@@ -87,20 +87,21 @@ def get(url: str, **kw):
     return httpx.get(url, timeout=5, verify=CA if url.startswith("https") else True, **kw)
 
 
-_ADMIN: list[str] = []
+_TOKENS: dict[str, str] = {}
 
 
-def admin_token() -> str:
-    """The hub's admin token, the dashboard's credential on the nodes (the directory makes it on first start)."""
-    if not _ADMIN:
-        out = subprocess.run(["docker", "exec", PREFIX + "dashboard", "cat", "/hub/admin_token"], check=True,
-                             capture_output=True, text=True)
-        _ADMIN.append(out.stdout.strip())
-    return _ADMIN[0]
+def control_token(node_id: str) -> str:
+    """`node_id`'s own control token, the dashboard's credential on that node (derived from the node control key
+    the directory makes on first start)."""
+    if node_id not in _TOKENS:
+        out = subprocess.run(["docker", "exec", PREFIX + "directory", "python", "-m", "node.control", node_id],
+                             check=True, capture_output=True, text=True)
+        _TOKENS[node_id] = out.stdout.strip()
+    return _TOKENS[node_id]
 
 
 def post_node(node_id: str, path: str, **kw):
-    return httpx.post(f"{node_url(node_id)}{path}", headers={"X-MedChain-Admin": admin_token()}, timeout=30,
+    return httpx.post(f"{node_url(node_id)}{path}", headers={"X-MedChain-Admin": control_token(node_id)}, timeout=30,
                       verify=CA, **kw)
 
 

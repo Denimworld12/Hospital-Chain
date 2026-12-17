@@ -14,10 +14,20 @@ import pytest
 import pki
 from chain_harness import (ROOT, DirectoryServer, NodeServer, RecordingDatabase, directory_configs, free_ports,
                            wait_until)
-from node import enroll, wire
+from node import control, enroll, wire
 from node.pinning import cert_file_pin
 
 ADMIN = "test-admin-token"
+CONTROL_KEY = "test-node-control-key"
+
+
+def write_hub_secrets(folder):
+    """The hub's two secrets, as the directory makes them: its admin token, and the key the nodes' control tokens
+    are derived from (a directory that finds the admin token without that key takes it for one from an earlier
+    release, which sent it to every node, and replaces it)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "admin_token").write_text(ADMIN + "\n")
+    (folder / "node_control_key").write_text(CONTROL_KEY + "\n")
 
 
 class HubDatabase(RecordingDatabase):
@@ -50,8 +60,7 @@ enrollment:
   slices_dir: {ROOT / 'data' / 'slices'}
   node_template: {ROOT / 'config' / 'hospital-a.yaml'}
 """)
-        (tmp_path / "hub").mkdir()
-        (tmp_path / "hub" / "admin_token").write_text(ADMIN + "\n")
+        write_hub_secrets(tmp_path / "hub")
         self.db = HubDatabase()
         self.directory = DirectoryServer(self.dir_cfg, database=self.db).start()
         self.hub = f"127.0.0.1:{self.directory.cfg.port}"
@@ -160,13 +169,16 @@ def test_a_hospital_enrolls_with_a_join_code_and_joins_the_chain(hub, tmp_path, 
     assert hub.db.keys[node_id]["enrolled"] is True
     assert node.status()["display_name"] == "St Mary's Leeds"
     assert node.status()["patients"] == 62  # hospital-d.csv
-    # registering taught it the dashboard's credential (the hub's admin token), as a hash only
-    model = httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: ADMIN}, verify=node.verify, timeout=10)
+    # registering taught it the dashboard's credential on this node (its own control token), as a hash only
+    own = control.token(CONTROL_KEY, node_id)
+    model = httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: own}, verify=node.verify, timeout=10)
     assert model.status_code == 200 and model.json()["node_id"] == node_id, model.text
-    assert httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: "nope"}, verify=node.verify,
-                     timeout=10).status_code == 401
+    for other in ("nope", ADMIN, control.token(CONTROL_KEY, "hospital-a")):
+        assert httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: other}, verify=node.verify,
+                         timeout=10).status_code == 401
     kept = (kit / "data" / "admin_token.sha256").read_text().strip()
-    assert kept == hashlib.sha256(ADMIN.encode()).hexdigest() and ADMIN not in str(list(kit.rglob("*")))
+    assert kept == hashlib.sha256(own.encode()).hexdigest()
+    assert not {own, ADMIN, CONTROL_KEY} & {p.read_text(errors="ignore").strip() for p in kit.rglob("*") if p.is_file()}
 
     # running it again changes nothing
     assert enroll.main(["--hub", hub.hub, "--name", "x", "--code", code, "--advertise", "127.0.0.1",
@@ -327,10 +339,75 @@ def test_removing_an_enrolled_hospital_from_a_two_hospital_chain_frees_its_name(
         enroll.request_enrollment(hub.hub, "Hospital-A", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
 
 
+def test_what_a_hospital_sees_from_the_dashboard_opens_neither_the_directory_nor_another_node(tmp_path):
+    """C1: whatever the dashboard sends a node (X-MedChain-Admin) its operator can log. That node's control token
+    must open that node alone: not the directory's admin API (join codes, removals), and not another hospital. The
+    hub's admin token itself, which a member could have kept from an earlier release, opens no node."""
+    dir_cfg, cfgs = directory_configs(tmp_path, ["hospital-a", "hospital-b"], engine="gossip")
+    dir_cfg.write_text(dir_cfg.read_text() + f"admin_token_file: {tmp_path / 'admin_token'}\n")
+    write_hub_secrets(tmp_path)
+    directory = DirectoryServer(dir_cfg).start()
+    nodes = {n: NodeServer(cfgs[n]).start() for n in cfgs}
+
+    def model(node: str, token: str) -> int:
+        return httpx.get(f"{nodes[node].url}/model", headers={wire.H_ADMIN: token}, verify=nodes[node].verify,
+                         timeout=10).status_code
+
+    def directory_admin(token: str) -> int:
+        return httpx.post(f"{directory.url}/admin/members/hospital-b/remove", json={},
+                          headers={"Authorization": f"Bearer {token}"}, verify=directory.verify,
+                          timeout=10).status_code
+
+    try:
+        wait_until(lambda: nodes["hospital-a"].status()["chain"] == ["hospital-a", "hospital-b"], 20, "both placed")
+        seen_by_a = control.token(CONTROL_KEY, "hospital-a")  # what hospital-a's node receives from the dashboard
+        assert model("hospital-a", seen_by_a) == 200
+        assert model("hospital-b", seen_by_a) == 401, "hospital-a's token opens hospital-b"
+        assert directory_admin(seen_by_a) == 401, "hospital-a's token is the organiser's credential"
+        pause = httpx.post(f"{nodes['hospital-b'].url}/round/pause", json={}, headers={wire.H_ADMIN: seen_by_a},
+                           verify=nodes["hospital-b"].verify, timeout=10)
+        assert pause.status_code in (401, 403), pause.text
+        for node in nodes:
+            assert model(node, ADMIN) == 401, f"{node} takes the hub's admin token"
+        assert model("hospital-b", control.token(CONTROL_KEY, "hospital-b")) == 200
+        assert directory_admin(ADMIN) == 200  # the organiser's credential still works where it belongs
+    finally:
+        for n in [*nodes.values(), directory]:
+            n.stop(abrupt=True)
+
+
+def test_a_hub_upgraded_from_a_release_that_leaked_its_admin_token_replaces_it(tmp_path):
+    """Earlier releases sent the hub's admin token to every node, so on a hub that has one but no node control key
+    yet any member may hold it: the directory replaces it as it makes the key."""
+    dir_cfg, _ = directory_configs(tmp_path, ["hospital-a"])
+    dir_cfg.write_text(dir_cfg.read_text() + f"admin_token_file: {tmp_path / 'admin_token'}\n")
+    (tmp_path / "admin_token").write_text(ADMIN + "\n")  # no node_control_key: an earlier release's hub
+    directory = DirectoryServer(dir_cfg).start()
+    try:
+        fresh = (tmp_path / "admin_token").read_text().strip()
+        key = (tmp_path / "node_control_key").read_text().strip()
+        assert fresh and fresh != ADMIN and key and key != fresh
+
+        def remove(token: str) -> int:
+            return httpx.post(f"{directory.url}/admin/members/hospital-a/remove", json={},
+                              headers={"Authorization": f"Bearer {token}"}, verify=directory.verify,
+                              timeout=10).status_code
+
+        assert remove(ADMIN) == 401
+        assert remove(fresh) == 404  # let in: no hospital-a is running to remove
+    finally:
+        directory.stop(abrupt=True)
+    # a restart keeps both
+    directory = DirectoryServer(dir_cfg).start()
+    directory.stop(abrupt=True)
+    assert (tmp_path / "admin_token").read_text().strip() == fresh
+    assert (tmp_path / "node_control_key").read_text().strip() == key
+
+
 def test_the_organiser_removes_a_hospital_that_is_gone_and_its_neighbours_bridge(tmp_path):
     dir_cfg, cfgs = directory_configs(tmp_path, ["hospital-a", "hospital-b", "hospital-c"], engine="gossip")
     dir_cfg.write_text(dir_cfg.read_text() + f"admin_token_file: {tmp_path / 'admin_token'}\n")
-    (tmp_path / "admin_token").write_text(ADMIN + "\n")
+    write_hub_secrets(tmp_path)
     directory = DirectoryServer(dir_cfg).start()
     nodes = {n: NodeServer(cfgs[n]).start() for n in cfgs}
     try:
@@ -361,7 +438,7 @@ def test_the_organiser_asks_a_running_hospital_to_leave_through_the_directory(tm
     by the directory, with its pinned certificate, and needs the hub's admin token."""
     dir_cfg, cfgs = directory_configs(tmp_path, ["hospital-a", "hospital-b", "hospital-c"], engine="gossip")
     dir_cfg.write_text(dir_cfg.read_text() + f"admin_token_file: {tmp_path / 'admin_token'}\n")
-    (tmp_path / "admin_token").write_text(ADMIN + "\n")
+    write_hub_secrets(tmp_path)
     directory = DirectoryServer(dir_cfg).start()
     nodes = {n: NodeServer(cfgs[n]).start() for n in cfgs}
     url = f"{directory.url}/admin/members/hospital-b/leave"
@@ -385,7 +462,7 @@ def test_the_organiser_asks_a_running_hospital_to_leave_through_the_directory(tm
 def test_a_hub_made_before_join_codes_says_how_to_upgrade(tmp_path):
     dir_cfg, _ = directory_configs(tmp_path, ["hospital-a"])
     dir_cfg.write_text(dir_cfg.read_text() + f"admin_token_file: {tmp_path / 'admin_token'}\n")
-    (tmp_path / "admin_token").write_text(ADMIN + "\n")
+    write_hub_secrets(tmp_path)
     directory = DirectoryServer(dir_cfg).start()
     try:
         r = httpx.get(f"{directory.url}/admin/join-codes", headers={"Authorization": f"Bearer {ADMIN}"},

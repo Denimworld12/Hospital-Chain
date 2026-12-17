@@ -15,7 +15,9 @@ tls:
   key: /pki/directory/tls.key
   ca: /pki/ca.crt
 # the hub's admin token, for the dashboard's admin page (join codes): made on first start; the
-# dashboard reads the same file
+# dashboard reads the same file and sends it here only. Beside it, node_control_key (also made on
+# first start; `node_control_key_file` to move it): each node's own control token is derived from
+# it, and a node learns only its token's SHA-256 when it registers (node/control.py)
 admin_token_file: /hub/admin_token
 # Join codes (directory/enroll.py): a hospital on another laptop enrolls with a one-time code
 # from the dashboard instead of a kit. Its own keys stay on its laptop; the directory issues

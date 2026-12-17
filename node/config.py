@@ -36,8 +36,9 @@ whose sender it has no public key for, or whose signature does not verify.
 
 Who may call what (node/main.py): with `tls:` a peer is identified by its pinned client
 certificate alone, and `shared_secret` is optional and grants nothing; without `tls:` it
-is required and is the only check on a peer. `admin_token_sha256` is the SHA-256 of the
-hub's admin token, the dashboard's own credential for /round/*, /assess* and /model; with a
+is required and is the only check on a peer. `admin_token_sha256` is the SHA-256 of this
+node's own control token (node/control.py), the dashboard's credential on this node for
+/round/*, /assess* and /model (never the hub's admin token itself); with a
 directory the node also learns it when it registers, so it is only needed for a static chain.
 
 Addresses are deployment, not identity, so they come from the environment without
@@ -216,7 +217,7 @@ class NodeConfig:
     observer: ObserverConfig | None = None
     http: HttpConfig = field(default_factory=HttpConfig)
     image_version: str = "dev"
-    admin_token_sha256: str | None = None  # the hub's admin token (the dashboard's credential), as its SHA-256
+    admin_token_sha256: str | None = None  # this node's control token (the dashboard's credential on it), as its SHA-256
 
     @property
     def scheme(self) -> str:

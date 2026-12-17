@@ -1,7 +1,8 @@
 // MedChain dashboard server: serves the built UI, pushes read-only snapshots of
 // Postgres over a WebSocket (plus one "update" event per logged /update send),
 // and relays the buttons (start / pause / resume / stop) to a
-// hospital node as a one-shot request, with the hub's admin token (the dashboard's own credential). Training is coordinated peer-to-peer by
+// hospital node as a one-shot request, with that node's own control token (server/control.js; never the hub's
+// admin token, which only the directory sees). Training is coordinated peer-to-peer by
 // the nodes; killing this process does not affect it. It also relays risk
 // assessment requests to the hospital node the user picks (inference only; the
 // patient inputs pass straight through and are not stored).
@@ -17,7 +18,8 @@ import pg from "pg";
 import { WebSocketServer } from "ws";
 import { buildSnapshot, latestUpdateId, STALE_AFTER_S, updatesSince } from "./snapshot.js";
 import { Auth, sameOrigin, sessionCookie } from "./auth.js";
-import { adminToken, directoryAdmin } from "./admin.js";
+import { directoryAdmin } from "./admin.js";
+import { callNode } from "./control.js";
 import { consensusModel } from "./model.js";
 import { relayTo } from "./relay.js";
 
@@ -67,9 +69,9 @@ async function relay(action, body) {
     [STALE_AFTER_S],
   );
   return relayTo(action, body, rows, async (node, payload) => {
-    const resp = await fetch(`${node.url}/round/${action}`, {
+    const resp = await callNode(node, `/round/${action}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-MedChain-Admin": adminToken() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(8000),
     });
@@ -85,8 +87,7 @@ async function modelCard() {
     [STALE_AFTER_S],
   );
   return consensusModel(rows, async (node) => {
-    const resp = await fetch(`${node.url}/model`, {
-      headers: { "X-MedChain-Admin": adminToken() },
+    const resp = await callNode(node, "/model", {
       signal: AbortSignal.timeout(8000),
     });
     if (!resp.ok) throw new Error(`answered ${resp.status}`);
@@ -118,9 +119,9 @@ async function relayAssess(req, res, subpath, wanted) {
   const node = wanted ? rows.find((n) => n.node_id === wanted) : rows[0];
   if (!node) return send(res, 503, { detail: wanted ? `${wanted} is not alive.` : "No hospital node is alive." });
   try {
-    const resp = await fetch(`${node.url}/assess${subpath}`, {
+    const resp = await callNode(node, `/assess${subpath}`, {
       method: "POST",
-      headers: { "Content-Type": req.headers["content-type"] || "application/json", "X-MedChain-Admin": adminToken() },
+      headers: { "Content-Type": req.headers["content-type"] || "application/json" },
       body,
       signal: AbortSignal.timeout(30000),
     });

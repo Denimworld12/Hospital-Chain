@@ -288,7 +288,7 @@ Give it to one friend with the install command the page shows (it has your hub's
 address, `HUB_ADDRESS` in `hub.env`, in it). Each code works once and expires (4
 hours by default, enough for the friend's first download; five wrong tries revoke
 it); **Revoke** cancels one. No hospital receives a network-wide secret: the others
-know it by its pinned key, and only your dashboard, with the hub's admin token, can start or stop runs (an adjacent hospital can still pass one on with its own certificate; a known limit until k-of-n run control). Watch **NODES** for each laptop's
+know it by its pinned key, and only your dashboard, with each node's own control token, can start or stop runs (an adjacent hospital can still pass one on with its own certificate; a known limit until k-of-n run control). Watch **NODES** for each laptop's
 signed facts. The install scripts need the `v1.1.0` image and tag published (below);
 to try a test tag first, set `INSTALLER_VERSION` in `hub.env`.
 

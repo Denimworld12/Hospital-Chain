@@ -24,9 +24,13 @@ What it does, and only this:
                      POST /membership/leave with the directory's pinned certificate (a node takes
                      that call only from itself or from the directory).
 
-A registration's answer also carries the SHA-256 of the hub's admin token: the dashboard's
-own credential, which nodes then accept on /round/*, /assess* and /model. Nodes never get
-the token itself, and an enrolled hospital never gets the network's shared secret.
+A registration's answer also carries the SHA-256 of that hospital's own control token: the
+dashboard's credential on that one node, which it then accepts on /round/*, /assess* and
+/model. Each node's token is derived from the hub's node control key (`node_control_key_file`,
+node/control.py), so the token one hospital sees in the dashboard's calls opens no other
+hospital, and it is never the hub's admin token: that one stays between the dashboard and
+this directory, which accepts nothing else on /admin/*. Nodes never get a token itself, and
+an enrolled hospital never gets the network's shared secret.
 
 So it does coordinate membership: it decides where a new hospital goes and tells
 the existing hospitals who to connect to. Placement: while no run is in progress,
@@ -68,7 +72,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from node import pinning, security
+from node import control, pinning, security
 from node.db import Database, NullDatabase
 from node.discovery import push_membership
 from node.membership import Member, Membership
@@ -95,6 +99,9 @@ class DirectoryConfig:
     tls_key: str | None = None
     ca: str | None = None  # verifies the nodes' certificates when it calls them
     admin_token_file: str | None = None  # the dashboard's admin API token (created on first start)
+    # the key each node's control token is derived from (created on first start); default: node_control_key
+    # beside admin_token_file
+    node_control_key_file: str | None = None
     enrollment: EnrollmentConfig | None = None  # join codes (directory/enroll.py); needs `tls:` and the CA key
 
 
@@ -112,6 +119,7 @@ def load_config(path: str | os.PathLike | None = None) -> DirectoryConfig:
                            host=str(raw.get("host", "0.0.0.0")), margin_rounds=int(raw.get("margin_rounds", 3)),
                            tls_cert=tls.get("cert"), tls_key=tls.get("key"), ca=tls.get("ca"),
                            admin_token_file=raw.get("admin_token_file"),
+                           node_control_key_file=raw.get("node_control_key_file"),
                            enrollment=EnrollmentConfig.from_yaml(raw.get("enrollment")))
 
 
@@ -153,14 +161,29 @@ OLD_HUB_KIT = ("re-run scripts/provision.py with the same --pki and `--hospital 
 MAX_ENROLL_BYTES = 64 * 1024
 
 
-def admin_token(path: str) -> str:
-    """The hub's admin token: made on first start, read by the dashboard from the same file."""
-    p = Path(path)
-    if not p.is_file():
+def _secret_file(p: Path, *, fresh: bool = False) -> str:
+    if fresh or not p.is_file():
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(secrets.token_urlsafe(32) + "\n")
         p.chmod(0o600)
     return p.read_text().strip()
+
+
+def hub_secrets(admin_path: str, control_path: str | None = None) -> tuple[str, str]:
+    """The hub's admin token and its node control key: each made on first start, read by the dashboard from the
+    same files. The admin token is the dashboard's credential here and nowhere else; the control key is what each
+    node's own control token is derived from (node/control.py).
+
+    A hub that has an admin token but no control key yet comes from a release whose dashboard sent the admin
+    token itself to every hospital's node, so any of them may hold it: it is replaced, once, as the key is made."""
+    admin_file = Path(admin_path)
+    control_file = Path(control_path) if control_path else admin_file.with_name("node_control_key")
+    leaked = admin_file.is_file() and not control_file.is_file()
+    if leaked:
+        log.warning("replacing the hub's admin token in %s: earlier releases sent it to every hospital's node",
+                    admin_file)
+    admin = _secret_file(admin_file, fresh=leaked)
+    return admin, _secret_file(control_file)
 
 
 def create_app(cfg: DirectoryConfig | None = None, database: Database | None = None) -> FastAPI:
@@ -171,9 +194,14 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
     state: dict = {}
     dsn = os.environ.get("DATABASE_URL")
     db = DbWriter(database or (Database(dsn) if dsn else NullDatabase()))  # queued: never waited for
-    admin = admin_token(cfg.admin_token_file) if cfg.admin_token_file else None
-    # what nodes learn when they register: the dashboard's credential, never the token itself
-    admin_sha = {"admin_token_sha256": hashlib.sha256(admin.encode()).hexdigest()} if admin else {}
+    admin, control_key = (hub_secrets(cfg.admin_token_file, cfg.node_control_key_file) if cfg.admin_token_file
+                          else (None, None))
+
+    def control_sha(node_id: str) -> dict:
+        """What a node learns when it registers: the hash of its own control token (the dashboard's credential on
+        that node alone), never a token, and never anything derived from the admin token. The field keeps its
+        old name, so a node from an earlier release learns its own token's hash too."""
+        return {"admin_token_sha256": control.token_sha256(control_key, node_id)} if control_key else {}
 
     def configured() -> list[dict]:
         """The kit hospitals, re-read on every request, so the operator can add one without a restart."""
@@ -376,12 +404,12 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             if req.node_id in chain:
                 if members[req.node_id] == me:  # a restart: same address, same key
                     store.log("registered", req.node_id, {"epoch": latest.epoch, "change": "none"})
-                    return {"membership": latest.to_dict(), "joined": False, **admin_sha}
+                    return {"membership": latest.to_dict(), "joined": False, **control_sha(req.node_id)}
                 rekeyed = members[req.node_id].tls_pin != me.tls_pin
                 members[req.node_id] = me  # only its address or key changed: no round boundary needed
                 doc, told = await issue(chain, members, f"{req.node_id} re-registered at {me.url}"
                                         + (" with a new TLS key" if rekeyed else ""), None, None)
-                return {"membership": doc.to_dict(), "joined": False, "told": told, **admin_sha}
+                return {"membership": doc.to_dict(), "joined": False, "told": told, **control_sha(req.node_id)}
             run_id, at = await schedule(chain)
             members[req.node_id] = me
             if run_id is None:  # nothing in flight: keep the configured order
@@ -393,7 +421,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
                 where = f"appended at position {len(chain)} (run {run_id} in progress)"
             doc, told = await issue(chain, members, f"{req.node_id} joined: {where}", run_id, at)
             store.log("joined", req.node_id, {"epoch": doc.epoch, "rank": rank, "where": where, "effective_round": at})
-            return {"membership": doc.to_dict(), "joined": True, "told": told, **admin_sha}
+            return {"membership": doc.to_dict(), "joined": True, "told": told, **control_sha(req.node_id)}
 
     async def take_out(node_id: str, verb: str, minimum: int = MIN_CHAIN) -> tuple[Membership, dict, list[str], int | None]:
         """Schedule the chain without `node_id`; its two neighbours bridge to each other. Call holding `lock`."""

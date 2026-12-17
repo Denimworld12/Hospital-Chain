@@ -11,8 +11,8 @@ If the code is valid, the directory marks it used (atomically: one winner), issu
 node a certificate from the network CA, generates its node id and an observer ingest token
 for it alone, and answers with everything a kit would hold except private keys and the
 network's shared secret: an enrolled hospital is identified to its peers by its pinned
-certificate, and the dashboard's credential (the hub's admin token) reaches it only as a
-SHA-256, when it registers. Every attempt, accepted or not, is written to the audit log.
+certificate, and the dashboard's credential on its node (its own control token, never the hub's
+admin token) reaches it only as a SHA-256, when it registers. Every attempt, accepted or not, is written to the audit log.
 
 Names: the display name is free text, chosen by the person enrolling, and it is what the
 dashboard, the logs and the audit trail show. No two hospitals may share one (compared
