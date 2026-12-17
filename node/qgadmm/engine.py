@@ -79,9 +79,13 @@ class QGADMMEngine(Engine):
         batch_size: int | None = None,
         task: str = LOGISTIC,
         model: ModelSpec | str | None = None,
+        block_size: int | None = None,
     ):
         """`model`: a ModelSpec, or a shipped spec's name (node/qgadmm/model_spec.py); default the
-        linear model for `task`. A ModelSpec brings its own task."""
+        linear model for `task`. A ModelSpec brings its own task. `block_size`: quantize with one range
+        per block of that many coordinates (node/qgadmm/quantizer.py); None or >= d: one range."""
+        if block_size is not None and int(block_size) < 0:
+            raise ValueError(f"block_size must be >= 0, got {block_size}")
         if bits != quantizer.FULL_PRECISION_BITS and bits not in quantizer.QUANTIZED_BITS:
             raise ValueError(f"Q-GADMM bits must be 1..8 (config uses 2, 4 or 8), got {bits}")
         spec = model if isinstance(model, ModelSpec) else get_spec(model or "linear", task)
@@ -93,6 +97,7 @@ class QGADMMEngine(Engine):
         self.rho = float(rho)
         self.alpha = float(alpha)
         self.bits = int(bits)
+        self.block_size = int(block_size) if block_size else None
         self.local_epochs = int(local_epochs)
         self.lr = float(lr)
         self.seed = int(seed)
@@ -205,7 +210,7 @@ class QGADMMEngine(Engine):
         """Quantize theta - theta_hat, then rebuild my own theta_hat from the very same packet."""
         with self.lock:
             base = self.state.theta_hat
-            pkt = quantizer.quantize(self.state.theta, base, self.bits, self.state.rng)
+            pkt = quantizer.quantize(self.state.theta, base, self.bits, self.state.rng, self.block_size)
             body = quantizer.encode(pkt)
             base_fp = fingerprint(base)
             self.state.theta_hat = quantizer.reconstruct(base, pkt)

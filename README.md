@@ -788,9 +788,19 @@ train (`node/qgadmm/model_spec.py`). `linear` is the default: the d = 16
 logistic regression every figure here uses. `mlp` is a 15 -> 32 -> 1 ReLU
 network (d = 545) that starts every hospital from the same seeded point. The
 engines see either one only as a flat `theta` (torch's `parameters_to_vector`
-order), so the quantizer, wire format and scheduler are unchanged. At b=2 one
-quantizer scale for all 545 coordinates is too coarse for the MLP; use `bits: 8`
-or `gadmm_fp` with it for now.
+order), so the quantizer, wire format and scheduler are unchanged.
+
+`block_size:` (env `BLOCK_SIZE`, Q-GADMM only; default 0) gives each block of
+that many consecutive coordinates its own quantizer range `R_k`, so one large
+layer no longer coarsens the grid of every other. A packet then costs
+`ceil(b*d/8) + 8 + 4 + 4*ceil(d/B)` bytes: the header's `b` field carries a
+"per-block" flag, followed by `B` and one float32 range per block. With 0, or a
+block size of at least d, the packet is the single-range format byte for byte.
+Measured on the MLP over hospitals a-b-c (rho 50, 200 rounds), b=2 with one
+range leaves the chain at a residual of 27; one range per 16 coordinates brings
+that to 1.4 (289 bytes a packet instead of 145). That is still not consensus:
+b=4 with one range reaches 0.05 at 281 bytes, so use `bits: 4` or more with the
+MLP.
 
 ### How Q-GADMM runs on the chain (`node/qgadmm/`)
 
@@ -802,7 +812,8 @@ or `gadmm_fp` with it for now.
   "no change" packet), grid step `2R/(2^b - 1)`, per-coordinate stochastic rounding
   with a seeded `numpy.random.Generator`, `packbits` on the wire; reconstruction
   (Eq. 13) `theta_hat + Delta*q - R` is applied by the sender to its own snapshot and
-  by the receiver to its mirror, so both stay bit-identical.
+  by the receiver to its mirror, so both stay bit-identical. With `block_size` the
+  same holds per block, each with its own `R_k`.
 - `engine.py`: the primal step (Eq. 14/16) runs E epochs of Adam on
   `local_loss(theta)` (logistic regression, `BCEWithLogitsLoss(reduction="sum")`) plus
   `lambda^T(gap) + rho/2 ||gap||^2` for each edge the node has; the dual step (Eq. 18)

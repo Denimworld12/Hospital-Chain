@@ -47,6 +47,7 @@ from node.trainer import LocalTrainer  # noqa: E402
 
 DEFAULT_CHAIN = ("hospital-a", "hospital-b", "hospital-c")  # the committed figures; --chain takes any length
 SWEEP_RHOS = (5.0, 15.0, 24.0, 50.0)
+BLOCK = 256  # payload_ratio.png: the per-block quantizer's cost at one range per 256 coordinates
 
 # Pa'lais palette (design/tokens.css): indigo is the brand line; gold and orange are accents.
 INDIGO, GOLD, ORANGE, SKY, SAGE, INK, CREAM = "#234386", "#ffc400", "#ed7328", "#6aa8dc", "#a2d3a6", "#000000", "#fbf9f6"
@@ -154,6 +155,14 @@ def payload_ratio_table(ds=(16, 64, 256, 1024, 4096, 16384, 65536)):
             size = len(qz.encode(pkt))
             pts.append({"d": d, "packet_bytes": size, "ref32_bytes": 4 * d, "ratio": 4 * d / size})
         table[b] = pts
+    rng = np.random.default_rng(1)  # its own generator, so the single-range rows above are unchanged
+    pts = []
+    for d in ds:
+        pkt = qz.quantize(rng.normal(size=d), np.zeros(d), 2, rng, BLOCK)
+        size = len(qz.encode(pkt))
+        assert size == qz.payload_bytes(2, d, block_size=BLOCK)
+        pts.append({"d": d, "packet_bytes": size, "ref32_bytes": 4 * d, "ratio": 4 * d / size})
+    table[f"2/block{BLOCK}"] = pts
     return table
 
 
@@ -247,10 +256,15 @@ def plot_payload_ratio(table, measured_d16: float, out: Path):
     style(ax)
     colours = {2: INDIGO, 4: GOLD, 8: ORANGE}
     for b, pts in table.items():
+        if not isinstance(b, int):
+            continue
         ax.plot([p["d"] for p in pts], [p["ratio"] for p in pts], "o-", color=colours[b], linewidth=1.5, markersize=4,
                 label=f"b = {b}: packet = ceil({b}d/8) + 8 bytes")
         ax.axhline(32 / b, color=colours[b], linestyle=":", linewidth=0.8)
         ax.text(table[b][-1]["d"], 32 / b, f" {32 // b}x asymptote", va="bottom", ha="right", fontsize=8, color=INK)
+    blk = table[f"2/block{BLOCK}"]
+    ax.plot([p["d"] for p in blk], [p["ratio"] for p in blk], "o--", color=SKY, linewidth=1.5, markersize=4,
+            label=f"b = 2, one range per {BLOCK} coordinates: + 4 + 4*ceil(d/{BLOCK}) bytes")
     ax.plot([16], [measured_d16], "s", color=INDIGO, markersize=9, markeredgecolor=INK,
             label=f"this project's model, measured in the run: d = 16 -> {measured_d16:.1f}x")
     ax.set_xscale("log")
