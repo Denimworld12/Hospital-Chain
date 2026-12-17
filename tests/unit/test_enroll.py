@@ -170,8 +170,14 @@ def test_a_hospital_enrolls_with_a_join_code_and_joins_the_chain(hub, tmp_path, 
     assert node.status()["display_name"] == "St Mary's Leeds"
     assert node.status()["patients"] == 62  # hospital-d.csv
     # registering taught it the dashboard's credential on this node (its own control token), as a hash only
+    # (the directory's push can put it in the chain before its registration answer, which carries the hash, lands)
     own = control.token(CONTROL_KEY, node_id)
-    model = httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: own}, verify=node.verify, timeout=10)
+
+    def model_with_own():
+        return httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: own}, verify=node.verify, timeout=10)
+
+    wait_until(lambda: model_with_own().status_code == 200, 10, "the node to learn the dashboard's credential")
+    model = model_with_own()
     assert model.status_code == 200 and model.json()["node_id"] == node_id, model.text
     for other in ("nope", ADMIN, control.token(CONTROL_KEY, "hospital-a")):
         assert httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: other}, verify=node.verify,
