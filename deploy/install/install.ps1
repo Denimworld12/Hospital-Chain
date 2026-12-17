@@ -121,11 +121,20 @@ function Install-MedChain($Outcome) {
         if ($PSVersionTable.PSVersion.Major -ge 6) {
             $health = [string](Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 6 -SkipCertificateCheck).Content
         } else {
-            # Windows PowerShell 5.1: no -SkipCertificateCheck; switch the check off for this one call, and allow TLS 1.2
+            # Windows PowerShell 5.1: no -SkipCertificateCheck; switch the check off for this one call, and allow TLS 1.2.
+            # The callback is compiled C#: a PowerShell scriptblock has no runspace on the TLS thread and fails the call.
+            if (-not ('MedChainAcceptAnyCert' -as [type])) {
+                Add-Type -TypeDefinition @'
+using System.Net.Security;
+public static class MedChainAcceptAnyCert {
+    public static readonly RemoteCertificateValidationCallback Callback = (sender, cert, chain, errors) => true;
+}
+'@
+            }
             $oldCheck = [Net.ServicePointManager]::ServerCertificateValidationCallback
             $oldProtocols = [Net.ServicePointManager]::SecurityProtocol
             try {
-                [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = [MedChainAcceptAnyCert]::Callback
                 [Net.ServicePointManager]::SecurityProtocol = $oldProtocols -bor [Net.SecurityProtocolType]::Tls12
                 $health = [string](Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 6).Content
             } finally {
