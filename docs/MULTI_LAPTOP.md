@@ -12,7 +12,7 @@ You do not need to know Docker or programming. There are three ways in:
   then paste one command and answer two questions. This works with every release.
 - **The same with no Docker (native).** MedChain comes as one download for your system
   that brings everything it needs. Only for releases that carry the native downloads
-  (`v1.1.0` does not): your organiser tells you which command to use.
+  (`v1.1.0` and `v1.2.0` do not): your organiser tells you which command to use.
 - **A kit** (a zip from the organiser) and three commands, further down. It still works.
 
 **What you need:** a laptop with at least 8 GB of memory, about 5 GB of free disk space
@@ -25,7 +25,7 @@ or newer (Apple Silicon) or 13 or newer (Intel), or Linux with glibc 2.28 or new
 1. Install **Tailscale** and join the organiser's tailnet: the Tailscale half of step 1
    of the kit way below. You do not need Docker for this way.
 2. The organiser gives you a **join code** and the command for your system, with their
-   hub's address and their release (`<release>` below, e.g. `v1.2.0`) already in it. Their
+   hub's address and their release (`<release>` below) already in it. Their
    dashboard shows it under the code.
 3. **Mac:** open **Terminal** and paste:
 
@@ -73,7 +73,7 @@ If you download the program in a browser and open it by hand, see the README's
 [Install a hospital natively](../README.md#install-a-hospital-natively-no-docker) for what
 macOS and Windows show and how to allow it.
 
-The organiser's release must include the native downloads (`v1.1.0` does not). If the
+The organiser's release must include the native downloads (`v1.1.0` and `v1.2.0` do not). If the
 command says it could not download the MedChain program, use the Docker way below.
 
 ## One command with a join code, with Docker (works with every release)

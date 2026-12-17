@@ -104,7 +104,7 @@ command fetches everything it needs. The same steps are on the dashboard's publi
 
    These native installers need a release whose GitHub release carries the native
    bundles (see [Install a hospital natively](#install-a-hospital-natively-no-docker));
-   `v1.1.0` has none. **With Docker instead** (and for `v1.1.0`):
+   `v1.1.0` and `v1.2.0` have none. **With Docker instead** (and for `v1.1.0` and `v1.2.0`):
    - **Windows:**
 
      ```powershell
