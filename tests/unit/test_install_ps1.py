@@ -91,7 +91,9 @@ def stub_env(tmp_path, hub, env):
         script.chmod(0o755)
         if sys.platform == "win32":
             (bin_dir / f"{name}.cmd").write_text(f'@"{BASH}" "%~dp0{script.name}" %*\n', newline="\r\n")
-    clean = {k: v for k, v in os.environ.items() if not k.startswith("MEDCHAIN_")}
+    # PSModulePath is dropped on Windows: a pwsh 7 parent's value hides Windows PowerShell 5.1's own modules
+    clean = {k: v for k, v in os.environ.items()
+             if not k.startswith("MEDCHAIN_") and not (sys.platform == "win32" and k.upper() == "PSMODULEPATH")}
     return {**clean, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path),
             "STUB_LOG": str(tmp_path / "calls.log"), "MEDCHAIN_DIR": str(tmp_path / "MedChain"), "MEDCHAIN_HUB": hub,
             "MEDCHAIN_REGISTER_TRIES": "1", "ENROLLED_ID": "st-marys-3f9a", **env}

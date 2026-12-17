@@ -44,17 +44,21 @@ SYSTEM_LIBS = ("/usr/lib/", "/System/", "/lib/", "/lib64/", "/usr/lib64/", "/usr
 VC_RUNTIME = re.compile(r"^(msvcp140|vcruntime140|vcomp140|concrt140)", re.I)
 
 
-def foreign_paths(paths: list[str], bundle: str, windows: bool = False, windir: str = r"C:\Windows") -> list[str]:
-    """The loaded libraries that are neither in the bundle nor the operating system's. On Windows the Visual C++
-    runtime counts as foreign unless it is in the bundle, even from the Windows folder."""
+def foreign_paths(paths: list[str], bundle: str, windows: bool = False, windir: str = r"C:\Windows",
+                  defender: str = r"C:\ProgramData\Microsoft\Windows Defender\Platform") -> list[str]:
+    """The loaded libraries that are neither in the bundle nor the operating system's. On Windows the operating
+    system is the Windows folder plus Windows Defender's platform folder (it injects MpOAV.dll into every process);
+    the Visual C++ runtime counts as foreign unless it is in the bundle, even from the Windows folder."""
     if windows:
-        root, system = PureWindowsPath(bundle), PureWindowsPath(windir)
+        root, system, av = PureWindowsPath(bundle), PureWindowsPath(windir), PureWindowsPath(defender)
         out = []
         for p in paths:
             path = PureWindowsPath(p.removeprefix("\\\\?\\"))
             if path.is_relative_to(root):
                 continue
             if path.is_relative_to(system) and not VC_RUNTIME.match(path.name):
+                continue
+            if path.is_relative_to(av):
                 continue
             out.append(p)
         return out
@@ -150,7 +154,10 @@ print(json.dumps(sorted(paths)))
     loaded = json.loads(out.stdout.strip().splitlines()[-1])
     if os.name == "nt":
         return foreign_paths(loaded, os.path.realpath(bundle), windows=True,
-                             windir=os.path.realpath(os.environ.get("SystemRoot", r"C:\Windows")))
+                             windir=os.path.realpath(os.environ.get("SystemRoot", r"C:\Windows")),
+                             defender=os.path.realpath(os.path.join(
+                                 os.environ.get("ProgramData", r"C:\ProgramData"), "Microsoft", "Windows Defender",
+                                 "Platform")))
     return foreign_paths(loaded, str(bundle))
 
 

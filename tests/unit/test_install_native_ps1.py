@@ -235,6 +235,7 @@ def long_paths_enabled():
     return out.split()[-1:] == ["0x1"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the MAX_PATH refusal applies on Windows only")
 @pytest.mark.skipif(long_paths_enabled(), reason="Windows long paths are on here, so no folder is too long")
 def test_a_folder_too_long_for_windows_paths_is_refused_before_anything_is_unpacked(tmp_path, hub):
     long_dir = tmp_path / ("a" * 60) / ("b" * 60)

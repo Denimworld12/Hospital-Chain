@@ -293,7 +293,11 @@ public static class MedChainAcceptAnyCert {
                     Problem "The release's SHA256SUMS does not list $archive." "Ask the organiser; do not use this download."
                     return
                 }
-                if ((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() -ne $want) {
+                $sha = [Security.Cryptography.SHA256]::Create()
+                $stream = [IO.File]::OpenRead($zip)
+                try { $have = ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant() }
+                finally { $stream.Dispose(); $sha.Dispose() }
+                if ($have -ne $want) {
                     Problem "The downloaded MedChain program does not match the release's checksum: it is damaged or not the real one." "Run the same command again. If it says this again, tell the organiser; do not use this download."
                     return
                 }
@@ -315,7 +319,8 @@ public static class MedChainAcceptAnyCert {
             }
             $unpacked = Join-Path $work "unpacked"
             try {
-                Expand-Archive -Path $zip -DestinationPath $unpacked -Force
+                if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
+                [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpacked)
             } catch {
                 Problem "The MedChain program could not be unpacked ($($_.Exception.Message))." "Check the free space on $root, then run the same command again."
                 return

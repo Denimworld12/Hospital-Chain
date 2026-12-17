@@ -91,7 +91,7 @@ KEEP_TESTS = {"numpy/_core/tests", "numpy/testing"}  # importable modules numpy 
 # wheel folders no node imports: onnxruntime's model-conversion tools and torch's experimental pruning code hold
 # the bundle's longest paths
 PRUNE_SITE = ["onnxruntime/tools", "torch/ao/pruning/_experimental"]
-# the longest path inside a bundle, relative to its folder: Windows refuses paths over 259 characters, and the
+# the longest path inside a Windows bundle, relative to its folder: Windows refuses paths over 259 characters, and the
 # installer (install-native.ps1) unpacks under the hospital's own folder
 MAX_BUNDLE_PATH = 150
 # the Visual C++ runtime the wheels' DLLs link to, copied from the Windows runner next to python.exe: a clean
@@ -308,11 +308,12 @@ def copy_vc_runtime(runtime: Path) -> None:
 
 
 def check_path_lengths(bundle: Path) -> None:
-    longest = max(bundle.rglob("*"), key=lambda p: len(p.relative_to(bundle.parent).as_posix()))
-    length = len(longest.relative_to(bundle.parent).as_posix())
-    if length > MAX_BUNDLE_PATH:
-        raise SystemExit(f"{longest.relative_to(bundle)} is {length} characters inside the bundle; the limit is "
-                         f"{MAX_BUNDLE_PATH} (Windows refuses paths over 259 characters). Prune it.")
+    over = sorted((len(p.relative_to(bundle.parent).as_posix()), p.relative_to(bundle).as_posix())
+                  for p in bundle.rglob("*") if len(p.relative_to(bundle.parent).as_posix()) > MAX_BUNDLE_PATH)
+    if over:
+        raise SystemExit(f"{len(over)} paths are over {MAX_BUNDLE_PATH} characters inside the bundle (Windows refuses "
+                         "paths over 259 characters). Prune their trees:\n"
+                         + "\n".join(f"  {n} {path}" for n, path in reversed(over)))
 
 
 def write_launcher(bundle: Path, target: str) -> None:
@@ -433,7 +434,8 @@ def build(target: str, version: str, out_dir: Path, cache: Path, deb: bool, inst
         shutil.copy2(ROOT / "LICENSE", bundle / "LICENSE")
         # byte-compiled once here: an installed bundle may sit in a folder its user cannot write to (/opt)
         run(py, "-I", "-m", "compileall", "-q", "-j", "0", runtime, app)
-        check_path_lengths(bundle)
+        if t["os"] == "windows":  # only Windows refuses long paths; macOS and Linux have no such limit
+            check_path_lengths(bundle)
         sizes["unpacked_mb"] = round(tree_size(bundle) / 2**20, 1)
 
         artifacts = []

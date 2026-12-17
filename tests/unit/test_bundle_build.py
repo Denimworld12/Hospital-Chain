@@ -220,3 +220,12 @@ def test_the_visual_cpp_runtime_is_copied_next_to_python_or_the_build_fails(tmp_
     build_bundle.copy_vc_runtime(runtime)
     assert {p.name for p in runtime.iterdir()} == {"msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
                                                    "vcomp140.dll"}
+
+
+def test_the_windows_foreign_library_check_allows_defender_but_not_the_system_vc_runtime():
+    bundle = r"C:\x\medchain-node"
+    defender = r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MpOAV.dll"
+    vc = r"C:\Windows\System32\msvcp140.dll"
+    other = r"C:\ProgramData\Other\x.dll"
+    loaded = [bundle + r"\runtime\python312.dll", r"C:\Windows\System32\kernel32.dll", defender, vc, other]
+    assert smoke_bundle.foreign_paths(loaded, bundle, windows=True) == [vc, other]
