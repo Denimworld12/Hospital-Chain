@@ -1,4 +1,4 @@
-// What the dashboard sends a hospital's node (/round/*, /assess*, GET /model): that node's own control token
+// What the dashboard sends a hospital's node (/round/*, GET /model): that node's own control token
 // in X-MedChain-Admin, never the hub's admin token. A node's operator can log every header it receives, so the
 // admin token (the directory's credential: join codes, removing hospitals) must never travel there.
 //

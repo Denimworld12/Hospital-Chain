@@ -251,7 +251,8 @@ def test_the_dashboard_needs_the_admins_login():
 
     assert httpx.get(f"{DASHBOARD}/api/snapshot", timeout=5).status_code == 401
     assert httpx.post(f"{DASHBOARD}/api/round/start", json={}, timeout=5).status_code == 401
-    assert httpx.post(f"{DASHBOARD}/api/assess", json={}, timeout=5).status_code == 401
+    assert httpx.get(f"{DASHBOARD}/api/activity", timeout=5).status_code == 401
+    assert httpx.get(f"{DASHBOARD}/api/settings", timeout=5).status_code == 401
     assert httpx.get(f"{DASHBOARD}/api/admin/join-codes", timeout=5).status_code == 401
     with pytest.raises(InvalidStatus):
         connect(DASHBOARD.replace("http", "ws", 1) + "/ws", open_timeout=5)
@@ -299,7 +300,7 @@ def ecg_png() -> bytes:
     return buf.getvalue()
 
 
-def test_risk_assessment_on_every_node_and_via_the_dashboard():
+def test_risk_assessment_on_every_node_and_never_through_the_hub():
     for node_id in NODES:
         assert get(f"{node_url(node_id)}/status").json()["assess"] == {"tabular": True, "ecg": True}
         assert httpx.post(f"{node_url(node_id)}/assess", json=PATIENT, timeout=15, verify=CA).status_code == 401
@@ -310,13 +311,14 @@ def test_risk_assessment_on_every_node_and_via_the_dashboard():
         assert r.status_code == 200 and r.json()["node_id"] == node_id
         assert r.json()["risk_tier"] in ("LOW", "MODERATE", "HIGH")
     last = sorted(NODES)[-1]
-    via = dash().post("/api/assess", params={"node": last}, json=PATIENT)
-    assert via.status_code == 200 and via.json()["node_id"] == last
-    assert via.json()["model"]["metrics"]["roc_auc"] > 0.75  # the full model, trained at image build
-    pdf = dash().post("/api/assess/pdf", json=PATIENT)
+    assert r.json()["model"]["metrics"]["roc_auc"] > 0.75  # the full model, trained at image build
+    pdf = post_node(last, "/assess/pdf", json=PATIENT)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-    ecg = dash().post("/api/assess/ecg", files={"ecg": ("ecg.png", ecg_png(), "image/png")})
+    ecg = post_node(last, "/assess/ecg", files={"ecg": ("ecg.png", ecg_png(), "image/png")})
     assert ecg.status_code == 200 and set(ecg.json()["probabilities"]) == {"normal", "mi", "abnormal"}
+    # the hub relays no patient inputs: its dashboard has no assessment route, even for the signed-in organiser
+    for path in ("/api/assess", "/api/assess/pdf", "/api/assess/ecg", "/api/assess/ecg/pdf"):
+        assert dash().post(path, params={"node": last}, json=PATIENT).status_code == 404, path
 
 
 def test_training_run_completes_and_is_audited():

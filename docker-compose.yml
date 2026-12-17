@@ -223,7 +223,7 @@ services:
       # the one admin account (dashboard/server/auth.js), user admin: unset, nobody can log in
       DASHBOARD_ADMIN_PASSWORD: ${MEDCHAIN_ADMIN_PASSWORD:-}
       # the hub's admin token the directory writes to hub-secrets: the dashboard's credential for the admin page's
-      # join codes, sent to the directory only. Start / Pause / Stop, risk assessment and the consensus model use
+      # join codes, sent to the directory only. Start / Pause / Stop and the consensus model use
       # each node's own control token, derived from /hub/node_control_key (server/control.js)
       DIRECTORY_ADMIN_URL: https://directory:8100
       DIRECTORY_ADMIN_TOKEN_FILE: /hub/admin_token

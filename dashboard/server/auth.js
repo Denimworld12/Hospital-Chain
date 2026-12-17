@@ -1,6 +1,6 @@
 // The dashboard's one admin account and its sessions. Everything except the login screen itself
-// (the built UI and /api/auth/*) needs a session: the snapshot WebSocket, Start / Pause, the risk
-// assessment relay and the admin pages.
+// (the built UI and /api/auth/*) needs a session: the snapshot WebSocket, Start / Pause, the activity
+// log, the settings and the admin pages.
 //
 // - One admin account, created on first run from DASHBOARD_ADMIN_PASSWORD (compose maps
 //   MEDCHAIN_ADMIN_PASSWORD to it). Unset, there is no account and the login screen says so. The password is stored as a bcrypt hash (cost 12), never in the clear.

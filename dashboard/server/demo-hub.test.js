@@ -61,7 +61,7 @@ test("the demo hub has no accounts and nothing to control: every /api route but 
     status: 200, body: { authenticated: false, username: null, account_exists: false, demo_hub: true },
   });
   for (const [method, route] of [["POST", "/api/auth/login"], ["GET", "/api/snapshot"], ["GET", "/api/model"],
-    ["POST", "/api/round/start"], ["POST", "/api/assess"], ["GET", "/api/admin/join-codes"], ["POST", "/api/auth/me"]]) {
+    ["POST", "/api/round/start"], ["GET", "/api/activity"], ["GET", "/api/settings"], ["GET", "/api/admin/join-codes"], ["POST", "/api/auth/me"]]) {
     assert.equal(demoApi(method, route).status, 403, `${method} ${route}`);
   }
 });

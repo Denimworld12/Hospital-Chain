@@ -36,8 +36,7 @@ test("a hospital's node never receives the hub's admin token, only its own contr
     const node = { node_id: "evil-hospital", url: evil.url };
     await callNode(node, "/model", {}, key);
     await callNode(node, "/round/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }, key);
-    await callNode(node, "/assess", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }, key);
-    assert.equal(evil.seen.length, 3);
+    assert.equal(evil.seen.length, 2);
     for (const { headers } of evil.seen) {
       const sent = Object.values(headers).join("\n");
       assert.ok(!sent.includes(admin), "the hub's admin token reached a hospital's node");

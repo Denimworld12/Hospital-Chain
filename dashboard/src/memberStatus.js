@@ -83,3 +83,18 @@ export function checkInStatus(proof, now = Date.now()) {
       return { tone: "idle", label: "None yet" };
   }
 }
+
+// Every hospital's signed check-ins, for a list: the training order's members (a member that never sent one reads
+// "None yet"), then any hospital outside it that is still checking in (a removed one goes quiet and drops off).
+// Each row is a snapshot proof ({ node_id, display_name, status, seconds_since_proof, key_fingerprint, rejection,
+// message }) with display_name taken from the member list when the hub knows it.
+export function checkIns(snapshot) {
+  const chain = snapshot?.topology?.chain || [];
+  const names = Object.fromEntries((snapshot?.nodes || []).map((n) => [n.node_id, n.display_name]));
+  const byId = Object.fromEntries((snapshot?.proofs || []).map((p) => [p.node_id, p]));
+  const outside = Object.keys(byId).filter((id) => !chain.includes(id) && byId[id].status === "verified");
+  return [...new Set([...chain, ...outside])].map((id) => {
+    const p = byId[id] || { node_id: id, status: "none", message: null, seconds_since_proof: null };
+    return { ...p, display_name: names[id] || p.display_name || id };
+  });
+}
