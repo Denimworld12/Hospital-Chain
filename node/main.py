@@ -33,15 +33,16 @@ Who may call what
     peers         /update, /snapshot, GET /membership, /membership/rejoin: with TLS, only a chain member
                   whose client certificate carries the key on record for it (require_caller); without TLS
                   (development, static demos), the shared secret
-    /round/*      the dashboard, with the hub's admin token (X-MedChain-Admin; the node holds only its
-                  SHA-256, from the directory or its config), or a neighbour forwarding the flood, with its
+    /round/*      the dashboard, with this node's own control token (X-MedChain-Admin, node/control.py;
+                  never the hub's admin token. The node holds only its SHA-256, from the directory or its
+                  config, and the token opens no other node and not the directory), or a neighbour forwarding the flood, with its
                   pinned certificate (without TLS: the shared secret). The shared secret alone no longer
                   starts or stops runs on a TLS network, and a caller with no certificate cannot. Known
                   limit until k-of-n run control: a current or scheduled neighbour presenting its own
                   pinned certificate can still call /round/stop, /pause and /resume on this node, which
                   floods them on.
     /assess*, GET /model
-                  the dashboard's admin token (without TLS: also the shared secret)
+                  the dashboard, with this node's control token (without TLS: also the shared secret)
     /membership/leave
                   only this node itself: a loopback call that presents this node's own certificate
                   (`python -m node.leave`; without TLS, the shared secret), or the directory relaying
@@ -138,7 +139,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
     directory_pin = cfg.directory.tls_pin if cfg.directory and cfg.tls else None
     own_pin = pinning.cert_file_pin(cfg.tls.cert) if cfg.tls else None
 
-    # The hub's admin token (the dashboard's credential), as its SHA-256: from my config, and from the directory
+    # My control token (the dashboard's credential on this node), as its SHA-256: from my config, and from the directory
     # when I register (kept in my state dir, so a restart while the directory is down still knows it)
     admin_file = Path(cfg.state_dir) / "admin_token.sha256"
 
@@ -154,7 +155,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             admin_file.parent.mkdir(parents=True, exist_ok=True)
             admin_file.write_text(digest + "\n")
         except OSError as exc:
-            log.warning("could not keep the hub's admin token hash in %s: %s", admin_file, exc)
+            log.warning("could not keep my control token's hash in %s: %s", admin_file, exc)
 
     try:
         state["admin_sha"] = admin_file.read_text().strip() or None
@@ -351,13 +352,13 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             raise HTTPException(401, detail="missing or invalid shared secret")
 
     def require_admin(request: Request) -> None:
-        """/assess* and GET /model: the dashboard, with the hub's admin token."""
+        """/assess* and GET /model: the dashboard, with my control token."""
         if admin_ok(request) or (not cfg.tls and secret_ok(request)):
             return
-        raise HTTPException(401, detail="needs the hub's admin token (X-MedChain-Admin), which the dashboard holds")
+        raise HTTPException(401, detail="needs this node's control token (X-MedChain-Admin), which the dashboard holds")
 
     def require_control(request: Request) -> None:
-        """/round/*: the dashboard (the hub's admin token), or a neighbour forwarding the flood with its pinned
+        """/round/*: the dashboard (my control token), or a neighbour forwarding the flood with its pinned
         certificate. The shared secret alone no longer starts or stops anything on a TLS network. Known
         limit until k-of-n run control: an adjacent hospital with its own pinned certificate can still
         stop, pause or resume runs through this node."""
@@ -366,12 +367,12 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         if not cfg.tls:
             if secret_ok(request):
                 return
-            refuse(request, 401, "needs the hub's admin token (X-MedChain-Admin) or the shared secret")
+            refuse(request, 401, "needs this node's control token (X-MedChain-Admin) or the shared secret")
         sender = request.headers.get(wire.H_SENDER, "")
         peer = runner().peer(sender) if sender else None
         if peer is None:
             refuse(request, 401 if not sender else 403,
-                   "round control needs the hub's admin token (the dashboard) or a neighbour's pinned certificate"
+                   "round control needs this node's control token (the dashboard) or a neighbour's pinned certificate"
                    if not sender else f"{sender} is not a neighbour of {cfg.node_id}")
         require_caller(request, sender, peer)
 

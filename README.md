@@ -329,12 +329,13 @@ curl --cacert .pki/ca.crt https://localhost:8001/status     # chain, position, g
 
 Every published port is on this machine's loopback only, so nobody else on the
 same Wi-Fi can reach the demo. To start a training run directly against a node's
-API, send the hub's admin token, the dashboard's own credential, in the
-`X-MedChain-Admin` header. The directory makes it on first start; each node
-learns only its SHA-256, when it registers:
+API, send that node's own control token, the dashboard's credential on that one
+node, in the `X-MedChain-Admin` header. Each node's token is derived from the hub's
+node control key, which the directory makes on first start; a node learns only its
+own token's SHA-256, when it registers. Print one with `python -m node.control`:
 
 ```sh
-TOKEN=$(docker compose exec -T dashboard cat /hub/admin_token)
+TOKEN=$(docker compose exec -T directory python -m node.control hospital-a)
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/round/start \
   -H 'Content-Type: application/json' \
   -H "X-MedChain-Admin: $TOKEN" \
@@ -346,8 +347,8 @@ in the chain starts the same run. `rounds` is optional and defaults to the
 configured round limit (`training.rounds`, 400). Q-GADMM stops earlier, on the
 same round everywhere, once every edge's residual has stayed below epsilon for
 3 rounds (about round 70 for this three-hospital chain at b=2; a longer chain
-takes longer, which is expected). A request without the token gets `401`. The
-same header works for `POST /round/pause`, `POST /round/resume` and `POST /round/stop`.
+takes longer, which is expected). A request without the token, or with another
+hospital's, gets `401`. The same header works for `POST /round/pause`, `POST /round/resume` and `POST /round/stop`.
 The shared secret alone no longer starts or stops runs; the one remaining route is an
 adjacent hospital presenting its own pinned certificate, a known limit until k-of-n run
 control (see [Security between nodes](#security-between-nodes)).
@@ -357,7 +358,8 @@ the hospitals trained together:
 
 ```sh
 curl --cacert .pki/ca.crt https://localhost:8002/metrics
-curl --cacert .pki/ca.crt -H "X-MedChain-Admin: $TOKEN" https://localhost:8002/model
+TOKEN_B=$(docker compose exec -T directory python -m node.control hospital-b)
+curl --cacert .pki/ca.crt -H "X-MedChain-Admin: $TOKEN_B" https://localhost:8002/model
 ```
 
 `GET /model` answers with this hospital's model now: `weights` (with the linear
@@ -367,7 +369,7 @@ empty because its 545 weights are not one per feature), the `run_id` and `round`
 largest edge residual, the round consensus was reached, and `held_out`: the
 model's loss, accuracy and ROC-AUC on this hospital's own held-out patients (never
 the patients themselves). At consensus every hospital holds the same weights, so
-any node's answer is the chain's consensus model. It needs the admin token, since
+any node's answer is the chain's consensus model. It needs that node's control token, since
 model weights can say something about the data they were trained on.
 
 ### 2. Open the dashboard
@@ -418,7 +420,7 @@ never coordinates training, so stopping it does not affect a running round.
 
 Open **RISK ASSESSMENT** in the dashboard, pick a hospital node, enter the
 readings and press **ASSESS RISK**. You can also call a node directly. The
-`/assess` endpoints need the same admin token as `/round/*`:
+`/assess` endpoints need the same control token as `/round/*` (hospital-a's, here):
 
 ```sh
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/assess \
@@ -475,7 +477,7 @@ departure is different; see [Joining and leaving](#joining-and-leaving).) Start 
 run, then kill hospital B (position 2, a TAIL node) while it trains:
 
 ```sh
-TOKEN=$(docker compose exec -T dashboard cat /hub/admin_token)
+TOKEN=$(docker compose exec -T directory python -m node.control hospital-a)
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/round/start \
   -H 'Content-Type: application/json' \
   -H "X-MedChain-Admin: $TOKEN" \
@@ -553,8 +555,8 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
   `/update` and `/snapshot` (`node/security.py`), and directory-signed membership
   documents (see [Security between nodes](#security-between-nodes)).
 - **Who may call what**: peers are known by their pinned client certificates;
-  `/round/*`, `/assess*` and `GET /model` take the hub's admin token (the
-  dashboard's credential); `/membership/leave` takes only the node itself or the
+  `/round/*`, `/assess*` and `GET /model` take that node's own control token
+  (the dashboard's credential on it; never the hub's admin token); `/membership/leave` takes only the node itself or the
   directory (see [Security between nodes](#security-between-nodes)). `/health`,
   `/status`, `/metrics` and `POST /membership` (accepted only with the
   directory's signature) stay open.
@@ -726,14 +728,19 @@ it is not once hospitals run on separate machines. So:
   | Endpoint | Accepted from |
   | --- | --- |
   | `/update`, `/snapshot`, `GET /membership`, `/membership/rejoin` | a chain member, by its pinned client certificate |
-  | `/round/start`, `/pause`, `/resume`, `/stop` | the dashboard, with the hub's admin token (`X-MedChain-Admin`); or a neighbour passing the flood on, by its pinned certificate |
-  | `/assess*`, `GET /model` | the dashboard, with the hub's admin token |
+  | `/round/start`, `/pause`, `/resume`, `/stop` | the dashboard, with that node's own control token (`X-MedChain-Admin`); or a neighbour passing the flood on, by its pinned certificate |
+  | `/assess*`, `GET /model` | the dashboard, with that node's own control token |
   | `/membership/leave` | the node itself (`python -m node.leave`: a loopback call presenting the node's own certificate), or the directory relaying the organiser's request (`POST /admin/members/{id}/leave`, with its pinned certificate) |
 
-  The admin token is the dashboard's own credential: the directory makes it on
-  first start, the dashboard reads it, and each node learns only its SHA-256
-  when it registers (kept in its data folder, so a restart while the directory
-  is down still knows it). So the shared secret alone no longer lets anyone evict a peer through its
+  The control token is the dashboard's credential on one node: HMAC-SHA256 of
+  the node's id under the hub's node control key (`node/control.py`), which the
+  directory makes on first start and the dashboard reads. Each node learns only
+  its own token's SHA-256 when it registers (kept in its data folder, so a
+  restart while the directory is down still knows it). A hospital can log what
+  the dashboard sends its node, so that token opens its own node and nothing
+  else: not another hospital, and not the directory's admin API, which takes
+  only the hub's admin token, a separate secret that never leaves the hub
+  (`tests/unit/test_enroll.py::test_what_a_hospital_sees_from_the_dashboard_opens_neither_the_directory_nor_another_node`). So the shared secret alone no longer lets anyone evict a peer through its
   `/membership/leave` or start or stop a run, and a caller with no certificate
   can no longer stop a run; both are tested
   (`tests/unit/test_membership.py::test_a_member_cannot_evict_another_or_stop_the_run`),
@@ -758,11 +765,22 @@ enterprise CA they trust) and keep any CA key offline; generate each signing key
 on the hospital's own machine and register only its public half; deliver each
 directory credential out of band and rotate it like a password; restrict the
 node and directory ports to the hospitals' private network (a mesh such as
-Tailscale is still worth it for NAT traversal). Keep the hub's admin token
-(`/hub/admin_token` in the `hub-secrets` volume) as private as the dashboard's
-password: it starts and stops runs. To rotate it, delete that file and restart
-the directory and the dashboard; each node picks up the new hash when it next
-registers (restart the nodes).
+Tailscale is still worth it for NAT traversal). Keep the hub's admin token and
+node control key (`/hub/admin_token` and `/hub/node_control_key` in the
+`hub-secrets` volume) as private as the dashboard's password: the first mints
+join codes and removes hospitals, the second starts and stops runs. To rotate
+either, delete its file and restart the directory and the dashboard; after a new
+control key, each node picks up its new hash when it next registers (restart the
+nodes). Releases before the control key sent the admin token itself to every
+node; a directory that finds an admin token but no control key replaces the
+token once, as it makes the key.
+
+**Upgrading a running network:** after upgrading the hub, restart every hospital
+node. A node learns its control-token hash only when it registers at startup, so
+until it is restarted it still trusts the old admin token (which every member
+saw) and rejects the dashboard's new per-node control token (Start, Pause, Stop,
+assessment and model card return 401). A node restarted while the directory is
+unreachable keeps the old hash, so restart it again once the directory is up.
 
 ## Engines
 
@@ -912,7 +930,7 @@ membership changes in either platform.
 | How the model is combined | Server aggregation (e.g. FedAvg); NVIDIA FLARE also has client-side swarm aggregation and peer-to-peer consensus, gradient tracking and similar algorithms | Q-GADMM: each node solves its local ADMM step and exchanges quantized differences with its two neighbours |
 | Who sees updates | With server aggregation, the server (Flower's SecAgg+ hides individual updates from it) | No node receives every site's update; each gets only its neighbours' quantized differences. MedChain has no secure aggregation or differential privacy (see [Honest accounting](#honest-accounting)) |
 | What goes on the wire | Full precision by default; NVIDIA FLARE has quantization filters, Flower leaves compression to the user | b-bit stochastic quantization of the change since the last snapshot, with exact byte accounting |
-| Starting a run, observing | The server (or the job's controller) drives the rounds | A start request floods from the node that gets it; the dashboard, with the hub's admin token, sends it and otherwise only observes |
+| Starting a run, observing | The server (or the job's controller) drives the rounds | A start request floods from the node that gets it; the dashboard, with that node's control token, sends it and otherwise only observes |
 | Site setup | NVIDIA FLARE: one startup kit per site, and a web dashboard to hand them out | A one-time join code and one install command per hospital, or a kit (`scripts/provision.py`, the idea borrowed from NVIDIA FLARE) |
 | Transport security | TLS (NVIDIA FLARE: mutual TLS from the provisioned kits) | TLS on every link pinned to each hospital's key, plus an Ed25519 signature on every update |
 
@@ -951,8 +969,8 @@ them all). The main ones are:
 and `IMAGE_VERSION`. The keys and secrets come in as `TLS_CERT`, `TLS_KEY`,
 `TLS_CA`, `SIGNING_KEY`, `DIRECTORY_CREDENTIAL_FILE`, `DIRECTORY_PUBLIC_KEY`,
 `DIRECTORY_TLS_PIN` and `OBSERVER_TOKEN` (`SHARED_SECRET` only on a chain
-without TLS; `ADMIN_TOKEN_SHA256` only on a static chain, since a node with a
-directory learns it when it registers).
+without TLS; `ADMIN_TOKEN_SHA256`, the SHA-256 of that node's own control token, only on a
+static chain, since a node with a directory learns it when it registers).
 - `ADVERTISE_ADDR` (`host`, `host:port` or a URL) is required with a directory.
   A node never falls back to its id as a hostname.
 - One `NODE_PORT` sets both the bind port and the advertised port.
@@ -1334,7 +1352,7 @@ packets received and verified, and exact bytes. It exits non-zero if any check
 fails.
 
 ```sh
-TOKEN=$(docker compose --project-directory . --env-file kits/directory/hub.env -f deploy/hub.yml exec -T dashboard cat /hub/admin_token)
+TOKEN=$(docker compose --project-directory . --env-file kits/directory/hub.env -f deploy/hub.yml exec -T directory python -m node.control hospital-a)
 python scripts/verify_multihost.py --admin-token "$TOKEN" --ca kits/.pki/ca.crt \
   --node https://hospital-a.tail1234.ts.net:8001 --node https://hospital-b.tail1234.ts.net:8002 \
   --node https://hospital-c.tail1234.ts.net:8003 --node https://hospital-d.tail1234.ts.net:8004 \

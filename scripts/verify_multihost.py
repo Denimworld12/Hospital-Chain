@@ -5,14 +5,14 @@ checks the nodes agree on the chain, starts one training run through the first n
 (the start floods peer to peer; this script never coordinates anything), waits for every
 node to finish, and then reports, per hospital and per link, what crossed the network:
 
-    python scripts/verify_multihost.py --admin-token <the hub's admin token> --ca kits/.pki/ca.crt \\
+    python scripts/verify_multihost.py --admin-token <the first node's control token> --ca kits/.pki/ca.crt \\
         --node https://100.101.1.10:8001 --node https://100.101.1.11:8002 --node https://100.101.1.12:8003 \\
         [--database-url postgresql://medchain:medchain@<observer>:5432/medchain] [--json report.json]
 
 Point it at every hospital currently in the chain (any number). `--ca` is the network
 CA (scripts/pki.py) that the nodes' HTTPS certificates are checked against. Starting a run
-takes the hub's admin token, the dashboard's credential (on the hub:
-`docker compose -f deploy/hub.yml exec dashboard cat /hub/admin_token`); a chain without TLS
+takes the first --node's own control token, the dashboard's credential on that node (on the hub:
+`docker compose -f deploy/hub.yml exec directory python -m node.control <its node id>`); a chain without TLS
 takes its shared secret instead (`--secret`).
 
 Without --database-url the evidence comes from each node's own /status and /metrics
@@ -229,7 +229,7 @@ def verify(urls: list[str], admin_token: str | None = None, *, secret: str | Non
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--node", action="append", required=True, help="a hospital node's real address (repeat for each)")
-    ap.add_argument("--admin-token", help="the hub's admin token, the dashboard's credential (to start the run)")
+    ap.add_argument("--admin-token", help="the first --node's control token, the dashboard's credential on it (to start the run)")
     ap.add_argument("--secret", help="a chain without TLS: its shared secret (to start the run)")
     ap.add_argument("--ca", help="the network CA certificate for https:// nodes (scripts/pki.py)")
     ap.add_argument("--rounds", type=int, help="round limit for the run (default: the nodes' training.rounds)")

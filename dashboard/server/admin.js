@@ -7,9 +7,9 @@ import fs from "node:fs";
 const DIRECTORY = (process.env.DIRECTORY_ADMIN_URL || "https://directory:8100").replace(/\/$/, "");
 const TOKEN_FILE = process.env.DIRECTORY_ADMIN_TOKEN_FILE || "/hub/admin_token";
 
-// the hub's admin token is also the dashboard's credential on the hospital nodes (X-MedChain-Admin): each node
-// learns its SHA-256 from the directory when it registers, and accepts it on /round/*, /assess* and /model
-export function adminToken() {
+// the hub's admin token goes to the directory and nowhere else: the nodes get their own control tokens
+// (server/control.js), so a hospital that logs what its node receives learns nothing the directory accepts
+function adminToken() {
   try {
     return fs.readFileSync(TOKEN_FILE, "utf8").trim();
   } catch {

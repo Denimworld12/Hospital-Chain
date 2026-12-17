@@ -27,7 +27,7 @@ tls:
 signing_key: /pki/hospital-b/signing.key
 
 # No shared secret: with TLS a peer is known by its pinned certificate. The dashboard
-# starts and stops runs with the hub's admin token, which this node learns (as a
+# starts and stops runs with this node's own control token, which it learns (as a
 # SHA-256 only) when it registers with the directory (node/main.py lists who may
 # call what).
 
