@@ -1,0 +1,50 @@
+name: Demo hub keep-alive
+
+# Keeps a demo hub on a free host awake (docs/DEMO_HUB_HOSTING.md, "Keeping it awake"): Render's free web services
+# spin down after 15 minutes without incoming traffic, and the host's own health check does not count as traffic.
+# Every 10 minutes this sends one plain HTTPS GET to the hub's public /healthz.
+#
+# The URL comes from the repository variable DEMO_HUB_URL (Settings > Secrets and variables > Actions > Variables),
+# e.g. https://medchain-demo-hub.onrender.com: the address, not a secret. Unset, the job does nothing and succeeds,
+# so it never fails before the hub is deployed. Delete the variable to stop pinging.
+#
+# Honest limits: GitHub may delay or drop scheduled runs when it is busy, runs only on the default branch, and
+# disables this schedule after 60 days with no activity in the repository (re-enable it in Actions). If a ping is
+# missed and the host sleeps, viewers see "Reconnecting" and the page recovers on its own once the host wakes.
+
+on:
+  schedule:
+    # every 10 minutes, off the top of the hour (GitHub's busiest time, when scheduled runs are most often delayed)
+    - cron: "7-59/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: demo-hub-keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    # free only in a public repository: in a private one every run would use billed Actions minutes (about 4,300
+    # runs a month), so there the job is skipped
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: GET /healthz
+        env:
+          DEMO_HUB_URL: ${{ vars.DEMO_HUB_URL }}
+        run: |
+          if [ -z "$DEMO_HUB_URL" ]; then
+            echo "DEMO_HUB_URL is not set: nothing to ping."
+            exit 0
+          fi
+          url="${DEMO_HUB_URL%/}/healthz"
+          case "$url" in
+            https://*) ;;
+            *) echo "::error::DEMO_HUB_URL must start with https:// (it is the hub's public address)"; exit 1 ;;
+          esac
+          # one request, no retries: a free host waking from sleep can take about a minute to answer
+          curl --fail --silent --show-error --max-time 90 --proto '=https' --output /dev/null \
+            --write-out "HTTP %{http_code} in %{time_total}s\n" "$url"
