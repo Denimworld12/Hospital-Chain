@@ -8,7 +8,7 @@ import { HOW_IT_WORKS, JOIN, SIGN_IN } from "../routes.js";
 // The public "Join as a hospital" guide (/join): how a hospital's computer joins a MedChain network, the same
 // steps as the README's quick start. Public, like every public page: no session, no form, and no call but one: it
 // asks its own hub whether that hub's release carries the native downloads (GET /api/install-info, answered
-// without a session, the same NATIVE_BUNDLES setting the Join codes page follows). Docker steps lead until the hub
+// without a session, the same NATIVE_BUNDLES setting the Invites page follows). Docker steps lead until the hub
 // says so; if it cannot be asked, they lead. The join code goes only into the installer on the hospital's own
 // computer, which makes the hospital's keys there; this page never asks for it.
 export default function JoinGuide() {
