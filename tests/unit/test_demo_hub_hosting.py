@@ -121,17 +121,17 @@ def test_the_hub_answers_the_health_check_on_the_port_it_is_given(tmp_path):
 def test_the_hub_listens_on_the_documented_port_when_port_is_unset(tmp_path):
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", int(PORT))) == 0:
-            pytest.skip(f"port {PORT} is in use")
+            pytest.skip(f"port {PORT} is in use")  # may skip on a busy machine; CI has the port free
     assert get_health(PORT, {}, tmp_path) == (200, {"status": "ok", "demo_hub": True})
 
 
 def koyeb_cli():
-    """The `koyeb app init ...` command on the hosting page, as (flag, value) pairs."""
+    """The `koyeb apps init ...` command on the hosting page, as (flag, value) pairs."""
     blocks = re.findall(r"```sh\n(.*?)```", DOC, re.S)
-    cmd = [b for b in blocks if "koyeb app init" in b]
+    cmd = [b for b in blocks if "koyeb apps init" in b]
     assert len(cmd) == 1, "one Koyeb command on the hosting page"
     words = shlex.split(cmd[0].replace("\\\n", " "))
-    assert words[:4] == ["koyeb", "app", "init", "medchain-demo-hub"]
+    assert words[:4] == ["koyeb", "apps", "init", "medchain-demo-hub"]
     rest = words[4:]
     assert len(rest) % 2 == 0, f"every flag has a value: {rest}"
     return list(zip(rest[::2], rest[1::2]))
@@ -160,12 +160,20 @@ def test_deploy_to_koyeb_link_matches():
     q = dict(params)
     assert q["type"] == "git" and q["builder"] == "dockerfile"
     assert q["instance_type"] == "free"
-    assert q["regions"] == dict(koyeb_cli())["--regions"]
+    assert q["region"] == dict(koyeb_cli())["--regions"], "region=fra, as in Koyeb's button examples"
     assert q["dockerfile"] == DOCKERFILE
     assert f'{q["command"]} {q["args"]}' == COMMAND
     assert q["ports"] == f"{PORT};http;/"
     env = {k[4:-1]: v for k, v in params if k.startswith("env[")}
     assert env == expected_env()
+
+
+def test_hosting_page_says_koyeb_is_not_guaranteed_free():
+    """Koyeb's pricing FAQ: signing up selects Pro and charges a pro-rated Pro fee when the card is entered."""
+    assert "when signing up, the selected plan is Pro" in DOC
+    assert "Koyeb is not guaranteed to be free" in DOC
+    assert "Starter plan (no monthly fee)" not in DOC and "Nothing here costs money" not in DOC
+    assert DOC.index("**Use Render.**") < DOC.index("## Koyeb, step by step")
 
 
 def test_hosting_page_environment_table_matches():

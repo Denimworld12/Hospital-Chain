@@ -456,7 +456,8 @@ says it is a demo hub (the UI then sends `/signin` and `/app` to `/demo`). No pa
 is anywhere in it.
 
 Ops notes, for whoever puts one on the internet (this repository deploys nothing itself; to run it on
-Render's or Koyeb's free plan, step by step, see [docs/DEMO_HUB_HOSTING.md](docs/DEMO_HUB_HOSTING.md)):
+Render's free plan (recommended: no card) or Koyeb's (can charge at signup), step by step, see
+[docs/DEMO_HUB_HOSTING.md](docs/DEMO_HUB_HOSTING.md)):
 
 - **Exposure.** It listens on loopback unless `DEMO_HUB_BIND` says otherwise. Put it behind
   a TLS reverse proxy that passes WebSocket upgrades on `/demo/ws`, or set

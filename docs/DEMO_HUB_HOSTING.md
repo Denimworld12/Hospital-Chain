@@ -5,8 +5,10 @@ recorded training run on a loop (README, [The demo hub](../README.md#the-demo-hu
 `make demo-hub` runs it on your own computer). This page puts it on the internet on the **free** plan of one of
 two hosting companies, **Render** or **Koyeb**. Pick one; you do not need both.
 
-Nothing here costs money if you follow it as written. This repository deploys nothing by itself: you do these
-steps yourself, in your own browser.
+**Use Render.** Render's free plan needs no card, so following the Render steps cannot cost money. **Koyeb is
+not guaranteed to be free**: its own docs say signing up selects its paid Pro plan and charges part of a month of
+Pro as soon as you enter a card (see [Koyeb and money](#koyeb-and-money-read-this-first)). Use Koyeb only if you
+accept that risk. This repository deploys nothing by itself: you do these steps yourself, in your own browser.
 
 Everything said below about Render and Koyeb comes from their own documentation, read on **2026-12-17**, and is
 linked so you can check it. Where their documentation does not say something, this page says so instead of
@@ -17,7 +19,8 @@ see, trust what the host shows you and their current docs.
 
 | | Render (free) | Koyeb (free) |
 |---|---|---|
-| Credit card | Not needed, as far as Render's docs say ([first deploy](https://render.com/docs/your-first-deploy): "This tutorial uses free Render resources. No payment is required.") | **Needed.** "We require a credit card to prevent fraud and abuse." Koyeb checks it with a **$29 hold** that it cancels at once; your bank may show it for 7 to 21 days ([pricing FAQ](https://www.koyeb.com/docs/faqs/pricing)) |
+| Recommended? | **Yes: the first choice.** No card, nothing to pay | **Only if you accept a possible charge** at signup (next row) |
+| Credit card and signup cost | Not needed, as far as Render's docs say ([first deploy](https://render.com/docs/your-first-deploy): "This tutorial uses free Render resources. No payment is required.") | **Card needed, and signing up can cost money.** Koyeb's [pricing FAQ](https://www.koyeb.com/docs/faqs/pricing): "when signing up, the selected plan is Pro", and when you enter the card "we also charge you the pro-rated amount for the plan you select." Pro is $29 a month ([pricing](https://www.koyeb.com/pricing)). It also places a $29 hold that it cancels at once. See [Koyeb and money](#koyeb-and-money-read-this-first) |
 | Machine | 0.1 CPU, 512 MB memory ([Blueprint spec](https://render.com/docs/blueprint-spec)) | 0.1 vCPU, 512 MB memory, 2 GB disk; one free service per organization ([instances](https://www.koyeb.com/docs/reference/instances)) |
 | Sleeps when nobody visits | After **15 minutes** with no visitor traffic ([free plan](https://render.com/docs/free)) | After **1 hour** with no traffic; cannot be turned off ([scale to zero](https://www.koyeb.com/docs/run-and-scale/scale-to-zero)) |
 | Waking up | "about one minute"; visitors see Render's loading page meanwhile ([free plan](https://render.com/docs/free)) | 1 to 5 seconds for a service in deep sleep ([scale to zero](https://www.koyeb.com/docs/run-and-scale/scale-to-zero)) |
@@ -28,7 +31,7 @@ see, trust what the host shows you and their current docs.
 A viewer uses about 75 MB an hour (measured: README, "Load and cost"). So on Render, 5 GB lasts about 68
 viewer-hours a month, for example 10 people each watching for about 13 minutes every day; a few hours of a busy demo
 can use it all, and the demo is then off until the 1st of the next month. Koyeb's 100 GB goes about 20 times
-further, but asks for a card.
+further, but asks for a card and can charge for its Pro plan at signup.
 
 **Do not add a payment method to Render.** Without one, running out of free bandwidth or hours only switches the
 demo off. With one, Render bills the extra bandwidth at $0.15 per GB
@@ -37,7 +40,8 @@ demo off. With one, Render bills the extra bandwidth at $0.15 per GB
 ## Will it fit? (checked)
 
 - **Memory and CPU.** The demo hub was run on a laptop with Docker limited to the free machines' size (0.1 CPU
-  and 512 MB, read-only filesystem, the image's unprivileged user) and with 200 viewers connected for a minute,
+  and 512 MB, read-only filesystem, an unprivileged user; on the hosts it runs as the image's default user, root,
+  which makes no difference to memory) and with 200 viewers connected for a minute,
   the most it allows (`DEMO_MAX_CLIENTS`). It used **19 MiB** idle and at most **22 MiB** with 200 viewers, and
   at most about 8% of one CPU against the 10% allowed. All 200 viewers stayed connected and every one received
   every message. Earlier measurements: about 16 MiB idle and 81 MiB at 200 viewers. Either way it is far below
@@ -55,7 +59,8 @@ demo off. With one, Render bills the extra bandwidth at $0.15 per GB
   addresses, so this is checked after deploying (Render step 10, Koyeb step 13).
 - **WebSocket.** The live demo uses one WebSocket, `/demo/ws`. Both hosts accept WebSockets with no extra
   setting ([Render](https://render.com/docs/websocket); [Koyeb](https://www.koyeb.com/docs/reference/edge-network),
-  which ends any WebSocket after 12 hours; the page then reconnects by itself).
+  which says "WebSockets and gRPC streams have a maximum duration of 12 hours when keep-alives are configured on
+  the client"; if a connection is ended, the page reconnects by itself).
 
 ## Where the image comes from
 
@@ -135,13 +140,45 @@ What the Render free plan gives up ([free plan](https://render.com/docs/free) un
 
 ## Koyeb, step by step
 
-Before you start: Koyeb asks for a credit card when you sign up, and checks it with a $29 hold that it cancels
-straight away (your bank may show it for 7 to 21 days). Koyeb says: "You will never be charged when using the
-free web Service." ([pricing FAQ](https://www.koyeb.com/docs/faqs/pricing)). Koyeb has no spending limit yet, so
-use only the **Free** instance and nothing else.
+### Koyeb and money: read this first
 
-1. Go to <https://app.koyeb.com> and sign up (GitHub sign-in is easiest). Add the card when asked; stay on the
-   **Starter** plan (no monthly fee) and do not pick Pro or Scale.
+**Koyeb is not guaranteed to be free. Use Render instead unless you accept the risk below.** What Koyeb's own
+[pricing FAQ](https://www.koyeb.com/docs/faqs/pricing) (last updated 2026-05-27, read 2026-12-17) says, word for
+word:
+
+- "We require a credit card to prevent fraud and abuse."
+- "We verify the card you enter by placing a $29 pre-authorization hold and immediately canceling it." "Depending
+  on your card issuer, the hold will disappear immediately, or after between 7 and 21 days."
+- Asked "Am I charged when I enter my credit card?", it answers "Yes." It continues: "we also charge you the
+  pro-rated amount for the plan you select." "For instance, when signing up, the selected plan is Pro, so you will
+  be charged the pro-rated amount for Pro based on the remaining days of the current month."
+- "If you don't need Pro features, you can downgrade to the Starter plan at any time from the Usage and billing
+  section." "The Starter plan is pay-as-you-go."
+- "If you cancel your plan before the end of the month, you will be credited the remaining balance."
+- "You will never be charged when using the free web Service."
+
+Pro costs "$29/mo" ([pricing](https://www.koyeb.com/pricing); that page lists Pro, Scale and Enterprise, not
+Starter). So by Koyeb's own words, entering the card on signup charges you part of a month of Pro: up to $29,
+less early in the month than late. Downgrading to Starter afterwards gives a **credit** for the unused Pro time,
+which Koyeb's docs describe as a credit, not as money back on your card. Koyeb's docs do not say whether the
+signup screen lets you pick Starter before the card is charged; this page could not check, because checking means
+signing up.
+
+If you still choose Koyeb, keep the charge as small as the docs allow:
+
+1. Before you type in a card, read which plan the screen shows. If you can choose **Starter** there, choose it.
+2. If it shows **Pro** with a price and you do not want to pay that, stop and use Render.
+3. If you entered the card on Pro, right away open **Usage and billing** (<https://app.koyeb.com/settings/billing>)
+   and switch to **Starter**. Koyeb's FAQ: "After you switch your plan, you will need to wait 5 minutes before you
+   can switch your plan again." Then check the page shows Starter.
+4. Use only the **Free** instance and nothing else. Koyeb has no spending limit yet, and Starter is
+   pay-as-you-go, so anything other than the free instance is billed.
+
+### The steps
+
+1. Go to <https://app.koyeb.com> and sign up (GitHub sign-in is easiest). When asked for a card, follow
+   [Koyeb and money](#koyeb-and-money-read-this-first) above: pick Starter if the screen offers it, or stop, or
+   switch to Starter straight after.
 2. Click **Create Web Service** and choose **GitHub**
    ([Koyeb's guide](https://www.koyeb.com/docs/build-and-deploy/deploy-with-git)).
 3. Install Koyeb's GitHub app on this repository when asked and pick `Hospital-Chain`, or paste
@@ -168,7 +205,8 @@ use only the **Free** instance and nothing else.
     ([edge network](https://www.koyeb.com/docs/reference/edge-network)), and is shown on the service's page.
     Open it with `https://` in front and add `/demo` to see the demo. Use the `https://` address: Koyeb does not
     switch plain `http://` to it for you.
-12. **Confirm it is free.** The service's instance should read **Free**. The usage widget at the top of the
+12. **Confirm it is free.** The service's instance should read **Free**, and **Usage and billing** should show
+    the **Starter** plan, not Pro. The usage widget at the top of the
     control panel and **Usage and billing** in your account show what is being used
     ([pricing FAQ](https://www.koyeb.com/docs/faqs/pricing)); the free service should show nothing to pay.
 13. **Optional, recommended:** in the service's **Settings**, add the environment variable
@@ -179,15 +217,19 @@ use only the **Free** instance and nothing else.
 One-click alternative to steps 2 to 10: open this link while signed in to Koyeb. It fills in the form from the
 same settings ([Deploy to Koyeb button](https://www.koyeb.com/docs/build-and-deploy/deploy-to-koyeb-button)).
 Check every field against steps 4 to 9 before clicking **Deploy**: the link cannot set the health check, so do
-step 9 by hand, and check that the region shows Frankfurt.
+step 9 by hand, and check that the region shows Frankfurt (the link uses `region=fra`, the form in Koyeb's
+examples; not tried here).
 
-<https://app.koyeb.com/deploy?type=git&name=medchain-demo-hub&repository=github.com/Denimworld12/Hospital-Chain&branch=main&builder=dockerfile&dockerfile=dashboard/Dockerfile&command=node&args=server/demo-hub.js&instance_type=free&regions=fra&ports=8080;http;/&env[PORT]=8080&env[DEMO_HOLD_S]=12&env[DEMO_MAX_CLIENTS]=200&env[DEMO_MAX_PER_ADDRESS]=16&env[DEMO_MAX_CONNECTS_PER_MINUTE]=30&env[SNAPSHOT_INTERVAL_MS]=1000&env[DEMO_TRUSTED_PROXIES]=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7>
+<https://app.koyeb.com/deploy?type=git&name=medchain-demo-hub&repository=github.com/Denimworld12/Hospital-Chain&branch=main&builder=dockerfile&dockerfile=dashboard/Dockerfile&command=node&args=server/demo-hub.js&instance_type=free&region=fra&ports=8080;http;/&env[PORT]=8080&env[DEMO_HOLD_S]=12&env[DEMO_MAX_CLIENTS]=200&env[DEMO_MAX_PER_ADDRESS]=16&env[DEMO_MAX_CONNECTS_PER_MINUTE]=30&env[SNAPSHOT_INTERVAL_MS]=1000&env[DEMO_TRUSTED_PROXIES]=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7>
 
 For someone comfortable with a terminal, the same with Koyeb's command-line tool after `koyeb login`
-([CLI reference](https://www.koyeb.com/docs/build-and-deploy/cli/reference)):
+([CLI reference](https://www.koyeb.com/docs/build-and-deploy/cli/reference)). This command has **not been run**:
+`--ports`, `--routes`, `--checks` and `--env` are written as in Koyeb's docs, but the `--git-...`,
+`--instance-type` and `--regions` flags could not be confirmed word for word there, so check them with
+`koyeb apps init --help` first:
 
 ```sh
-koyeb app init medchain-demo-hub \
+koyeb apps init medchain-demo-hub \
   --git github.com/Denimworld12/Hospital-Chain --git-branch main \
   --git-builder docker --git-docker-dockerfile dashboard/Dockerfile \
   --git-docker-command node --git-docker-args server/demo-hub.js \
@@ -206,12 +248,14 @@ service. Resume it the same way.
 **Remove it for good:** delete the app: `koyeb apps delete medchain-demo-hub`, or in the dashboard the app's or
 service's **Settings**, then **Delete**. (Koyeb's docs describe deleting only with the command line, not the
 dashboard clicks.) If you set up the keep-alive below, also delete the `DEMO_HUB_URL` variable. Removing your card
-from Koyeb is done in your account's billing settings; Koyeb's docs do not describe it.
+from Koyeb is done in your account's billing settings; Koyeb's docs do not describe it. If your account is still
+on Pro, switch it to Starter in **Usage and billing** (see [Koyeb and money](#koyeb-and-money-read-this-first)).
 
 What the Koyeb free instance gives up ([instances](https://www.koyeb.com/docs/reference/instances),
 [scale to zero](https://www.koyeb.com/docs/run-and-scale/scale-to-zero)):
 
-- **A card on file** and the $29 check (above).
+- **A card on file**, the $29 check, and a possible pro-rated Pro charge at signup
+  ([Koyeb and money](#koyeb-and-money-read-this-first)).
 - **Sleeps after 1 hour** without traffic, and this cannot be turned off. An open demo page counts as traffic:
   Koyeb waits for "No held connection (e.g. websocket or HTTP/2 stream) from the Internet" before it sleeps.
   A WebSocket that wakes the service "may only live for a few minutes"; the page then reconnects by itself.
@@ -254,7 +298,8 @@ To switch it off, delete the variable.
 
 What it cannot do:
 
-- **GitHub may run it late or skip it.** "The schedule event can be delayed during periods of high loads", and
+- **GitHub may run it late or skip it.** "The `schedule` event can be delayed during periods of high loads of
+  GitHub Actions workflow runs", and
   "some queued jobs may be dropped" ([GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)).
   It runs at 7, 17, 27, ... minutes past the hour to stay away from the busiest time, the start of the hour.
   It runs only from the main branch.
@@ -262,6 +307,10 @@ What it cannot do:
   workflows are automatically disabled when no repository activity has occurred in 60 days." Turn it back on in
   **Actions**, **Demo hub keep-alive**, **Enable workflow**
   ([GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)).
+- **It fails while the host has switched the demo off.** When Render's free hours or 5 GB run out, Render
+  switches the demo off until the 1st of the next month, and every run of this job then fails (about 144 a day);
+  GitHub emails whoever last changed the schedule in the workflow file. Delete `DEMO_HUB_URL` until the 1st, then
+  add it again.
 - **It does not add bandwidth.** It keeps the demo awake; it does not make Render's 5 GB go further. Each request
   is tiny.
 - **On Render, it uses the month's free hours.** Awake all month is 744 of the workspace's 750 free hours, which
@@ -304,6 +353,13 @@ few seconds on Koyeb).
   out to connect from a public address, narrow or change `DEMO_TRUSTED_PROXIES` to match.
 - **Publish a demo hub image** (for example `ghcr.io/denimworld12/medchain-dashboard`) if pulling a ready image
   is ever preferred over building on the host.
+- **Koyeb signup screen.** Koyeb's docs do not say whether Starter can be picked before the card is charged.
+  Whoever signs up first should note what the screen showed and correct [Koyeb and money](#koyeb-and-money-read-this-first).
+- **Koyeb command line and link not tried.** Check the `koyeb apps init` flags with `koyeb apps init --help` and
+  whether the Deploy to Koyeb link's `region=fra` is applied, then drop the "not run" notes.
+- **Run the hub as a non-root user** (`USER node` in `dashboard/Dockerfile`), as a separate change.
+- **Unset-port test.** The test that the hub listens on 8080 with no `PORT` skips when 8080 is busy on the machine
+  running it; it could check the startup log instead.
 - **README memory figures.** The README's "Load and cost" says about 70 MB idle, measured outside a container;
   in the container it is about 16 to 19 MiB idle and 22 to 81 MiB at 200 viewers. Its figures err high, so
   nothing breaks.

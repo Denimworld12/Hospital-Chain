@@ -27,7 +27,8 @@ concurrency:
 jobs:
   ping:
     # free only in a public repository: in a private one every run would use billed Actions minutes (about 4,300
-    # runs a month), so there the job is skipped
+    # runs a month), so there the job is skipped. Best effort: GitHub does not document this field for scheduled runs,
+    # and if it were ever missing the job would run.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
