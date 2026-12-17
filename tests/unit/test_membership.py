@@ -230,7 +230,17 @@ def test_unplanned_crash_is_not_a_departure(net):
     assert [e for e in net.directory.store.events() if e["event"] == "left"] == []
 
 
-def test_the_directory_going_down_does_not_stop_training(net):
+def test_the_directory_going_down_does_not_stop_training(tmp_path):
+    # a generous round timeout: on a loaded machine three in-process nodes can miss the default 2 s,
+    # and a late packet is a degraded round that has nothing to do with the directory
+    net = Network(tmp_path, round_timeout_s=10.0)
+    try:
+        _directory_going_down(net)
+    finally:
+        net.stop()
+
+
+def _directory_going_down(net):
     net.up("hospital-a", "hospital-b", "hospital-c")
     net.start("hospital-a")
     wait_until(lambda: net.nodes["hospital-b"].runner.current_round >= 3, 60, "round 3")
