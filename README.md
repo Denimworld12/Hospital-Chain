@@ -457,7 +457,7 @@ opens on its **NETWORK** tab at `/app/network`. The organiser console has five t
 (`/app/network`: the members, their status, the training order, open invites and Remove, with the join codes
 under it), **Runs** (`/app/runs`, where a run is started,
 followed, paused or stopped, and the run history), **Models**, **Security** (`/app/security`, the
-audit log and the signed check-ins) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
+activity log) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
 bar at the bottom of the screen. Each page has its own address, so a reload or a bookmark comes back to it; an
 older address (`/app`, `/app/training`, `/app/communication`, `/app/nodes`, `/app/topology`, `/app/join-codes` and so on, or a bookmark from before
 `/app`) is sent on to the page's new home, and an address that is no page shows a not-found page with the way
