@@ -4,7 +4,9 @@ import { Blob, Eyebrow, Illustration } from "./ui.jsx";
 
 const WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
-export default function Hero({ engine, hospitals }) {
+// The landing page's hero (pages/Landing.jsx). Without live numbers (a public page has none) it speaks
+// of "a chain of" hospitals and names no engine; children go under the copy (the page's actions).
+export default function Hero({ engine = null, hospitals = null, children }) {
   const count = hospitals == null ? "A chain of" : `${WORDS[hospitals] || hospitals}`;
   return (
     <section className="hero">
@@ -24,7 +26,8 @@ export default function Hero({ engine, hospitals }) {
             : `${count} hospitals train one heart-disease model together, and hospitals can join or leave while they do.`}{" "}
           Patient records never leave the building: only model updates travel between neighbouring nodes.
         </p>
-        <p className="tag">Engine: {engine}</p>
+        {engine && <p className="tag">Engine: {engine}</p>}
+        {children}
       </div>
       <div className="hero__divider" aria-hidden="true">
         <Blob color="sage" className="hero__blob hero__blob--sage" />

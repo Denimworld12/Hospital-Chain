@@ -1,8 +1,9 @@
 import { useState } from "react";
 import favicon from "@assets/favicon.svg";
 import { PillButton, SectionHeading } from "../components/ui.jsx";
+import { Link } from "../router.js";
 
-// The login screen in front of the whole dashboard. With no admin account yet (MEDCHAIN_ADMIN_PASSWORD
+// The sign-in page (/signin) in front of the dashboard (/app). With no admin account yet (MEDCHAIN_ADMIN_PASSWORD
 // was never set) it says how the organiser creates one instead.
 export default function Login({ mode, error, onLogin }) {
   const noAccount = mode === "no-account";
@@ -29,10 +30,10 @@ export default function Login({ mode, error, onLogin }) {
     <>
       <header className="topbar">
         <div className="page topbar__inner">
-          <span className="brand">
+          <Link className="brand" to="/">
             <img src={favicon} alt="" width="28" height="28" />
             <span>MedChain</span>
-          </span>
+          </Link>
         </div>
       </header>
       <main>

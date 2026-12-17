@@ -140,6 +140,12 @@ a {
   outline-offset: 3px;
 }
 
+/* a link styled as a pill (public pages: their actions are navigation, not commands) */
+a.pill {
+  display: inline-block;
+  text-decoration: none;
+}
+
 .pill--primary {
   background: var(--color-deep-indigo);
   color: var(--color-pure-white);
@@ -410,6 +416,12 @@ a {
   right: -40px;
   top: 24px;
   opacity: 0.9;
+}
+
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-16);
 }
 
 /* ---- Topology ---------------------------------------------------------- */

@@ -60,7 +60,7 @@ _dashboard: httpx.Client | None = None
 
 
 def dash() -> httpx.Client:
-    """A client logged in to the dashboard (everything but the login screen needs the admin's session)."""
+    """A client logged in to the dashboard (its data, every /api route and /ws, needs the admin's session)."""
     global _dashboard
     if _dashboard is None:
         assert ADMIN_PASSWORD, "set MEDCHAIN_ADMIN_PASSWORD (the stack's dashboard admin password)"
@@ -235,6 +235,10 @@ def test_health_and_registration():
 def test_dashboard_renders():
     html = get(f"{DASHBOARD}/").text
     assert '<div id="root">' in html
+    # path routing: the public pages and every dashboard page under /app load the same UI, no session needed
+    # (it is the UI's data, /api and /ws, that needs one: test_the_dashboard_needs_the_admins_login)
+    for page in ["/signin", "/app", "/app/nodes", "/app/join-codes"]:
+        assert get(f"{DASHBOARD}{page}").text == html, page
     for asset in [p.split('"')[0] for p in html.split('src="')[1:]] + [p.split('"')[0] for p in html.split('href="')[1:]]:
         if asset.startswith("/assets/"):
             assert get(f"{DASHBOARD}{asset}").status_code == 200, asset

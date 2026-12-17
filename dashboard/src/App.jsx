@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import favicon from "@assets/favicon.svg";
-import Hero from "./components/Hero.jsx";
 import Topology from "./components/Topology.jsx";
-import { EngineChip, PillButton, WaveDivider } from "./components/ui.jsx";
+import { EngineChip, PillButton } from "./components/ui.jsx";
 import TrainingMonitor from "./pages/TrainingMonitor.jsx";
 import Communication from "./pages/Communication.jsx";
 import AuditLog from "./pages/AuditLog.jsx";
@@ -10,27 +9,8 @@ import Assessment from "./pages/Assessment.jsx";
 import Nodes from "./pages/Nodes.jsx";
 import JoinCodes from "./pages/JoinCodes.jsx";
 import { control, useSnapshot } from "./useSnapshot.js";
-
-const ROUTES = [
-  { hash: "#/", label: "Topology" },
-  { hash: "#/training", label: "Training monitor" },
-  { hash: "#/communication", label: "Communication" },
-  { hash: "#/nodes", label: "Nodes" },
-  { hash: "#/audit", label: "Audit log" },
-  { hash: "#/assessment", label: "Risk assessment" },
-  { hash: "#/join-codes", label: "Join codes" },
-];
-
-function useHashRoute() {
-  const read = () => (ROUTES.some((r) => r.hash === window.location.hash) ? window.location.hash : "#/");
-  const [route, setRoute] = useState(read);
-  useEffect(() => {
-    const on = () => setRoute(read());
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
-  return route;
-}
+import { Link } from "./router.js";
+import { APP_ROUTES } from "./routes.js";
 
 function ControlStrip({ snapshot }) {
   const [busy, setBusy] = useState(false);
@@ -95,23 +75,24 @@ function ControlStrip({ snapshot }) {
   );
 }
 
-export default function App({ username, onLogout }) {
-  const route = useHashRoute();
+// The dashboard, under /app (main.jsx renders it only for a signed-in organiser); route is the page's path.
+export default function App({ route, username, onLogout }) {
   const { snapshot, connection } = useSnapshot();
 
   return (
     <>
       <header className="topbar">
         <div className="page topbar__inner">
-          <a className="brand" href="#/">
+          <Link className="brand" to="/app">
             <img src={favicon} alt="" width="28" height="28" />
             <span>MedChain</span>
-          </a>
+          </Link>
           <nav className="nav" aria-label="Dashboard pages">
-            {ROUTES.map((r) => (
-              <a key={r.hash} href={r.hash} className={`nav__item${route === r.hash ? " nav__item--active" : ""}`}>
+            {APP_ROUTES.map((r) => (
+              <Link key={r.path} to={r.path} className={`nav__item${route === r.path ? " nav__item--active" : ""}`}
+                aria-current={route === r.path ? "page" : undefined}>
                 {r.label}
-              </a>
+              </Link>
             ))}
             <button type="button" className="nav__item logout" onClick={onLogout} title={`Logged in as ${username}`}>
               Log out
@@ -122,19 +103,13 @@ export default function App({ username, onLogout }) {
       </header>
       <ControlStrip snapshot={snapshot} />
       <main>
-        {route === "#/" && (
-          <>
-            <Hero engine={snapshot?.engine || "naive gossip baseline"} hospitals={snapshot?.topology?.chain?.length || null} />
-            <WaveDivider fill="var(--color-pure-white)" />
-            <Topology snapshot={snapshot} />
-          </>
-        )}
-        {route === "#/training" && <TrainingMonitor snapshot={snapshot} />}
-        {route === "#/communication" && <Communication snapshot={snapshot} />}
-        {route === "#/nodes" && <Nodes snapshot={snapshot} />}
-        {route === "#/audit" && <AuditLog snapshot={snapshot} />}
-        {route === "#/assessment" && <Assessment snapshot={snapshot} />}
-        {route === "#/join-codes" && <JoinCodes />}
+        {route === "/app" && <Topology snapshot={snapshot} />}
+        {route === "/app/training" && <TrainingMonitor snapshot={snapshot} />}
+        {route === "/app/communication" && <Communication snapshot={snapshot} />}
+        {route === "/app/nodes" && <Nodes snapshot={snapshot} />}
+        {route === "/app/audit" && <AuditLog snapshot={snapshot} />}
+        {route === "/app/assessment" && <Assessment snapshot={snapshot} />}
+        {route === "/app/join-codes" && <JoinCodes />}
       </main>
       <footer className="footer">
         <div className="page">

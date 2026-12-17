@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server/index.js",
-    "test": "node --test server/*.test.js"
+    "test": "node --test server/*.test.js src/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
