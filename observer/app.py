@@ -9,8 +9,10 @@
                    needs it, and a kit made before per-hospital tokens still holds it).
                    Either way a batch writes only as its own `node_id`: every item must be written as
                    that hospital, and an audit row may name another hospital as the sender only of
-                   something this one received (stored with `detail.reported_by`), and a run's
-                   `initiated_by` other than the writer is stored as reported by it. Each item is one
+                   something this one received (stored with `detail.reported_by`). A run record
+                   (create_run, which names no hospital, and the dashboard shows the newest run) is
+                   written only once two hospitals have sent the same run id, length and engine, so
+                   no lone member makes up the dashboard's run (RUN_WRITERS). Each item is one
                    Database write (node/db.py: heartbeat, audit, record_metrics, ...), applied with
                    the same methods, so the Postgres schema and the dashboard are unchanged.
     POST /proof    a node's signed proof-of-origin message (node/proof.py): accepted only if its
@@ -89,6 +91,7 @@ class Batch(BaseModel):
 
 
 OWNER_CACHE_S = 30.0
+RUN_WRITERS = 2  # hospitals that must send the same run record before it is written (a run needs two hospitals)
 PROOF_MAX_BYTES = 16 * 1024
 PROOF_AUDIT_EVERY_S = 300  # one audit row per hospital and reason in this window (a refused node retries every 10 s)
 
@@ -107,12 +110,8 @@ def foreign(item: Item, owner: str) -> bool:
 def claim(item: Item, owner: str) -> Item | None:
     """The item as `owner` may store it. An audit row that names another hospital as its sender is that
     hospital's word only about something `owner` received, kept marked `reported_by` it; None if it names another
-    hospital as the sender of something `owner` was not the receiver of (words in that hospital's mouth). A run
-    record (create_run has no node_id) says who started the run: anyone but `owner` is stored as `owner`'s report."""
+    hospital as the sender of something `owner` was not the receiver of (words in that hospital's mouth)."""
     p = item.payload
-    if item.kind == "create_run":
-        by = p.get("initiated_by")
-        return item if by == owner else Item(kind=item.kind, payload={**p, "initiated_by": f"{by} (reported by {owner})"})
     if item.kind != "audit" or p.get("sender") in (None, owner):
         return item
     if p.get("receiver") != owner:
@@ -206,6 +205,33 @@ def create_app(settings: ObserverSettings | None = None, database: Database | No
         last_seen[sender] = (boot, seq)
         return msg, hashlib.sha256(rows[0][0].encode()).hexdigest()[:16]
 
+    runs_seen: dict[tuple, set[str]] = {}  # (run_id, total_rounds, engine) -> the hospitals that sent it
+    runs_written: dict[str, None] = {}  # run ids already written (insertion-ordered, bounded)
+
+    def create_run(item: Item, owner: str) -> None:
+        """Write a run record once RUN_WRITERS different hospitals have sent the same one (each member of a run
+        writes it when the run starts), so a lone member cannot make up the run the dashboard shows. Taken, not
+        written, until then; written once per run id."""
+        p = item.payload
+        if p.get("run_id") in runs_written:
+            return
+        key = (p.get("run_id"), p.get("total_rounds"), p.get("engine"))
+        try:
+            writers = runs_seen.setdefault(key, set())
+        except TypeError:  # an unhashable field: not a run record any node writes
+            raise TypeError("create_run: run_id, total_rounds and engine must be plain values") from None
+        writers.add(owner)
+        if len(writers) < RUN_WRITERS:
+            return
+        db.create_run(**p)
+        runs_written[p["run_id"]] = None
+        for k in [k for k in runs_seen if k[0] == p["run_id"]]:
+            del runs_seen[k]
+        if len(runs_written) > 1024:
+            del runs_written[next(iter(runs_written))]
+        if len(runs_seen) > 1024:
+            runs_seen.clear()
+
     def apply(batch: Batch, owner: str) -> tuple[int, list[str]]:
         """Apply each item; refuse (only) the ones of an unknown kind, or that write as another hospital."""
         applied, rejected = 0, []
@@ -221,6 +247,10 @@ def create_app(settings: ObserverSettings | None = None, database: Database | No
                                 "received itself")
                 continue
             try:
+                if item.kind == "create_run":
+                    create_run(item, owner)
+                    applied += 1
+                    continue
                 getattr(db, item.kind)(**item.payload)
                 applied += 1
             except TypeError as exc:  # wrong or missing fields for that write

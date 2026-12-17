@@ -697,9 +697,9 @@ round 86 with 17 degraded.
   round boundary for a change. Those answers are untrusted: malformed or
   out-of-range ones are ignored and the departing hospital is not asked, so a
   hospital cannot block its own removal. The run is the one more than half the
-  answers name; on a tie, the run of the directory's own latest document, and
-  otherwise the change is refused (503, try again) rather than trusting one
-  member. Known limit: with an even number of answers, half of them colluding can
+  answers name; on a tie the change is refused (503: a joining node retries, the
+  organiser tries again, and a removed hospital is not forgotten until it goes
+  through) rather than trusting one member. Known limit: with an even number of answers, half of them colluding can
   still push a change past the run's end, and every later change in that run
   then waits behind it. In a chain of three or fewer hospitals that is a single
   member (a removal leaves two answers); removing one of five leaves four

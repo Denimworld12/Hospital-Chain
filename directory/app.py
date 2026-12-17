@@ -139,13 +139,13 @@ class UnclearRun(ValueError):
     """The members disagree on which run is in progress, and nothing the directory knows itself settles it."""
 
 
-def boundary(reports: Iterable, margin_rounds: int, known_run: str | None = None) -> tuple[str | None, int | None]:
+def boundary(reports: Iterable, margin_rounds: int) -> tuple[str | None, int | None]:
     """The run in progress and the round a change should take effect at, from members' GET /status answers.
 
     Every answer is untrusted: one that is not a well-formed active run (a run id, and a current round within its
-    total rounds) is ignored. The run is the one more than half the answers report; on a tie, `known_run` (the
-    run of the directory's own latest document) if it is one of the tied runs, and otherwise UnclearRun is raised
-    rather than taking one member's word for it. The run's length is the median member's total, and the round is
+    total rounds) is ignored. The run is the one more than half the answers report; on a tie UnclearRun is raised
+    rather than taking one member's word for it (the directory's own latest document is no tie-break: its run is
+    usually a past one, and a member can name it). The run's length is the median member's total, and the round is
     the upper median of the rounds within that length, so a minority that lies cannot move the boundary out of
     reach, nor (when a removal leaves only two reports) pull it into the past. (None, None) when no member
     reports an active run.
@@ -166,12 +166,9 @@ def boundary(reports: Iterable, margin_rounds: int, known_run: str | None = None
         return None, None
     counts = Counter(r for r, _, _ in runs).most_common()
     leaders = [r for r, n in counts if n == counts[0][1]]
-    if len(leaders) == 1:
-        run_id = leaders[0]
-    elif known_run in leaders:
-        run_id = known_run
-    else:
+    if len(leaders) > 1:
         raise UnclearRun(f"the members disagree on which run is in progress ({', '.join(sorted(leaders))})")
+    run_id = leaders[0]
     total = median_low(t for r, _, t in runs if r == run_id)
     # nonempty: the member whose total is the median reports a round within it
     return run_id, median_high(n for r, n, _ in runs if r == run_id and n <= total) + margin_rounds
@@ -366,7 +363,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         latest = store.latest()
         try:
             run_id, at = boundary((await statuses([m for m in chain_before if m != without])).values(),
-                                  cfg.margin_rounds, latest.run_id if latest else None)
+                                  cfg.margin_rounds)
         except UnclearRun as exc:  # a node retries its registration; the organiser can try again
             store.log("schedule_refused", without, {"reason": str(exc)})
             raise HTTPException(503, detail=f"{exc}: no change scheduled, try again") from exc
@@ -517,15 +514,15 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         a hospital alone in the chain: it waits there, unable to start a run, until another one joins."""
         require_admin(request)
         async with lock:
-            forgotten = store.remove_enrolled(node_id)
-            if forgotten:
-                db.hospital_forgotten(node_id=node_id)
             latest = store.latest()
             in_chain = latest is not None and node_id in latest.chain
             doc = told = None
-            if in_chain:
+            if in_chain:  # first: if no change can be scheduled (a 503), the hospital is not forgotten either
                 doc, told, bridge, at = await take_out(node_id, f"was removed by {req.removed_by or 'the organiser'}",
                                                        minimum=0)
+            forgotten = store.remove_enrolled(node_id)
+            if forgotten:
+                db.hospital_forgotten(node_id=node_id)
             if not in_chain and not forgotten:
                 raise HTTPException(404, detail=f"{node_id} is neither in the chain nor an enrolled hospital")
             audit("member_removed", node_id, {"by": req.removed_by, "from_chain": in_chain, "forgotten": forgotten,

@@ -232,8 +232,9 @@ def test_a_hub_takes_no_writes_with_the_network_token_and_no_token_forges_a_runs
 
     from chain_harness import ROOT
 
-    own = "hospital-a-own-token"
-    db = KeysDatabase({hashlib.sha256(own.encode()).hexdigest(): "hospital-a"})
+    own, own_b = "hospital-a-own-token", "hospital-b-own-token"
+    db = KeysDatabase({hashlib.sha256(t.encode()).hexdigest(): n for t, n in
+                       ((own, "hospital-a"), (own_b, "hospital-b"))})
     db.register_node = lambda **kw: db.audits.append({"event": "register_node", **kw})
     runs: list[dict] = []
     db.create_run = lambda **kw: runs.append(kw)
@@ -265,12 +266,20 @@ def test_a_hub_takes_no_writes_with_the_network_token_and_no_token_forges_a_runs
             return c.post("/ingest", json={"node_id": node_id, "items": items},
                           headers={"Authorization": f"Bearer {token}"})
 
-        # a run's initiator is stored as the writer's report unless it is the writer
+        # PR 23 re-review N3: the dashboard shows the newest run record, and a run record names no hospital, so one
+        # member alone made up the dashboard's run. Now it is written only once two hospitals sent the same one.
         run = {"kind": "create_run", "payload": {"run_id": "forged-run", "total_rounds": 5, "engine": "qgadmm",
-                                                 "initiated_by": "hospital-b"}}
-        mine = {**run, "payload": {**run["payload"], "run_id": "r2", "initiated_by": "hospital-a"}}
-        assert post(own, "hospital-a", [run, mine]).json()["applied"] == 2
-        assert [r["initiated_by"] for r in runs] == ["hospital-b (reported by hospital-a)", "hospital-a"]
+                                                 "initiated_by": "dashboard"}}
+        assert post(own, "hospital-a", [run]).json()["applied"] == 1
+        assert runs == [], "one hospital's word: not written"
+        real = {**run, "payload": {**run["payload"], "run_id": "r2", "total_rounds": 300}}
+        assert post(own, "hospital-a", [real]).json()["applied"] == 1
+        other = {**real, "payload": {**real["payload"], "total_rounds": 5}}  # same run id, another length
+        assert post(own_b, "hospital-b", [other]).json()["applied"] == 1 and runs == []
+        assert post(own_b, "hospital-b", [real]).json()["applied"] == 1
+        assert runs == [real["payload"]], "two hospitals agree: written once, as sent (initiated_by kept)"
+        join = {**real, "payload": {**real["payload"], "initiated_by": "join"}}
+        assert post(TOKEN, "hospital-c", [join]).json()["applied"] == 1 and len(runs) == 1, "a joiner adds nothing"
         # a received-from row keeps a detail that is not an object
         row = {"kind": "audit", "payload": {"node_id": "hospital-a", "event": "update_rejected",
                                             "sender": "hospital-b", "receiver": "hospital-a", "detail": "bad body"}}
