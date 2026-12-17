@@ -125,6 +125,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         seed=cfg.training.seed,
         learning_rate=cfg.training.learning_rate,
         local_epochs=cfg.training.local_epochs,
+        mapping=cfg.data_mapping,
     )
     engine = build_engine(cfg, trainer)
     assessor = Assessor(cfg.assess.tabular_model, cfg.assess.ecg_model)

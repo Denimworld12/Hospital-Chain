@@ -46,7 +46,7 @@ class HubDatabase(RecordingDatabase):
 class Hub:
     """A directory that takes join codes, beside one kit hospital (hospital-a)."""
 
-    def __init__(self, tmp_path, monkeypatch):
+    def __init__(self, tmp_path, monkeypatch, demo_data: bool = True):
         self.tmp = tmp_path
         self.dir_cfg, self.cfgs = directory_configs(tmp_path, ["hospital-a"], rho=5.0)
         self.pki = tmp_path / "pki"
@@ -57,6 +57,7 @@ enrollment:
   ca_key: {self.pki / 'ca.key'}
   observer_cert: {self.pki / 'observer' / 'tls.crt'}
   observer_port: 8200
+  demo_data: {'true' if demo_data else 'false'}
   slices_dir: {ROOT / 'data' / 'slices'}
   node_template: {ROOT / 'config' / 'hospital-a.yaml'}
 """)
@@ -513,3 +514,36 @@ def test_a_kit_hospitals_own_observer_token_hash_reaches_the_observer_when_it_re
     wait_until(lambda: hub.db.keys.get("hospital-a", {}).get("observer_token_sha256") == want, 20,
                "the kit hospital's token hash on record")
     assert hub.db.keys["hospital-a"]["enrolled"] is False
+
+
+def test_a_hub_without_demo_data_hands_out_no_patient_rows(tmp_path, monkeypatch):
+    """A real hub (demo_data off): the kit gets no CSV, the hospital brings its own export, and the node trains on it
+    through a mapping from its own column names and codes."""
+    hub = Hub(tmp_path, monkeypatch, demo_data=False)
+    try:
+        listing = hub.admin("GET", "/admin/join-codes").json()
+        assert listing["demo_data"] is False and listing["slices"] == []
+        r = hub.admin("POST", "/admin/join-codes", json={"data_slice": "hospital-a.csv"})
+        assert r.status_code == 400 and "brings its own" in r.json()["detail"]
+        kit = tmp_path / "kit"
+        (port,) = free_ports(1)
+        assert enroll.main(["--hub", hub.hub, "--name", "Own Data", "--code", hub.code(), "--advertise", "127.0.0.1",
+                            "--port", str(port), "--out", str(kit)]) == 0
+        hub.nodes.append(NodeServer(hub.cfgs["hospital-a"]).start())  # a kit hospital, before the kit's env is set
+        node_id = kit_env(monkeypatch, kit)
+        assert list((kit / "data").iterdir()) == [] and "node.data validate" in (kit / "README.md").read_text()
+        assert hub.directory.store.enrolled()[0]["data_slice"] == ""
+        # the hospital's export, in its own names and codes, plus the mapping its data steward wrote
+        rows = (ROOT / "data" / "slices" / "hospital-b.csv").read_text().splitlines()
+        renamed = rows[0].replace("age", "AgeYears").replace("sex", "Sex") + "\n" + "\n".join(
+            ",".join("M" if i == 1 and v == "1" else "F" if i == 1 else v for i, v in enumerate(line.split(",")))
+            for line in rows[1:])
+        (kit / "data" / f"{node_id}.csv").write_text(renamed + "\n")
+        (kit / "data" / "mapping.yaml").write_text("columns: {age: AgeYears, sex: Sex}\nvalues: {sex: {M: 1, F: 0}}\n")
+        monkeypatch.setenv("DATA_MAPPING", str(kit / "data" / "mapping.yaml"))
+        node = NodeServer(kit / "config" / "node.yaml").start()
+        hub.nodes.append(node)
+        wait_until(lambda: node.status()["chain"] == ["hospital-a", node_id], 20, "both hospitals in the chain")
+        assert node.status()["patients"] == 294  # every row of its own export, read through the mapping
+    finally:
+        hub.stop()

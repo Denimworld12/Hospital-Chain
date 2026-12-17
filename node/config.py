@@ -157,7 +157,8 @@ DEFAULT_PORT = 8000
 
 # where a node runs, who it is and its keys: everything a config holds that is not the shared engine settings
 DEPLOYMENT_KEYS = ("node_id", "port", "host", "advertise_url", "chain", "neighbours", "directory", "observer", "tls",
-                   "signing_key", "shared_secret", "admin_token_sha256", "data_slice", "data_path", "checkpoint_dir")
+                   "signing_key", "shared_secret", "admin_token_sha256", "data_slice", "data_mapping", "data_path",
+                   "checkpoint_dir")
 
 
 def engine_settings(raw: dict) -> dict:
@@ -207,6 +208,7 @@ class NodeConfig:
     checkpoint_every: int = 5
     checkpoint_dir: str = "/checkpoints"
     seed: int = 42
+    data_mapping: str | None = None  # YAML mapping this hospital's export to the data schema (node/data.py)
     data_path: str | None = None  # node state that must survive a restart (saved membership); default checkpoint_dir
     training: TrainingConfig = field(default_factory=TrainingConfig)
     timing: TimingConfig = field(default_factory=TimingConfig)
@@ -318,6 +320,7 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
         port=port,
         advertise_url=advertise_url,
         data_slice=str(raw["data_slice"]),
+        data_mapping=str(raw["data_mapping"]) if raw.get("data_mapping") else None,
         shared_secret=str(raw.get("shared_secret") or ""),
         neighbours=neighbours,
         engine=engine,

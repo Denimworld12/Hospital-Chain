@@ -27,6 +27,7 @@ enrollment:
   ca_key: /pki/ca.key
   observer_cert: /pki/observer/tls.crt  # enrolled hospitals pin the observer's key
   observer_port: 8200
-  slices_dir: /slices                   # the data slices a code hands out
+  demo_data: true                       # public-data demo: hand each hospital a UCI slice (a real hub: false)
+  slices_dir: /slices                   # the data slices a code hands out (demo_data only)
   node_template: /templates/node.yaml   # its engine settings are every hospital's
   code_ttl_minutes: 240                 # how long a join code lasts (4 hours)
