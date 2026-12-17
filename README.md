@@ -775,6 +775,13 @@ nodes). Releases before the control key sent the admin token itself to every
 node; a directory that finds an admin token but no control key replaces the
 token once, as it makes the key.
 
+**Upgrading a running network:** after upgrading the hub, restart every hospital
+node. A node learns its control-token hash only when it registers at startup, so
+until it is restarted it still trusts the old admin token (which every member
+saw) and rejects the dashboard's new per-node control token (Start, Pause, Stop,
+assessment and model card return 401). A node restarted while the directory is
+unreachable keeps the old hash, so restart it again once the directory is up.
+
 ## Engines
 
 `engine:` in `config/hospital-*.yaml` (same value on every node) picks one:

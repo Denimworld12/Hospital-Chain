@@ -299,6 +299,10 @@ page. Upgrade it once: re-run `provision.py` with the same `--peers`, `--directo
 needs a new kit), set `IMAGE_VERSION=v1.1.0` in the new `kits/directory/hub.env`, add
 `MEDCHAIN_ADMIN_PASSWORD`, and run `make hub` again.
 
+**After upgrading the hub, restart every hospital** (`up -d` again, or reboot the laptop).
+A node learns its control token only when it registers at startup; until restarted it
+still trusts the old admin token and rejects the dashboard's Start, Pause and Stop.
+
 **A run that cannot finish** (a hospital went dark mid-run, so its neighbour waits out
 every round): press **Stop** next to Pause on the dashboard. The dashboard sends it to
 every hospital that is still alive, so the ones beyond the dark one stop too; then remove the dark one (below) and start again.
