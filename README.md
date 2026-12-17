@@ -219,7 +219,8 @@ their containers see.
 ![Network topology: three hospital nodes in a chain, all alive (gossip-baseline MVP dashboard)](docs/screenshots/topology.png)
 
 This shows the hospitals in chain order. Each node has a status dot: green means
-the node sent a heartbeat recently, and orange means it is down. Under each
+the node sent a heartbeat recently, gold means it is reconnecting (7 to 60 seconds
+without one), and orange means it is offline. Under each
 hospital is its patient count and the last round it finished. The current
 dashboard draws whatever chain the nodes report (any number of hospitals, in
 chain order, each labelled with its position and head/tail group), lists
@@ -557,11 +558,12 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN
 shows each hospital's signed proof of origin.
 
 - The **OVERVIEW** says what the network is doing and the one thing to do next: invite the
-  first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is down,
+  first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is not
+  online (with **START ANYWAY...** beside the wait),
   start a run, or watch the run that is going. Under it are the four numbers that matter
   (hospitals online, network training loss, bytes this round, proofs verified), the chain with
-  each hospital's status, the network loss chart, and what needs attention (a hospital that is
-  down, a refused signed status, a failed run, a hospital that never took part in a run,
+  each hospital's status (Online, Reconnecting, Offline since HH:MM), the network loss chart, and
+  what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
 - The five tabs are **NETWORK** (**OVERVIEW**, **TOPOLOGY**, **NODES**, **JOIN CODES**), **RUNS**
   (**TRAINING MONITOR**, **COMMUNICATION**), **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
@@ -571,8 +573,11 @@ shows each hospital's signed proof of origin.
   `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
   node's config and restarting them) and the hospitals that will train, before anything starts.
   The button is disabled while it could only fail, and says why next to it: with fewer than two
-  online hospitals in the chain ("Needs 2 online hospitals (1 now)."), while a hospital in the
-  chain is down (a run would stall at its neighbours: wait for it, or remove it on **NODES**),
+  online hospitals in the chain ("A run needs at least 2 hospitals online; 1 is online now."),
+  while a hospital in the chain is not online (it reads "Reconnecting" for its first minute
+  without a heartbeat, then "Offline since 09:12 (3 h ago)": a run would wait for it at every
+  round, so wait for it, remove it from the network, or press the separate **START ANYWAY...**,
+  which the server records under your name),
   while the hospitals report different engines, while a run is going, or while the dashboard
   has no live connection. The engine shown is the one the online hospitals report now, not the
   last run's, and with no run going the bar under the navigation shows it as "next run". While a run is going the button shows
@@ -605,7 +610,7 @@ shows each hospital's signed proof of origin.
 The Overview on a fresh hub, and during a run, and the Start dialog. (These three were
 captured from the dashboard UI fed a sample snapshot, not from a live stack.)
 
-![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "Needs 2 online hospitals (0 now)."](docs/screenshots/overview-empty.png)
+![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "A run needs at least 2 hospitals online; none are online now."](docs/screenshots/overview-empty.png)
 
 ![Overview during a run: TRAINING: ROUND 42 OF 200, four hospitals online, network loss, bytes this round, proofs verified, the chain and the network loss chart](docs/screenshots/overview.png)
 

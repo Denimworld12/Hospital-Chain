@@ -522,12 +522,20 @@ a.pill {
   stroke-width: 3;
 }
 
-.topo__dot--alive {
+.topo__dot--online {
   fill: var(--mc-status-alive);
 }
 
-.topo__dot--down {
+.topo__dot--offline {
   fill: var(--mc-status-down);
+}
+
+.topo__dot--reconnecting {
+  fill: var(--mc-status-waiting);
+}
+
+.topo__dot--not-connected {
+  fill: var(--mc-status-idle);
 }
 
 .topo__name {

@@ -1,7 +1,9 @@
 import { MetricChart } from "../components/Charts.jsx";
-import { Eyebrow, PillButton, SectionHeading, StatusDot } from "../components/ui.jsx";
+import { Eyebrow, PillButton, SectionHeading } from "../components/ui.jsx";
+import MemberStatus from "../components/MemberStatus.jsx";
 import { Link } from "../router.js";
 import { attention, chainHospitals, keyNumbers, nextAction } from "../overview.js";
+import { snapshotTime } from "../memberStatus.js";
 
 const loss = (v) => (v == null ? "-" : Number(v).toFixed(2));
 
@@ -11,6 +13,7 @@ export default function Overview({ snapshot, connection, onStart }) {
   const next = nextAction(snapshot, connection);
   const chain = chainHospitals(snapshot);
   const issues = attention(snapshot);
+  const now = snapshotTime(snapshot);
   const series = snapshot?.network_loss || [];
   const total = snapshot?.run?.total_rounds || 20;
 
@@ -31,6 +34,10 @@ export default function Overview({ snapshot, connection, onStart }) {
               </PillButton>
             )}
             {next.to && <Link className="pill pill--primary" to={next.to}>{next.cta}</Link>}
+            {/* a hospital that is not online can be started past: the dialog asks again and the start is recorded */}
+            {next.forceable && (
+              <PillButton variant="secondary" onClick={onStart} data-testid="next-action-force">Start anyway...</PillButton>
+            )}
             {next.disabled && next.reason && <span className="note next-action__reason" id="next-action-reason">{next.reason}</span>}
           </div>
         </div>
@@ -51,7 +58,7 @@ export default function Overview({ snapshot, connection, onStart }) {
               <ol className="chain-list" data-testid="overview-chain">
                 {chain.map((n) => (
                   <li key={n.node_id} data-node={n.node_id}>
-                    <StatusDot status={n.status} label={false} /> {n.display_name || n.node_id}
+                    {n.display_name || n.node_id} <MemberStatus node={n} now={now} />
                     {n.status === "alive" && n.current_round ? <span className="note"> round {n.current_round}</span> : null}
                   </li>
                 ))}
