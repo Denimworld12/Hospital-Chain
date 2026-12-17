@@ -707,8 +707,9 @@ it is not once hospitals run on separate machines. So:
 - **Signed updates.** Every `/update` carries an Ed25519 signature over the
   body's SHA-256 and every `X-MedChain-*` header that steers training (run,
   round, sender, receiver, sequence, snapshot fingerprints, residual view, stop
-  proposal, epoch, model spec hash). The receiver checks it with the sender's public key, which
-  it learned from the directory's signed membership document. A tampered packet
+  proposal, epoch, model spec hash). The receiver checks it with the sender's
+  public key, which it learned from the directory's signed membership document.
+  A tampered packet
   (even with a recomputed checksum), an injected header, a packet signed by
   another key, one replayed to another node, or one from a sender with no key on
   record is rejected and audited as `update_rejected` (tested). `GET /snapshot`
