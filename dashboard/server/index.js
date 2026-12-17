@@ -30,7 +30,7 @@ const DIST = process.env.DASHBOARD_DIST || fileURLToPath(new URL("../dist", impo
 const TICK_MS = Number(process.env.SNAPSHOT_INTERVAL_MS || 1000);
 const UPDATES_TICK_MS = Number(process.env.UPDATES_INTERVAL_MS || 250);
 // the published install scripts (deploy/install/) the Join codes page links to, at their release tag
-const INSTALLER_VERSION = process.env.INSTALLER_VERSION || "v1.1.0";
+const INSTALLER_VERSION = process.env.INSTALLER_VERSION || "v1.2.0";
 // true once that release carries the native node bundles (.github/workflows/bundles.yml): the page then leads with
 // the native commands, otherwise with Docker
 const NATIVE_BUNDLES = ["1", "true"].includes(String(process.env.NATIVE_BUNDLES || "").toLowerCase());

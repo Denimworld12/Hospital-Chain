@@ -108,16 +108,16 @@ command fetches everything it needs. The same steps are on the dashboard's publi
    - **Windows:**
 
      ```powershell
-     $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.ps1 | iex
+     $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.ps1 | iex
      ```
 
-     Running it again on a laptop that already joined can fail with `v1.1.0`
-     ([#11](https://github.com/Denimworld12/Hospital-Chain/issues/11)); see the [workaround](#windows-step-by-step-docker-and-tailscale-only).
+     Running it again on a laptop that already joined failed with the `v1.1.0` installer
+     ([#11](https://github.com/Denimworld12/Hospital-Chain/issues/11)); the `v1.2.0` installer fixes it.
 
    - **Mac or Linux:**
 
      ```sh
-     curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.sh | MEDCHAIN_HUB=100.x.y.z bash
+     curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.sh | MEDCHAIN_HUB=100.x.y.z bash
      ```
 
    It checks Tailscale, the hub and disk space (and Docker, for the Docker installer), then
@@ -131,7 +131,7 @@ command fetches everything it needs. The same steps are on the dashboard's publi
 
 **3. Or run the whole network on one computer** (to try it, or as the organiser).
 
-1. Download the code: [Hospital-Chain-1.1.0.zip](https://github.com/Denimworld12/Hospital-Chain/archive/refs/tags/v1.1.0.zip).
+1. Download the code: [Hospital-Chain-1.2.0.zip](https://github.com/Denimworld12/Hospital-Chain/archive/refs/tags/v1.2.0.zip).
    Unzip it.
 2. Open a terminal in the unzipped folder.
    - **Windows:** open the folder, then type `powershell` in the address bar and press Enter.
@@ -1698,9 +1698,9 @@ but are not.
 
 ### Windows step by step: Docker and Tailscale only
 
-These are the exact steps tested with the published `v1.1.0` on a clean Windows 11
-laptop, in Windows PowerShell 5.1 (Start menu > type "PowerShell"). That laptop had no
-Python, git or `make`. You need Docker Desktop running ("Engine running") and Tailscale
+These steps were tested with the published `v1.1.0` on a clean Windows 11 laptop, in
+Windows PowerShell 5.1 (Start menu > type "PowerShell"); the commands below name `v1.2.0`,
+which has not been re-run end to end on Windows. That laptop had no Python, git or `make`. You need Docker Desktop running ("Engine running") and Tailscale
 signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) step 1).
 
 **On the organiser's laptop** (the hub, plus one hospital of your own):
@@ -1708,11 +1708,11 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
 1. **Invite the friend to your tailnet first.** In the Tailscale admin console go to Users > Invite
    users. The friend must accept before installing: without Tailscale the installer stops at
    "Tailscale is not installed", and on another tailnet it says your hub "does not answer".
-2. **Get the code.** Download <https://github.com/Denimworld12/Hospital-Chain/archive/refs/tags/v1.1.0.zip>.
+2. **Get the code.** Download <https://github.com/Denimworld12/Hospital-Chain/archive/refs/tags/v1.2.0.zip>.
    Right-click it, choose Extract All, then open PowerShell in the extracted folder:
 
    ```powershell
-   cd "$HOME\Downloads\Hospital-Chain-1.1.0\Hospital-Chain-1.1.0"   # wherever Extract All put it
+   cd "$HOME\Downloads\Hospital-Chain-1.2.0\Hospital-Chain-1.2.0"   # wherever Extract All put it
    ```
 
 3. **Make the kits inside Docker** (no Python needed). `provision.py` is not in the image,
@@ -1720,7 +1720,7 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
 
    ```powershell
    $ip = tailscale ip -4
-   docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.1.0 python scripts/provision.py --zip --peers "hospital-a=${ip}:8001" --directory "${ip}:8100"
+   docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.2.0 python scripts/provision.py --zip --peers "hospital-a=${ip}:8001" --directory "${ip}:8100"
    ```
 
    The first run downloads the MedChain image (about 2 GB, about 5 minutes). It writes
@@ -1758,7 +1758,7 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
 1. Open PowerShell and paste the command from the organiser. It looks like this:
 
    ```powershell
-   $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.ps1 | iex
+   $env:MEDCHAIN_HUB = "100.x.y.z:8100"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.ps1 | iex
    ```
 
 2. Type the hospital's name, then paste the join code (it is hidden as you type).
@@ -1781,11 +1781,11 @@ That is about 2 to 4 clicks, 2 pastes and one typed name.
 - **Stop.** **STOP** ends a run on every hospital, even when one went dark mid-run.
 - **Remove.** **REMOVE** on NODES takes a dead laptop out of the chain.
 
-**Known issue with `v1.1.0` on Windows** ([#11](https://github.com/Denimworld12/Hospital-Chain/issues/11)):
+**Known issue with the `v1.1.0` installer on Windows** ([#11](https://github.com/Denimworld12/Hospital-Chain/issues/11), fixed in `v1.2.0`):
 
-Pasting the install command a **second time** on an already-enrolled laptop fails with
-"Docker could not start the hospital". The port advice it prints is wrong. Until a fixed
-installer is tagged:
+Pasting the `v1.1.0` install command a **second time** on an already-enrolled laptop fails with
+"Docker could not start the hospital". The port advice it prints is wrong. On a laptop
+that joined with the `v1.1.0` installer:
 
 - **After a reboot:** do nothing. Docker Desktop restarts the hospital by itself
   (`restart: unless-stopped`).
@@ -1850,7 +1850,7 @@ image, from the repository folder (a clone or the release's source zip). The sam
 command works in PowerShell and in a Mac or Linux terminal:
 
 ```sh
-docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.1.0 python scripts/provision.py --zip --peers hospital-a=sam-laptop.tail1234.ts.net:8001 --directory sam-laptop.tail1234.ts.net:8100
+docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.2.0 python scripts/provision.py --zip --peers hospital-a=sam-laptop.tail1234.ts.net:8001 --directory sam-laptop.tail1234.ts.net:8100
 ```
 
 On Linux, add `--user "$(id -u):$(id -g)"` after `--rm` so the kits belong to you, not root. The command writes `kits/hospital-a/` ... `kits/hospital-d/`
@@ -1884,7 +1884,7 @@ is never re-keyed. Every hospital kit holds:
 - `README.md`, with the exact commands, including how to leave the chain.
 
 `--image repo[:tag]` names a different image (for example a private registry). By
-default the kits use the published `ghcr.io/denimworld12/medchain-node:v1.1.0`.
+default the kits use the published `ghcr.io/denimworld12/medchain-node:v1.2.0`.
 
 The directory kit is the hub's. It holds the directory's config, its TLS certificate,
 its document-signing key and `hospitals.yaml` (who may register: ids, credential

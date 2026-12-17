@@ -67,7 +67,7 @@ ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
 CODE_LEN, ID_LEN = 20, 4
 DIRECTORY_PORT = 8100
 NODE_PORT = 8000
-IMAGE_VERSION = "v1.1.0"  # the published node image that has this module (.github/workflows/image.yml)
+IMAGE_VERSION = "v1.2.0"  # the published node image that has this module (.github/workflows/image.yml)
 NODE_COMPOSE = Path(__file__).resolve().parents[1] / "deploy" / "node.yml"
 HOSTNAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 

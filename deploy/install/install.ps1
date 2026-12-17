@@ -1,7 +1,7 @@
 # MedChain hospital installer for Windows: one command sets up this laptop as one hospital.
 #
 #   $env:MEDCHAIN_HUB = "100.101.1.99"   # the organiser's hub (their Tailscale IP); asked for if unset
-#   irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.ps1 | iex
 #
 # It assumes Docker Desktop and Tailscale are installed and this laptop is on the organiser's
 # tailnet. It checks that (and the hub, and disk space) and says how to fix what is missing; asks
@@ -25,7 +25,7 @@
 # to it instead, so that window stays open.
 
 function Install-MedChain($Outcome) {
-    $InstallerVersion = "1.1.0"
+    $InstallerVersion = "1.2.0"
     $Image = if ($env:MEDCHAIN_IMAGE) { $env:MEDCHAIN_IMAGE } else { "ghcr.io/denimworld12/medchain-node" }
     $Version = if ($env:MEDCHAIN_IMAGE_VERSION) { $env:MEDCHAIN_IMAGE_VERSION } else { "v$InstallerVersion" }
     $Dir = if ($env:MEDCHAIN_DIR) { $env:MEDCHAIN_DIR } else { Join-Path $HOME "MedChain" }

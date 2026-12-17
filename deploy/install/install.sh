@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MedChain hospital installer for macOS and Linux: one command sets up this computer as one hospital.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.sh \
+#   curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.sh \
 #     | MEDCHAIN_HUB=100.101.1.99 bash
 #
 # The same steps as install.ps1 (Windows): it assumes Docker and Tailscale are installed and this
@@ -23,7 +23,7 @@
 
 set -u
 
-INSTALLER_VERSION=1.1.0
+INSTALLER_VERSION=1.2.0
 IMAGE=${MEDCHAIN_IMAGE:-ghcr.io/denimworld12/medchain-node}
 VERSION=${MEDCHAIN_IMAGE_VERSION:-v$INSTALLER_VERSION}
 DIR=${MEDCHAIN_DIR:-$HOME/MedChain}

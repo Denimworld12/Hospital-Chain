@@ -211,7 +211,7 @@ class Remove(BaseModel):
 
 
 OLD_HUB_KIT = ("re-run scripts/provision.py with the same --pki and `--hospital directory --force` (keys are kept), "
-               "set IMAGE_VERSION=v1.1.0 in its hub.env, then run make hub again")
+               "set IMAGE_VERSION=v1.2.0 in its hub.env, then run make hub again")
 
 
 MAX_ENROLL_BYTES = 64 * 1024
