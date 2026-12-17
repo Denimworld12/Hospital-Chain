@@ -66,4 +66,33 @@
   --mc-button-tracking: 0.1em;
   --mc-eyebrow-tracking: 0.2em;
   --mc-nav-tracking: 0.133em;
+
+  /* ---- App subset (signed-in consoles) ------------------------------------ */
+  /* Derived from the lanes above: tints and darker text shades of the same hues,
+     no new hue. Read by the app primitives in dashboard/src/ui/. STYLE.md "App subset". */
+  --mc-line: rgba(0, 0, 0, 0.12);          /* hairline: card edges, table rows */
+  --mc-line-strong: rgba(0, 0, 0, 0.2);    /* input and quiet-button borders */
+  --mc-text-2: rgba(0, 0, 0, 0.66);        /* secondary text */
+  --mc-text-3: rgba(0, 0, 0, 0.6);         /* hints, captions (4.5:1 or better on white and cream) */
+
+  --mc-tint-indigo: rgba(35, 67, 134, 0.07);
+  --mc-tint-indigo-strong: rgba(35, 67, 134, 0.14);
+  --mc-tint-sage: rgba(162, 211, 166, 0.32);
+  --mc-tint-orange: rgba(237, 115, 40, 0.1);
+  --mc-tint-gold: rgba(255, 196, 0, 0.18);
+  --mc-tint-neutral: #efece6;
+
+  --mc-ink-sage: #2f6b36;     /* text on a sage tint */
+  --mc-ink-orange: #a84a0f;   /* text on an orange tint, danger text */
+  --mc-ink-gold: #6b5200;     /* text on a gold tint */
+
+  /* status dots: always beside words, never colour alone */
+  --mc-status-ok: #5aa863;
+  --mc-status-attention: var(--color-burnt-orange);
+  --mc-status-active: var(--color-deep-indigo);
+  --mc-status-waiting: var(--color-honey-gold);
+  --mc-status-idle: #bdb8ae;
+
+  --mc-focus-ring: 2px solid var(--color-deep-indigo);
+  --mc-scrim: rgba(20, 22, 30, 0.38);
 }
