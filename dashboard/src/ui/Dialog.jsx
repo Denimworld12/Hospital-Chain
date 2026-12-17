@@ -48,7 +48,7 @@ export function Dialog({
   // the browser closed it anyway (some close on a second Escape even when cancel is prevented)
   const onNativeClose = () => {
     const dialog = ref.current;
-    if (!wanted.current || !dialog) return;
+    if (!wanted.current || !dialog || dialog.open) return;
     if (dismissible) onClose?.();
     else dialog.showModal();
   };
