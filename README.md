@@ -44,6 +44,7 @@ Leeds General, which joined with a one-time join code. The run reached consensus
   - [Engines](#engines)
   - [Honest accounting](#honest-accounting)
   - [Compare the engines](#compare-the-engines)
+  - [Does every hospital gain? (benchmark)](#does-every-hospital-gain-benchmark)
   - [How MedChain differs from Flower and NVIDIA FLARE](#how-medchain-differs-from-flower-and-nvidia-flare)
 - **Deploy and reference**
   - [Running on separate machines](#running-on-separate-machines)
@@ -963,6 +964,47 @@ does it in 69 rounds and 3.3 kB against gossip's 204.8 kB after 400 rounds (and
 gossip's hospitals still disagree). At d = 16, b=4 needs even fewer total bytes
 (2.8 kB) because it reaches consensus in 44 rounds. On all five hospitals, b=2
 reaches consensus in 158 rounds and 15.2 kB.
+
+## Does every hospital gain? (benchmark)
+
+```sh
+python experiments/benchmark.py                 # ~20 minutes; --quick for a smoke run
+python experiments/benchmark.py --flower-python <python with flwr[simulation]>   # adds FedAvg in Flower
+```
+
+For every site it compares, on that site's own held-out rows, a model trained
+on the site alone, the model the site holds after a Q-GADMM b=2 chain over every
+site (the production engine, in process), and that shared model with a local
+Platt recalibration fit on the site's own training rows. It repeats this over
+10 random 70/30 splits and reports 95% confidence intervals and the **worst
+site's gain** over local-only (per split, the minimum over sites). FedAvg in
+[Flower](https://flower.ai)'s simulator (`experiments/flower_fedavg.py`, run in
+its own environment) is an outside reference on the same rows. Two settings:
+the five UCI hospitals as they are (`data/slices/`), and the Kaggle cardio data
+(`data/cardio/`, 6,000 rows per repetition) dealt to 5 sites with Dirichlet
+label skew, alpha from 0.1 (strong) to 10 (almost none). Results:
+`experiments/out/benchmark.json` and `benchmark.png`.
+
+What it shows, honestly:
+
+- **Sharing helps ranking where a site has little signal of its own.**
+  Hospital-c (140 rows) goes from AUC 0.64 to 0.69 and hospital-e (42 rows)
+  from 0.72 to 0.77, with accuracy up at a and c. The two large sites are level
+  on AUC; hospital-b loses a little accuracy (0.83 to 0.80).
+- **Uncalibrated, the shared model loses accuracy at small, skewed sites**
+  (hospital-d 0.95 to 0.79, hospital-e 0.89 to 0.82), because their base rate
+  (0.90-0.98) is far from the pooled one. Local calibration, which uses no
+  other site's data, takes them back to 0.94 and 0.87.
+- **The worst site still does not gain.** On the UCI sites the worst site's
+  accuracy gain is -0.05 [-0.06, -0.03] with calibration (-0.20 without), and
+  its AUC gain is -0.16 [-0.26, -0.06]: hospital-d's test split has about one
+  negative patient, so its AUC is mostly noise, but the claim "every hospital
+  gains" is not shown. Under Dirichlet label skew the calibrated worst-site
+  accuracy gain is between -0.03 and 0.00 at every alpha, against -0.05 to
+  -0.39 uncalibrated.
+- **FedAvg lands where Q-GADMM does** (same model class, same data): the
+  differences are inside the intervals, so the evidence is about what a shared
+  linear model does for each site, not about the training algorithm.
 
 ## How MedChain differs from Flower and NVIDIA FLARE
 
