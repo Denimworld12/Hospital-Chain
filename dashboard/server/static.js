@@ -19,8 +19,17 @@ export function send(res, status, body, type = "application/json", headers = {})
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
+export function parseUrl(req) {
+  try {
+    return new URL(`http://x${req.url}`);
+  } catch {
+    return null;
+  }
+}
+
 export function serveStatic(dist, req, res) {
-  const url = new URL(req.url, "http://x");
+  const url = parseUrl(req);
+  if (!url) return send(res, 400, { detail: "bad request" });
   let pathname;
   try {
     pathname = decodeURIComponent(url.pathname);

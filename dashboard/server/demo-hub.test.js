@@ -130,6 +130,13 @@ test("the demo hub serves the UI, refuses the rest, and caps how many watch at o
 
 test("one hostile client cannot take the hub down: a malformed path gets a 400, an oversized frame closes only that socket", async () => {
   assert.equal((await fetch(`http://${base}/%E0%A4%A`)).status, 400);
+  const raw = (target) => new Promise((resolve) => {
+    const c = net.connect(Number(base.split(":")[1]), "127.0.0.1", () => c.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+    let out = "";
+    c.on("data", (d) => (out += d));
+    c.on("close", () => resolve(out.split(" ")[1]));
+  });
+  for (const target of ["//", "///", "//a:b"]) assert.equal(await raw(target), "200", target);
   const { ws } = await open(DEMO_WS);
   const closed = new Promise((resolve) => ws.once("close", resolve));
   ws.send("x".repeat(4096));

@@ -19,7 +19,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { DemoLoop } from "./demo.js";
-import { send, serveStatic } from "./static.js";
+import { parseUrl, send, serveStatic } from "./static.js";
 
 export const DEMO_WS = "/demo/ws";
 
@@ -45,7 +45,8 @@ export function startDemoHub({
   const elapsed = () => Date.now() - started;
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, "http://x");
+    const url = parseUrl(req);
+    if (!url) return send(res, 400, { detail: "bad request" });
     if (url.pathname === "/healthz") return send(res, 200, { status: "ok", demo_hub: true });
     if (url.pathname.startsWith("/api/")) {
       const out = demoApi(req.method, url.pathname);
@@ -57,7 +58,7 @@ export function startDemoHub({
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   server.on("upgrade", (req, socket, head) => {
-    if (new URL(req.url, "http://x").pathname !== DEMO_WS || wss.clients.size >= maxClients) {
+    if (parseUrl(req)?.pathname !== DEMO_WS || wss.clients.size >= maxClients) {
       socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       return;
     }
