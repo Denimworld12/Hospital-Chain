@@ -27,12 +27,13 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
   const engines = configuredEngines(snapshot);
   const down = downHospitals(snapshot);
 
-  const start = async () => {
+  // force: start although a chain member is down (the server refuses that start otherwise, RV-U7)
+  const start = async (force = false) => {
     setBusy(true);
     setMessage("");
     try {
       // no round count: each node runs its configured training.rounds (config/*.yaml)
-      const res = await control("start");
+      const res = await control("start", force ? { force: true } : {});
       if (res.ok) onClose();
       else setMessage(res.detail || res.error || "The nodes refused the request.");
     } catch {
@@ -74,7 +75,12 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
       {message && <p className="start-dialog__reason" role="status">{message}</p>}
       <div className="start-dialog__actions">
         <PillButton variant="secondary" onClick={onClose}>Cancel</PillButton>
-        <PillButton variant="primary" onClick={start} disabled={busy || !ready.ok}
+        {ready.forceable && (
+          <PillButton variant="secondary" onClick={() => start(true)} disabled={busy} data-testid="start-force">
+            Start anyway
+          </PillButton>
+        )}
+        <PillButton variant="primary" onClick={() => start()} disabled={busy || !ready.ok}
           aria-describedby={ready.ok ? undefined : "start-dialog-reason"} data-testid="start-confirm">
           {busy ? "Starting..." : "Start training"}
         </PillButton>

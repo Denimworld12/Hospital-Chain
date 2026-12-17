@@ -56,6 +56,21 @@ def assert_edges_in_sync(nodes):
         assert np.array_equal(left.lambdas[rn], right.lambdas[ln])
 
 
+def test_a_run_that_hits_its_round_limit_before_agreeing_ends_without_consensus(chain):
+    """RV-U7: a run that never reached agreement is not reported "completed"."""
+    nodes, _ = chain
+    run_id = start(nodes, rounds=4)  # far too few rounds for the residuals to fall below epsilon
+    ended = lambda: all(s.status()["run_state"] not in ("running", "paused") for s in nodes.values())  # noqa: E731
+    wait_until(ended, 60, "run ends", 0.2)
+    for s in nodes.values():
+        st = s.status()
+        assert (st["run_id"], st["run_state"], st["current_round"]) == (run_id, "ended_without_consensus", 4), st
+        assert st["converged_round"] is None and st["stop_at"] is None
+        assert s.db.events("run_ended_without_consensus") and not s.db.events("run_completed")
+        model = httpx.get(f"{s.url}/model", headers=AUTH, timeout=10, verify=s.verify).json()
+        assert model["run_state"] == "ended_without_consensus"  # the dashboard's model card reads it from here
+
+
 def test_networked_run_reaches_consensus_and_matches_the_in_process_choreography(chain):
     nodes, _ = chain
     start(nodes)

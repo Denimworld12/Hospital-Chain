@@ -13,7 +13,7 @@ import JoinCodes from "./pages/JoinCodes.jsx";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { Link } from "./router.js";
 import { APP_GROUPS, groupOf } from "./routes.js";
-import { configuredEngines, startReadiness } from "./overview.js";
+import { configuredEngines, runStateLabel, startReadiness } from "./overview.js";
 
 // The run's state and its buttons, on every page. Start opens the Start dialog (engine and hospitals first);
 // with nothing it could start, it is disabled and says why instead of failing after the click.
@@ -45,7 +45,7 @@ function ControlStrip({ snapshot, connection, onStart }) {
       <div className="page control-strip__inner">
         <div className="control-strip__status">
           <span className="control-strip__run" data-testid="run-state">
-            {run ? `${run.run_id} / ${state} / ${run.engine || snapshot?.engine}` : "No training run yet"}
+            {run ? `${run.run_id} / ${runStateLabel(state)} / ${run.engine || snapshot?.engine}` : "No training run yet"}
             {!running && engines.length > 0 && <span data-testid="configured-engine"> / next run: {engines.join(", ")}</span>}
             {run?.missing?.length > 0 && (
               <span className="bad" data-testid="run-missing">
@@ -58,7 +58,8 @@ function ControlStrip({ snapshot, connection, onStart }) {
           {!running && !ready.ok && (
             <span className="control-strip__reason" id="start-reason" data-testid="start-reason">{ready.reason}</span>
           )}
-          <PillButton variant="primary" onClick={onStart} disabled={busy || !ready.ok} aria-busy={running}
+          {/* a down hospital can be overridden: the dialog says what that costs and offers "Start anyway" */}
+          <PillButton variant="primary" onClick={onStart} disabled={busy || !(ready.ok || ready.forceable)} aria-busy={running}
             aria-describedby={!running && !ready.ok ? "start-reason" : undefined} data-testid="start-run">
             {running ? `Training: round ${round} of ${run.total_rounds}` : "Start a run"}
           </PillButton>

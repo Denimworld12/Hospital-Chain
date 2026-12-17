@@ -53,3 +53,13 @@ test("a hospital first in line on another run with a different feature count nev
   assert.deepEqual(out.weights.map((w) => +w.toFixed(6)), [1, 2.1]);
   assert.ok(out.weights.every(Number.isFinite) && Number.isFinite(out.max_distance));
 });
+
+test("a run any hospital ended without agreement is shown as such on the card (RV-U7)", async () => {
+  const ended = { run_state: "ended_without_consensus", converged_round: null, round: 400 };
+  const models = { a: model("a", [1, 2], { ...ended, run_state: "completed" }), b: model("b", [3, 4], ended) };
+  const out = await consensusModel([node("a"), node("b")], async (n) => models[n.node_id]);
+  assert.equal(out.run_state, "ended_without_consensus");
+  assert.equal(out.converged_round, null);
+  const agreed = await consensusModel([node("a")], async () => model("a", [1, 2]));
+  assert.equal(agreed.run_state, "completed");
+});

@@ -14,7 +14,9 @@ const AUDIT_ROWS = Number(process.env.AUDIT_ROWS || 80);
 
 const edgeKey = (a, b) => `${a}|${b}`;
 
-function runState(run, nodes) {
+// The run's state from its alive hospitals' own. "ended_without_consensus" (a consensus engine used up its round
+// limit before the hospitals agreed) outranks "completed": the hospitals still hold different models.
+export function runState(run, nodes) {
   if (!run) return "idle";
   const inRun = nodes.filter((n) => n.status === "alive" && n.run_id === run.run_id);
   const states = new Set(inRun.map((n) => n.run_state));
@@ -22,6 +24,7 @@ function runState(run, nodes) {
   if (states.has("paused")) return "paused";
   if (states.has("failed")) return "failed";
   if (states.has("stopped")) return "stopped";
+  if (states.has("ended_without_consensus")) return "ended_without_consensus";
   if (states.has("completed")) return "completed";
   return inRun.length ? [...states][0] : "stalled";
 }
@@ -198,7 +201,7 @@ async function proofRows(pool) {
 // did not train on their data, and the control strip says so. Only once the run is over: while it starts, the
 // others are still hearing of it.
 export function missingFromRun(run, state, nodes, topology, metrics) {
-  if (!run || !["completed", "failed", "stopped"].includes(state)) return [];
+  if (!run || !["completed", "ended_without_consensus", "failed", "stopped"].includes(state)) return [];
   const started = new Date(run.started_at).getTime();
   return nodes
     .filter((n) => (topology?.chain || []).includes(n.node_id))

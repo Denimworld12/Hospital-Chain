@@ -44,6 +44,9 @@ from .writer import DbWriter
 log = logging.getLogger("medchain.runner")
 
 ACTIVE = ("running", "paused")
+# a consensus engine's run that used up its round limit before its hospitals agreed (QGADMMRunner); "completed"
+# means they did. The gossip baseline has no agreement test, so its runs end "completed".
+ENDED_WITHOUT_CONSENSUS = "ended_without_consensus"
 
 
 @dataclass

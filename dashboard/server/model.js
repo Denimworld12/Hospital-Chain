@@ -37,7 +37,8 @@ export async function consensusModel(nodes, get) {
   return {
     available: true,
     run_id: runId,
-    run_state: same[0].run_state,
+    // one hospital that ended without agreement means the copies never became one model (RV-U7)
+    run_state: same.some((m) => m.run_state === "ended_without_consensus") ? "ended_without_consensus" : same[0].run_state,
     engine: same[0].engine,
     round: rounds.length ? Math.min(...rounds) : null,
     converged_round: same.map((m) => m.converged_round).find((r) => r != null) ?? null,

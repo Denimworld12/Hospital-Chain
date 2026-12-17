@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attention, configuredEngines, keyNumbers, nextAction, onlineHospitals, startReadiness } from "./overview.js";
+import { attention, configuredEngines, keyNumbers, nextAction, onlineHospitals, runStateLabel, startReadiness } from "./overview.js";
 
 const node = (id, extra = {}) => ({
   node_id: `hospital-${id}`, display_name: `Hospital ${id.toUpperCase()}`, status: "alive", in_chain: true,
@@ -130,7 +130,8 @@ test("a hospital down in the middle of the chain: two are online, but a run woul
   assert.equal(onlineHospitals(s).length, 2);
   const ready = startReadiness(s);
   assert.equal(ready.ok, false);
-  assert.match(ready.reason, /^Hospital B is down: a run would stall at its neighbours/);
+  assert.match(ready.reason, /^Hospital B is down: a run would stall at its neighbours and end without agreement\. .*or start anyway\.$/);
+  assert.equal(ready.forceable, true, "the organiser may start anyway (the server asks for force too)");
   const next = nextAction(s);
   assert.equal(next.kind, "wait");
   assert.doesNotMatch(next.body, /ready to train/);
@@ -142,4 +143,22 @@ test("a chain hospital that never sent a heartbeat has not reported yet (no made
   assert.deepEqual(attention(s).map((i) => i.text), ["hospital-x has not reported yet."]);
   const silent = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: null })] });
   assert.deepEqual(attention(silent).map((i) => i.text), ["Hospital B has not reported yet."]);
+});
+
+test("only a down hospital can be overridden: a running run or too few hospitals cannot", () => {
+  assert.equal(startReadiness(snap({ nodes: [node("a")] })).forceable, undefined);
+  const running = snap({ nodes: [node("a"), node("b", { status: "down" })], run: { run_id: "r-1", state: "running", total_rounds: 9 } });
+  assert.equal(startReadiness(running).forceable, undefined);
+});
+
+test("a run that ended without agreement says so, in attention and in the next action (RV-U7)", () => {
+  const s = snap({ nodes: [node("a"), node("b")],
+    run: { run_id: "r-4", state: "ended_without_consensus", total_rounds: 400, missing: [] } });
+  assert.deepEqual(attention(s), [{ key: "run", to: "/app/training",
+    text: "Run r-4 ended without agreement: it used all 400 rounds and the hospitals still hold different models." }]);
+  assert.match(nextAction(s).body, /^The last run, r-4, ended without agreement\. /);
+  assert.equal(runStateLabel("ended_without_consensus"), "ended without agreement");
+  assert.equal(runStateLabel("completed"), "completed");
+  const done = snap({ nodes: [node("a"), node("b")], run: { run_id: "r-5", state: "completed", total_rounds: 400, missing: [] } });
+  assert.deepEqual(attention(done), []);
 });

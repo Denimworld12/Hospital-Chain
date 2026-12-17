@@ -38,11 +38,19 @@ export function downHospitals(snapshot) {
 
 const isAre = (list) => (list.length === 1 ? "is" : "are");
 
+// A run state in words: "ended_without_consensus" (the round limit came before the hospitals agreed) reads as
+// what it means; the rest are already words.
+export function runStateLabel(state) {
+  return state === "ended_without_consensus" ? "ended without agreement" : state || "idle";
+}
+
 export function runActive(snapshot) {
   return !!snapshot?.run && ACTIVE.has(snapshot.run.state);
 }
 
-// Whether Start can be pressed now: { ok, reason }. A button that can only fail is disabled, and says why.
+// Whether Start can be pressed now: { ok, reason, forceable }. A button that can only fail is disabled, and says
+// why. A down hospital is the one reason the organiser may override (forceable): the server refuses that start
+// too unless it is forced, because the run would wait for that hospital and end without agreement (RV-U7).
 export function startReadiness(snapshot, connection = "live") {
   if (!snapshot || connection !== "live") return { ok: false, reason: "Waiting for the live connection to the hub." };
   if (runActive(snapshot)) {
@@ -54,9 +62,9 @@ export function startReadiness(snapshot, connection = "live") {
   }
   const down = downHospitals(snapshot);
   if (down.length) {
-    return { ok: false, reason: `${down.map(name).join(", ")} ${isAre(down)} down: a run would stall at `
-      + `${down.length === 1 ? "its" : "their"} neighbours. Wait for ${down.length === 1 ? "it" : "them"}, or remove `
-      + `${down.length === 1 ? "it" : "them"} on Nodes.` };
+    return { ok: false, forceable: true, reason: `${down.map(name).join(", ")} ${isAre(down)} down: a run would stall at `
+      + `${down.length === 1 ? "its" : "their"} neighbours and end without agreement. Wait for `
+      + `${down.length === 1 ? "it" : "them"}, remove ${down.length === 1 ? "it" : "them"} on Nodes, or start anyway.` };
   }
   const engines = configuredEngines(snapshot);
   if (engines.length > 1) {
@@ -106,7 +114,7 @@ export function nextAction(snapshot, connection = "live") {
       to: "/app/join-codes", cta: "Create a join code" };
   }
   const ready = startReadiness(snapshot, connection);
-  const last = run ? `The last run, ${run.run_id}, ${run.state}. ` : "";
+  const last = run ? `The last run, ${run.run_id}, ${runStateLabel(run.state)}. ` : "";
   const body = ready.ok ? `${online.length} hospitals are online and ready to train.`
     : `${online.length} hospitals are online.`;
   return { kind: "start", title: run ? "Start another training run" : "Start your first training run",
@@ -124,6 +132,10 @@ export function attention(snapshot) {
   const run = snapshot.run;
   if (run && ["failed", "stalled"].includes(run.state)) {
     items.push({ key: "run", text: `Run ${run.run_id} ${run.state}.`, to: "/app/audit" });
+  }
+  if (run?.state === "ended_without_consensus") {
+    items.push({ key: "run", text: `Run ${run.run_id} ended without agreement: it used all ${run.total_rounds} rounds `
+      + "and the hospitals still hold different models.", to: "/app/training" });
   }
   for (const n of run?.missing || []) {
     items.push({ key: `missing-${n.node_id}`, text: `${name(n)} never took part in run ${run.run_id}.`, to: "/app/training" });

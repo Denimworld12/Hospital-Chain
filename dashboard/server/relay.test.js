@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { relayTo } from "./relay.js";
+import { relayTo, silentFor, startRefusal } from "./relay.js";
 
 const CHAIN = ["a", "b", "c"].map((id) => ({ node_id: id, url: `https://${id}:8000` }));
 
@@ -60,4 +60,44 @@ test("start, pause and resume still go to the first member that answers", async 
 test("no alive hospital is a 503", async () => {
   const out = await relayTo("stop", {}, [], fakeChain().post);
   assert.equal(out.status, 503);
+});
+
+// RV-U7: a friend ran Stop and closed the laptop; the organiser presses Start the next day.
+const member = (id, age, extra = {}) => ({ node_id: id, display_name: id, epoch: 3, chain: ["hospital-a", "hospital-b", "hospital-c"],
+                                           in_chain: true, seconds_since_heartbeat: age, ...extra });
+
+test("start is refused while a chain member is stale, naming it and how long it has been silent", () => {
+  const nodes = [member("hospital-a", 1), member("hospital-b", 2), member("hospital-c", 3 * 3600, { display_name: "St Mary's" })];
+  const out = startRefusal(nodes, 7);
+  assert.equal(out.status, 409);
+  assert.match(out.body.detail, /^St Mary's has not been heard from for 3 h: .*Remove it on Nodes, or start anyway\.$/);
+  assert.deepEqual(out.body.stale.map((n) => n.node_id), ["hospital-c"]);
+  assert.equal(out.body.force_available, true);
+});
+
+test("forcing the start, or a chain whose members are all fresh, lets it through", () => {
+  const stale = [member("hospital-a", 1), member("hospital-b", 2), member("hospital-c", 900)];
+  assert.equal(startRefusal(stale, 7, { force: true }), null);
+  assert.equal(startRefusal([member("hospital-a", 1), member("hospital-b", 7), member("hospital-c", 0.2)], 7), null);
+});
+
+test("a member the chain lists but that never sent a heartbeat counts as stale; one that left does not", () => {
+  const nodes = [member("hospital-a", 1), member("hospital-b", 2)];  // hospital-c has no row at all
+  const out = startRefusal(nodes, 7);
+  assert.match(out.body.detail, /hospital-c has never been heard from/);
+  const left = [member("hospital-a", 1, { chain: ["hospital-a", "hospital-b"], epoch: 4 }), member("hospital-b", 2),
+                member("hospital-c", 3 * 3600, { in_chain: false })];
+  assert.equal(startRefusal(left, 7), null, "a hospital that left the chain is not waited for");
+});
+
+test("several stale members are all named", () => {
+  const nodes = [member("hospital-a", 1), member("hospital-b", 120), member("hospital-c", 40)];
+  assert.match(startRefusal(nodes, 7).body.detail,
+    /^hospital-b has not been heard from for 2 min; hospital-c has not been heard from for 40 s: .*Remove them on Nodes/);
+});
+
+test("silence reads in seconds, minutes or hours", () => {
+  assert.equal(silentFor(12.4), "12 s");
+  assert.equal(silentFor(240), "4 min");
+  assert.equal(silentFor(3 * 3600 + 100), "3 h");
 });
