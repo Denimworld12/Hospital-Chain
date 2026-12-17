@@ -117,6 +117,20 @@ test("every public path renders its public page through the route table, never t
   for (const kind of ["signin", "app"]) assert.equal(PUBLIC_VIEWS[kind], undefined, kind);
 });
 
+test("an unknown public or demo path renders the not-found page, with no network call and no form", () => {
+  for (const path of ["/nope", "/demo/does-not-exist"]) {
+    const route = resolve(path);
+    assert.equal(route.kind, "not-found", path);
+    const View = PUBLIC_VIEWS[route.kind];
+    const { html, calls, err } = render(() => createElement(View, { path: route.path }));
+    assert.ifError(err);
+    assert.deepEqual(calls, [], path);
+    assert.match(html, /data-testid="not-found-page"/, path);
+    assert.match(html, /This page doesn&#x27;t exist/, path);
+    assert.doesNotMatch(html, /<(form|input|textarea|select)[\s>]/i, path);
+  }
+});
+
 test("a public guide page makes no network call, even from its effects", () => {
   for (const [name, Page] of Object.entries(pages)) {
     const { html, calls, err } = render(Page);
@@ -153,7 +167,9 @@ test("both pages say what really leaves a hospital, and the limits of the privac
   for (const [name, Page] of Object.entries(pages)) {
     const t = text(render(Page).html);
     // the model itself, and the proof's details, leave too (node/main.py GET /model, node/proof.py)
-    assert.match(t, /trained model's weights/, name);
+    assert.match(t, /trained model's weights only after every hospital on the run has finished at consensus/, name);
+    assert.match(t, /made to stop early/, name);
+    assert.match(t, /During a run, your model's round, residual and its score on your held-out patients: numbers, never its weights/, name);
     assert.match(t, /Tailscale name, round-trip times/, name);
     // the README's privacy limits, and the research release's data source (the hub hands out the slices)
     assert.match(t, /no differential privacy and no secure aggregation/, name);

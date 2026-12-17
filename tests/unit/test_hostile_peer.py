@@ -681,3 +681,56 @@ def test_a_forging_only_neighbour_can_still_end_a_leafs_run_early_a_documented_l
     finally:
         for s in nodes.values():
             s.stop()
+
+
+def test_a_forged_consensus_does_not_open_the_weights_gate(tmp_path):
+    """PR 47 review repro (README "Forged residuals", privacy consequence): the same a - b - evil - d attack makes
+    leaf d stop early, logged at consensus, while a and b still train. d's in-training weights must stay home: the
+    gate needs the organiser's release, which no peer can send, and the dashboard sends it only once every hospital
+    on the run finished at consensus on the same round (dashboard/server/model.test.js)."""
+    import json
+
+    chain = ["hospital-a", "hospital-b", "evil", "hospital-d"]
+    cfgs = write_configs(tmp_path, chain, secure=True, rounds=300, rho=5.0)
+    nodes = {n: NodeServer(p).start() for n, p in cfgs.items()}
+    try:
+        eng, runner = nodes["evil"].engine, nodes["evil"].runner
+        train, finish_round = eng.train_round, runner._finish_round
+
+        def echo(r):
+            out = train(r)
+            with eng.lock:
+                eng.state.theta = eng.state.mirrors["hospital-d"].copy()
+            return out
+
+        async def relay(run_id, r, *a, **kw):
+            await finish_round(run_id, r, *a, **kw)
+            runner.stop_at, runner._stop_offer = None, r + 1
+
+        eng.train_round = echo
+        runner._view_header = lambda: json.dumps({str(k): {e: 0.0 for e in runner.edges} for k in
+                                                  range(max(1, runner.current_round - 6), runner.current_round + 1)})
+        runner._finish_round = relay
+        start = nodes["hospital-a"].post("/round/start", json={"rounds": 300}).json()
+        assert start["status"] == "started"
+        d, a = nodes["hospital-d"], nodes["hospital-a"]
+        wait_until(lambda: d.status()["run_state"] not in ("running", "paused"), 120, "hospital-d stops", 0.2)
+
+        def model(node, weights=False):
+            return httpx.get(f"{node.url}/model", params={"weights": "true"} if weights else None, headers=AUTH,
+                             timeout=10, verify=node.verify)
+
+        forged = model(d).json()
+        assert forged["run_state"] == "completed" and forged["consensus"] is True, forged  # the forgery worked
+        assert a.status()["run_state"] == "running", "the honest end of the chain still trains"
+        got = model(d, weights=True)
+        assert got.status_code == 409 and "weights" not in got.json(), got.text
+        # a neighbour cannot release it: the release needs d's control token, not a pinned peer certificate
+        evil = nodes["evil"]
+        refused = httpx.post(f"{d.url}/model/release", json={"run_id": start["run_id"]}, timeout=10,
+                             verify=evil.identity(), headers={wire.H_SENDER: "evil"})
+        assert refused.status_code == 401, refused.text
+        assert model(d, weights=True).status_code == 409
+    finally:
+        for s in nodes.values():
+            s.stop()

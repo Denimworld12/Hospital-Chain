@@ -3,7 +3,9 @@ import { MetricChart } from "../components/Charts.jsx";
 import ConsensusPanel, { NetworkLoss } from "../components/Consensus.jsx";
 import ConsensusModel from "../components/ConsensusModel.jsx";
 import { Link } from "../router.js";
-import { Eyebrow, Illustration, SectionHeading, StatusDot } from "../components/ui.jsx";
+import { Eyebrow, Illustration, SectionHeading } from "../components/ui.jsx";
+import MemberStatus from "../components/MemberStatus.jsx";
+import { snapshotTime } from "../memberStatus.js";
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 const loss = (v) => (v == null ? "-" : Number(v).toFixed(2));
@@ -14,6 +16,7 @@ export default function TrainingMonitor({ snapshot }) {
   const rank = (n) => (chain.includes(n.node_id) ? chain.indexOf(n.node_id) : chain.length);
   const nodes = [...(snapshot?.nodes || [])].sort((a, b) => rank(a) - rank(b));
   const total = snapshot?.run?.total_rounds || 20;
+  const now = snapshotTime(snapshot);
   return (
     <section className="section">
       <div className="page">
@@ -36,7 +39,7 @@ export default function TrainingMonitor({ snapshot }) {
                 </Eyebrow>
                 <div className="card node-card">
                   <div className="node-card__head">
-                    <StatusDot status={n.status} />
+                    <MemberStatus node={n} now={now} />
                     <span className="node-card__round">
                       Round {last?.round ?? 0} / {total}
                     </span>

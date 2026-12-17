@@ -19,6 +19,8 @@ jobs:
             requirements-dev.txt
             node/requirements.txt
       - run: pip install -r requirements-dev.txt
+      # the dashboard's runtime dependencies, so tests/unit/test_demo_hub_hosting.py can start the real demo hub
+      - run: npm ci --omit=dev --no-audit --no-fund --prefix dashboard
       # quantizer unbiasedness, round-trip determinism, boundary nodes, convergence sanity,
       # the networked chain over real HTTP (incl. kill + rejoin) at N = 3, 4 and 5, joins and
       # planned leaves through the directory over TLS with signed updates, and gossip parity

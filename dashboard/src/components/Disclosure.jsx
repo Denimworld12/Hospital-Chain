@@ -1,14 +1,16 @@
 // What a hospital's computer sends out, what it keeps, and the limits of "rows are not shared": one list for
 // both public guide pages (/how-it-works, /join), so they cannot drift apart. It matches what the code does today:
-// node/proof.py (the signed proof of origin), node/main.py GET /model (weights and held-out score for the
-// dashboard), directory/enroll.py (the hub hands out the public data slices) and the README's "Honest accounting".
+// node/proof.py (the signed proof of origin), node/main.py GET /model (status numbers and held-out score for the
+// dashboard; weights only after a run has finished at consensus), directory/enroll.py (the hub hands out the public data slices) and the README's "Honest accounting".
 
 export const LEAVES = [
   "Signed model updates, to your neighbours in the chain only.",
   "Heartbeats, training numbers (loss, accuracy, bytes sent) and audit events, for the organiser's dashboard.",
   "A signed proof of where your node runs: hostname, OS, uptime, Tailscale name, round-trip times to your "
     + "neighbours, and how many data rows you hold (the count, not the rows).",
-  "Your trained model's weights and its score on your held-out patients, when the organiser's dashboard asks.",
+  "During a run, your model's round, residual and its score on your held-out patients: numbers, never its weights.",
+  "Your trained model's weights only after every hospital on the run has finished at consensus, when the "
+    + "organiser's dashboard asks one hospital for the agreed model.",
   "The answer to each risk assessment the organiser's dashboard sends your node (it stores none).",
 ];
 
@@ -29,7 +31,10 @@ export function PrivacyLimits() {
         behind them.
         MedChain adds no differential privacy and no secure aggregation: each neighbour sees your quantized update
         in the clear (under TLS, so only that neighbour), and the dashboard shows each hospital&apos;s loss and
-        accuracy. Treat the claim as &quot;rows are not shared&quot;, not as a formal privacy guarantee.
+        accuracy. A hospital whose every neighbour forges training numbers can be made to stop early; if every
+        hospital on a run is, the model the dashboard then fetches is still in training. Without TLS, anyone with
+        the network&apos;s shared secret can read a node&apos;s model at any time. Treat the claim as &quot;rows are
+        not shared&quot;, not as a formal privacy guarantee.
       </p>
       <p>
         <b>Research release.</b> Each hospital&apos;s rows are a slice of the public UCI heart-disease data, which

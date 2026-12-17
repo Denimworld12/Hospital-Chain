@@ -13,12 +13,18 @@ export function navigate(to, { replace = false } = {}) {
   window.dispatchEvent(new Event(CHANGE));
 }
 
+// A child's effects run before its parent's, so a <Redirect> below can navigate before this listener is added:
+// read the location again once subscribed, or that change is missed and the page stays blank.
 export function useLocation() {
   const [location, setLocation] = useState(current);
   useEffect(() => {
-    const on = () => setLocation(current());
+    const on = () => setLocation((was) => {
+      const now = current();
+      return now.pathname === was.pathname && now.search === was.search && now.hash === was.hash ? was : now;
+    });
     window.addEventListener("popstate", on);
     window.addEventListener(CHANGE, on);
+    on();
     return () => {
       window.removeEventListener("popstate", on);
       window.removeEventListener(CHANGE, on);

@@ -128,6 +128,11 @@ test("the shipped recording is a real run: a fourth hospital joins, and the chai
   assert.ok(rec.updates.length > 0);
   assert.ok(last.model?.available, "the finished run's consensus model card");
   for (const { snapshot } of frames) {
+    // the hub sees only the final model: no frame shows a hospital's weights mid-run, nor any per-hospital vector
+    if (snapshot.model) {
+      assert.ok(snapshot.model.final === true || snapshot.model.weights == null, `weights on a non-final card at ${snapshot.model.round}`);
+      assert.ok((snapshot.model.per_hospital || []).every((h) => !Object.values(h).some(Array.isArray)));
+    }
     assert.ok(snapshot.nodes.every((n) => !("url" in n)));
     assert.ok(snapshot.proofs.every((p) => !p.message?.host));
     assert.deepEqual(snapshot, publicSnapshot(snapshot), "every frame is exactly its own public form");
@@ -138,4 +143,18 @@ test("the shipped recording is a real run: a fourth hospital joins, and the chai
     /token|secret|password/i, /"host"/, /hostname/, /@/]) {
     assert.ok(!pattern.test(text), String(pattern));
   }
+});
+
+test("a model card's weights go public only when it is final: never a hospital's model mid-run", () => {
+  const card = (extra) => ({ generated_at: "x", model: { available: true, run_id: "r", run_state: "running", round: 17,
+    features: ["age", "intercept"], weights: [0.77, -1], final: false, all_done: false,
+    per_hospital: [{ node_id: "a", round: 17, weights: [0.77, -1], held_out: { auc: 0.8, theta: [1, 2] } }], ...extra } });
+  const mid = publicSnapshot(card({})).model;
+  assert.equal(mid.weights, null, "a running card loses its weights");
+  assert.ok(!("weights" in mid.per_hospital[0]) && !("theta" in mid.per_hospital[0].held_out));
+  assert.equal(publicSnapshot(card({ final: "yes" })).model.weights, null, "only final === true counts");
+  assert.equal(publicSnapshot(card({ run_state: "completed", all_done: true })).model.weights, null, "completed is not final");
+  const fin = publicSnapshot(card({ run_state: "completed", all_done: true, final: true })).model;
+  assert.deepEqual(fin.weights, [0.77, -1], "the agreed model, after every hospital finished at consensus");
+  assert.deepEqual(publicSnapshot(publicSnapshot(card({}))), publicSnapshot(card({})), "its own public form");
 });

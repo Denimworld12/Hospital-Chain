@@ -704,8 +704,8 @@ describe("the gallery", () => {
   });
 
   test("is not part of the app: no route reaches it and the build has only the app's entry", () => {
-    assert.deepEqual(routes.resolve("/gallery"), { redirect: "/" });
-    assert.deepEqual(routes.resolve("/gallery.html"), { redirect: "/" });
+    assert.deepEqual(routes.resolve("/gallery"), { kind: "not-found", path: "/gallery" });
+    assert.deepEqual(routes.resolve("/gallery.html"), { kind: "not-found", path: "/gallery.html" });
     assert.ok(routes.APP_ROUTES.every((r) => !/gallery/.test(r.path)));
     assert.equal(server.config.build.rollupOptions.input, undefined, "vite builds index.html only");
   });

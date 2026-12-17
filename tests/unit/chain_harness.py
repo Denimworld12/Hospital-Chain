@@ -46,6 +46,11 @@ class RecordingDatabase(NullDatabase):
         self.audits: list[dict] = []
         self.metrics: list[dict] = []
         self.sent: list[dict] = []
+        self.writes: list[tuple] = []  # every other write, as the SQL parameters it would send to the hub
+
+    def _run(self, sql, params, fetch):
+        self.writes.append((sql, params))
+        return None
 
     def audit(self, **kw):
         self.audits.append(kw)

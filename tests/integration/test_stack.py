@@ -237,7 +237,8 @@ def test_dashboard_renders():
     assert '<div id="root">' in html
     # path routing: the public pages and every dashboard page under /app load the same UI, no session needed
     # (it is the UI's data, /api and /ws, that needs one: test_the_dashboard_needs_the_admins_login)
-    for page in ["/how-it-works", "/join", "/signin", "/demo", "/demo/training", "/app", "/app/topology", "/app/nodes", "/app/join-codes"]:
+    for page in ["/how-it-works", "/join", "/signin", "/demo", "/demo/training", "/app", "/app/topology", "/app/nodes", "/app/join-codes",
+                 "/app/network", "/app/runs", "/app/security", "/app/settings"]:
         assert get(f"{DASHBOARD}{page}").text == html, page
     for asset in [p.split('"')[0] for p in html.split('src="')[1:]] + [p.split('"')[0] for p in html.split('href="')[1:]]:
         if asset.startswith("/assets/"):
@@ -401,10 +402,11 @@ def test_training_run_completes_and_is_audited():
     detected = db_rows("SELECT count(*) FROM audit_logs WHERE run_id = %s AND event = 'consensus_detected'", (run_id,))
     assert detected[0][0] >= 1
     assert db_rows("SELECT count(*) FROM metrics WHERE run_id = %s AND residuals IS NULL", (run_id,))[0][0] == 0
-    # the model they trained together: every hospital serves it at GET /model, the dashboard's card averages them
+    # the model they trained together: after consensus the card shows one hospital's copy of the agreed model
     card = dash().get("/api/model").json()
     assert card["available"] and card["run_id"] == run_id and card["hospitals"] == len(chain), card
-    assert card["max_distance"] < 1e-2 and card["held_out"]["auc"] > 0.5 and len(card["weights"]) == D
+    assert card["final"] and card["final_from"]["node_id"] in chain and len(card["weights"]) == D, card
+    assert card["max_residual"] < 1e-2 and card["held_out"]["auc"] > 0.5
     assert httpx.get(f"{node_url(chain[0])}/model", timeout=10, verify=CA).status_code == 401
 
 

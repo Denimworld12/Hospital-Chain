@@ -27,7 +27,7 @@ export const NAV = [
 
 export const STEPS = [
   { title: "Train at home", body: "Each hospital trains the model on its own patients, on its own computer." },
-  { title: "Share updates, not records", body: "Training never sends a patient row anywhere: signed, compressed model updates go only to the hospital's neighbours in the chain. The organiser's hub also gets training numbers (loss, accuracy, row counts) and, when it asks, model weights, never rows." },
+  { title: "Share updates, not records", body: "Training never sends a patient row anywhere: signed, compressed model updates go only to the hospital's neighbours in the chain. The organiser's hub also gets training numbers (loss, accuracy, row counts) and, once a run has finished, the agreed model's weights, never rows and never a hospital's model mid-run." },
   { title: "Agree on one model", body: "Step by step the chain reaches one shared model that every hospital holds." },
   { title: "Join or leave any time", body: "A hospital can join with a one-time code from its organiser and can leave whenever it wants, even mid-run." },
 ];

@@ -13,8 +13,10 @@ Endpoints
                           before it is buffered (400))
     GET  /snapshot        ADMM engines: my full theta_hat for a restarted/drifted/new neighbour
     GET  /metrics         this node's per-round metrics for the current/last run
-    GET  /model           this node's model now (at consensus, the chain's consensus model): its weights,
-                          the run and round they come from, and its score on its own held-out patients
+    GET  /model           this node's model status: run, round, residual, convergence and its score on its
+                          own held-out patients (numbers only); with ?weights=true, the weights themselves,
+                          and only once a run has finished at consensus and the organiser released it
+    POST /model/release   the organiser's end-of-run signal for one run (control token; see is_final)
     GET  /membership      my current (and scheduled) membership documents, as the directory signed them
     POST /membership      take a directory-signed membership document (from the directory or a peer)
     POST /membership/rejoin
@@ -45,7 +47,7 @@ Who may call what
                   limit until k-of-n run control: a current or scheduled neighbour presenting its own
                   pinned certificate can still call /round/stop, /pause and /resume on this node, which
                   floods them on.
-    /assess*, GET /model
+    /assess*, GET /model, POST /model/release
                   the dashboard, with this node's control token (without TLS: also the shared secret)
     /membership/leave
                   only this node itself: a loopback call that presents this node's own certificate
@@ -97,6 +99,10 @@ class StartRequest(BaseModel):
     # a start the organiser forced past stale chain members (the dashboard's "Start anyway"): who, and which
     forced_by: str | None = Field(default=None, max_length=200)
     forced_past: list[dict] | None = Field(default=None, max_length=500)
+
+
+class ReleaseRequest(BaseModel):
+    run_id: str = Field(min_length=1, max_length=128)
 
 
 class RejoinRequest(BaseModel):
@@ -514,6 +520,9 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                 "stop_at": r.stop_at,
                 "converged_round": r.converged_round} if cfg.is_admm else {}),
             "neighbours": [{"id": n.id, "url": n.url, "last_send": r.neighbour_status.get(n.id)} for n in r.neighbours],
+            # 2: GET /model carries no weights unless ?weights=true after a released run at consensus (older nodes
+            # send their weights on every GET /model, so the dashboard reads only /status from them)
+            "model_api": 2,
             "run_id": r.run_id,
             "run_state": r.state,
             "current_round": r.current_round,
@@ -547,13 +556,38 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                 auc = float(roc_auc_score(y, z))
         return {"loss": ev.loss, "accuracy": ev.accuracy, "auc": auc, "n_test": ev.n_test}
 
+    def at_consensus(r) -> bool:
+        """This node's own run state says the run is over and agreed: completed, and (ADMM engines) consensus
+        detected by this node itself. A stop a neighbour relayed is not enough (it never sets converged_round), and
+        a run stopped, or ended at the round limit, agreed on nothing. The gossip baseline has no consensus test,
+        so its completed run counts. Known limit (README "Forged residuals"): a hospital whose every neighbour
+        forges residuals can still be made to detect consensus early, which is why this alone does not open the
+        weights (see release_model)."""
+        if r.state != "completed":
+            return False
+        return not cfg.is_admm or r.converged_round is not None
+
+    def is_final(r) -> bool:
+        """Only then may this node's weights leave it for the hub: at consensus by its own state AND released for
+        this run by the organiser (POST /model/release, with this node's control token), which the dashboard
+        sends only after every hospital on the run reports it finished at consensus on the same round. No peer
+        message can open it."""
+        return at_consensus(r) and r.run_id is not None and state.get("released_run") == r.run_id
+
     @app.get("/model", dependencies=admin_only)
-    async def model():
-        """This node's model now: the weights it trained with its neighbours, the run and round they come from,
-        and their score on its own held-out split. At consensus every hospital's weights are the same model."""
+    async def model(weights: bool = False):
+        """This node's model status: the run and round, its residual and convergence, and the score of its current
+        weights on its own held-out split (numbers only). The weights themselves are never served while a run is
+        on: `?weights=true` returns them only once is_final (409 before that), so the hub sees the final agreed
+        model and never a hospital's model in training."""
         r = runner()
-        weights = await asyncio.to_thread(engine.model_weights)
-        score = await asyncio.to_thread(held_out, weights)
+        final = is_final(r)
+        if weights and not final:
+            why = "the organiser has not released it" if at_consensus(r) else f"run {r.run_id or '(none)'} is {r.state}"
+            raise HTTPException(409, detail=f"{cfg.node_id} publishes its weights only after a run that finished at "
+                                            f"consensus and was released by the organiser ({why})")
+        theta = await asyncio.to_thread(engine.model_weights)
+        score = await asyncio.to_thread(held_out, theta)
         last = r.history[-1] if r.history else None
         linear = not cfg.is_admm or engine.spec.architecture == "linear"
         # one weight per feature only for the linear model; an MLP's weights are not per-feature
@@ -561,10 +595,24 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         return {"node_id": cfg.node_id, "display_name": cfg.display_name, "engine": engine.label,
                 "run_id": r.run_id, "run_state": r.state, "round": last.round if last else None,
                 "total_rounds": r.total_rounds, "max_residual": last.max_residual if last else None,
-                "converged_round": getattr(r, "converged_round", None),
+                "converged_round": getattr(r, "converged_round", None), "consensus": at_consensus(r), "final": final,
                 **spec, "inputs": list(FEATURE_NAMES), "features": [*FEATURE_NAMES, "intercept"] if linear else [],
-                "weights": [float(w) for w in weights],
+                **({"weights": [float(w) for w in theta]} if weights else {}),
                 "patients": trainer.n_patients, "held_out": score}
+
+    @app.post("/model/release", dependencies=admin_only)
+    async def release_model(req: ReleaseRequest, request: Request):
+        """The organiser's end-of-run signal for one run: with it, and only once this node is at consensus by its
+        own state, `GET /model?weights=true` serves the weights. Not flooded, and no peer can send it (it needs this
+        node's control token; without TLS also the shared secret)."""
+        r = runner()
+        if req.run_id != r.run_id or not at_consensus(r):
+            raise HTTPException(409, detail=f"{cfg.node_id} is not at consensus on run {req.run_id} "
+                                            f"(run {r.run_id or '(none)'} is {r.state})")
+        state["released_run"] = r.run_id
+        db.audit(node_id=cfg.node_id, event="model_released", run_id=r.run_id, round_num=r.current_round,
+                 detail={"client": request.client.host if request.client else None})
+        return {"node_id": cfg.node_id, "run_id": r.run_id, "released": True}
 
     @app.post("/round/start", dependencies=control_only)
     async def round_start(req: StartRequest):
