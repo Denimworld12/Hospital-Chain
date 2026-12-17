@@ -20,7 +20,7 @@ import { buildSnapshot, latestUpdateId, STALE_AFTER_S, updatesSince } from "./sn
 import { Auth, sameOrigin, sessionCookie } from "./auth.js";
 import { directoryAdmin } from "./admin.js";
 import { callNode } from "./control.js";
-import { consensusModel, nodeStatus } from "./model.js";
+import { CHAIN_MEMBERS_SQL, consensusModel, nodeStatus } from "./model.js";
 import { prepareStart, relayTo } from "./relay.js";
 import { send, serveStatic as serveFile } from "./static.js";
 
@@ -77,16 +77,14 @@ async function relay(action, body, user) {
   });
 }
 
-// The consensus model card (server/model.js): every alive chain member's status (GET /model on a current node,
-// only /status on an older one, which would send its weights with /model). One hospital's final model is released
-// and fetched only after every hospital on the run finished at consensus, and kept per run.
+// The consensus model card (server/model.js): every chain member's status (GET /model on a current node, only
+// /status on an older one, which would send its weights with /model). Every member counts, a quiet one too (no
+// heartbeat filter): a hospital that cannot be reached keeps the weights hidden, and the organiser takes a gone
+// hospital out of the chain to end that. One hospital's final model is released and fetched only after every
+// hospital in the chain finished the run at consensus, and kept per run.
 const finals = new Map();
 async function modelCard() {
-  const { rows } = await pool.query(
-    `SELECT node_id, url FROM nodes WHERE last_heartbeat > now() - make_interval(secs => $1) AND in_chain IS NOT FALSE
-      ORDER BY node_id`,
-    [STALE_AFTER_S],
-  );
+  const { rows } = await pool.query(CHAIN_MEMBERS_SQL);
   const fetchJson = async (node, path, init = {}) => {
     const resp = await callNode(node, path, { ...init, signal: AbortSignal.timeout(8000) });
     if (!resp.ok) throw new Error(`answered ${resp.status}`);

@@ -586,8 +586,10 @@ shows each hospital's signed proof of origin.
   patients; the card shows their patient-weighted mean) and, only once the run
   has finished at consensus, the agreed model's largest weights. During a run
   the card shows numbers only: the dashboard reads each node's `GET /model`
-  status and never a hospital's weights. Only when every hospital on the run
-  answers, reports `consensus` by its own state and stopped on the same round
+  status and never a hospital's weights. Only when every hospital in the chain
+  (a quiet one too: no heartbeat filter, so an unreachable member keeps the
+  weights hidden until it answers or the organiser takes it out) answers, is on
+  the run, reports `consensus` by its own state and stopped on the same round
   does it release and read one hospital's copy of the agreed model
   (`POST /model/release`, then `GET /model?weights=true`), keep it for that run,
   and average nothing. If some hospitals have stopped while others still train

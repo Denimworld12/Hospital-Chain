@@ -2,9 +2,9 @@
 // run is on. Each node's GET /model gives only numbers: the run and round, its residual and convergence, and the
 // score of its current weights on its own held-out patients (never the patients).
 //
-// Weights reach the hub only at the end, from one hospital: when EVERY hospital on the run answers, reports
-// `completed` at consensus by its own state, and all stopped on the same round, the card sends that hospital the
-// organiser's release (POST /model/release) and reads its agreed model (GET /model?weights=true). A lone hospital
+// Weights reach the hub only at the end, from one hospital: when EVERY hospital in the chain answers, is on the run,
+// reports `completed` at consensus by its own state, and all stopped on the same round, the card sends one hospital
+// the organiser's release (POST /model/release) and reads its agreed model (GET /model?weights=true). A lone hospital
 // that stopped early (for example one a forging neighbour talked into it) is never asked. The final model is kept
 // per run, so it is fetched once per dashboard server, and nothing is averaged.
 //
@@ -12,6 +12,11 @@
 // never calls /model on it: it reads that node's /status only (numbers, no weights).
 
 export const MODEL_API = 2;
+
+// The hospitals the all-done gate counts: every chain member, with no heartbeat filter, so a hospital that went quiet
+// counts as unreachable (weights stay hidden) instead of dropping out of the count. A hospital that left, or that the
+// organiser took out, has in_chain false.
+export const CHAIN_MEMBERS_SQL = "SELECT node_id, url FROM nodes WHERE in_chain IS NOT FALSE ORDER BY node_id";
 
 // One node's status for the card. `fetchJson(node, path)` resolves to the node's JSON answer (or throws).
 export async function nodeStatus(node, fetchJson) {
@@ -57,8 +62,11 @@ export async function consensusModel(nodes, get, getFinal, finals = new Map()) {
   // consensus round counts either (a run whose agreement came in its last rounds can end split this way)
   const ended = same.some((m) => m.run_state === "ended_without_consensus");
   const residuals = same.map((m) => m.max_residual).filter((r) => r != null);
-  // every hospital on the run finished at consensus by its own state, on the same round, and none is unaccounted for
-  const allDone = !unreachable.length && same.every((m) => m.run_state === "completed" && m.consensus === true)
+  // Every chain member (`nodes` is every hospital in the chain, a quiet one included) answered, is on this run,
+  // finished it at consensus by its own state, and all stopped on the same round. Anything else, an unreachable
+  // hospital or one on no run or another run included, keeps the weights hidden.
+  const allDone = !unreachable.length && models.every((m) => m.run_id === runId)
+    && same.every((m) => m.run_state === "completed" && m.consensus === true)
     && new Set(same.map((m) => m.round)).size === 1;
   const states = new Set(same.map((m) => m.run_state));
   const card = {
@@ -82,10 +90,9 @@ export async function consensusModel(nodes, get, getFinal, finals = new Map()) {
     older_versions: same.filter((m) => m.legacy).map((m) => m.node_id),
     unreachable,
   };
-  if (!allDone) return card;
-  let fin = finals.get(runId);
+  let fin = finals.get(runId); // released and read earlier, when every hospital was done: shown, never refetched
   const source = same.find((m) => !m.legacy);
-  if (!fin && source && getFinal) {
+  if (!fin && allDone && source && getFinal) {
     try {
       const got = await getFinal(source._node, runId);
       if (got?.run_id === runId && Array.isArray(got.weights)) {

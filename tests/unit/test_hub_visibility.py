@@ -139,3 +139,23 @@ def test_a_run_that_ended_at_the_round_limit_or_was_stopped_never_opens_the_weig
     wait_until(lambda: all(s.status()["run_state"] == "stopped" for s in nodes.values()), 30, "the stop")
     for s in nodes.values():
         assert_closed(s, second)
+
+
+def test_a_release_opens_only_its_own_run(chain):
+    """The organiser's release for one run never opens a later run's weights, even on the hospital it released."""
+    nodes = chain
+    a = nodes["hospital-a"]
+    finished = lambda: all(s.status()["run_state"] == "completed" for s in nodes.values())  # noqa: E731
+    first = a.post("/round/start", json={"rounds": 400}).json()["run_id"]
+    wait_until(finished, 120, "run 1 consensus", 0.2)
+    assert release(a, first).status_code == 200 and model(a, weights=True).status_code == 200
+
+    second = a.post("/round/start", json={"rounds": 400}).json()["run_id"]
+    assert second != first
+    wait_until(lambda: all(s.status()["run_id"] == second for s in nodes.values()) and finished(), 120,
+               "run 2 consensus", 0.2)
+    status = model(a).json()
+    assert status["consensus"] is True and status["final"] is False, status
+    assert model(a, weights=True).status_code == 409, "run 1's release must not open run 2"
+    assert release(a, first).status_code == 409, "nor can run 1's release be replayed for it"
+    assert release(a, second).status_code == 200 and model(a, weights=True).json()["run_id"] == second
