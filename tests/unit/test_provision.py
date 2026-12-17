@@ -1,6 +1,8 @@
 """scripts/provision.py: one self-contained kit per hospital plus the directory's, all on TLS."""
 
 import hashlib
+import os
+import subprocess
 import shutil
 import zipfile
 from pathlib import Path
@@ -193,13 +195,18 @@ def test_hub_kit_inside_the_repo_is_named_relative_to_it_and_never_listens_every
 
 
 def test_hub_compose_refuses_to_start_without_a_bind_address():
-    # deploy/hub.yml publishes the directory and the observer on HUB_BIND_IP: unset, it stops with a message
+    # deploy/hub.yml publishes the directory and the observer on HUB_BIND_IP: unset, compose stops with a message
     # instead of falling back to every interface
-    ports = [p for svc in yaml.safe_load((ROOT / "deploy/hub.yml").read_text())["services"].values()
-             for p in svc.get("ports", []) if "HUB_BIND_IP" in p]
-    assert len(ports) == 2
-    assert all(p.startswith("${HUB_BIND_IP:?") for p in ports), ports
-    assert not any("0.0.0.0" in p for p in ports)
+    if not shutil.which("docker") or subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+        pytest.skip("docker compose is not installed")
+    env = {**{k: v for k, v in os.environ.items() if k != "HUB_BIND_IP"}, "HUB_KIT": str(ROOT)}
+    cmd = ["docker", "compose", "--project-directory", str(ROOT), "-f", str(ROOT / "deploy/hub.yml"), "config"]
+    unset = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    assert unset.returncode != 0
+    assert "HUB_BIND_IP" in unset.stderr and "tailscale ip -4" in unset.stderr
+    given = subprocess.run(cmd, env={**env, "HUB_BIND_IP": "100.64.0.7"}, capture_output=True, text=True)
+    assert given.returncode == 0, given.stderr
+    assert "100.64.0.7" in given.stdout and "0.0.0.0" not in given.stdout
 
 
 def test_observer_address_and_token_flags(tmp_path, monkeypatch):
