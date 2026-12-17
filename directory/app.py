@@ -453,13 +453,6 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         require_own_key(request, req)
         if not req.url.startswith(("http://", "https://")):
             raise HTTPException(400, detail="url must be http(s)://")
-        removed = store.removal(req.node_id)
-        if removed:  # the organiser took it out: a restart does not undo that, and neither does the node's own rejoin
-            when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(removed["removed_at"]))
-            store.log("removed_refused", req.node_id, {"removed_at": removed["removed_at"]})
-            raise HTTPException(403, detail=f"{req.node_id} was removed from the network by "
-                                            f"{removed['removed_by'] or 'the organiser'} on {when}; it stays out until "
-                                            "the organiser re-admits it (Network tab, Re-admit): ask them to")
         if enrolled and (req.public_key, req.tls_spki_sha256) != (enrolled["signing_public_key"], enrolled["tls_pin"]):
             store.log("auth_failed", req.node_id, {"reason": "keys differ from the ones it enrolled with"})
             raise HTTPException(403, detail=f"{req.node_id} must register with the keys it enrolled with; to change "
@@ -471,10 +464,17 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         # registration, so a lost write or a reset Postgres never locks its telemetry out
         token_sha = (enrolled["observer_token_sha256"] if enrolled else
                      next((h.get("observer_token_sha256") for h in configured() if str(h["id"]) == req.node_id), None))
-        db.hospital_key(node_id=req.node_id, display_name=name or req.node_id,
-                        signing_public_key=req.public_key, tls_pin=req.tls_spki_sha256,
-                        observer_token_sha256=token_sha, enrolled=bool(enrolled))
         async with lock:
+            removed = store.removal(req.node_id)
+            if removed:  # the organiser took it out: a restart does not undo that, and neither does the node's own rejoin
+                when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(removed["removed_at"]))
+                store.log("removed_refused", req.node_id, {"removed_at": removed["removed_at"]})
+                raise HTTPException(403, detail=f"{req.node_id} was removed from the network by "
+                                                f"{removed['removed_by'] or 'the organiser'} on {when}; it stays out until "
+                                                "the organiser re-admits it (Network tab, Re-admit): ask them to")
+            db.hospital_key(node_id=req.node_id, display_name=name or req.node_id,
+                            signing_public_key=req.public_key, tls_pin=req.tls_spki_sha256,
+                            observer_token_sha256=token_sha, enrolled=bool(enrolled))
             latest = store.latest()
             chain = list(latest.chain) if latest else []
             members = dict(latest.members) if latest else {}
