@@ -139,8 +139,14 @@ class TrainingConfig:
 @dataclass(frozen=True)
 class TimingConfig:
     heartbeat_interval_s: float = 5.0
+    # how long a round waits for a neighbour's update before the run is reported as waiting for that hospital;
+    # a round never goes on without a member that is still in the chain (node/runner.py, Runner._hold)
     round_timeout_s: float = 6.0
     round_pause_s: float = 1.0
+    # total time one run may spend waiting for members that stopped answering before it ends without agreement
+    wait_limit_s: float = 7200.0
+    # while a round waits: how often an update that did not get through is sent again and a silent neighbour checked
+    wait_retry_s: float = 2.0
 
 
 GOSSIP = "gossip"

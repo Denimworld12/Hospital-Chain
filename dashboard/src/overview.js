@@ -122,6 +122,22 @@ export function offerStartAnyway(ready, serverForceable = false) {
   return !!ready.forceable || (ready.ok && serverForceable === true);
 }
 
+// "10:41": a node's wall-clock seconds as the viewer's local time
+export const clock = (epochS) => new Date(epochS * 1000).toTimeString().slice(0, 5);
+
+// R15: the run holds for a hospital that stopped answering (snapshot.run.waiting, server/snapshot.js waitingFrom).
+export function waitingAction(run) {
+  const w = run.waiting;
+  const who = w.for.map((id) => w.names?.[id] || id);
+  const one = who.length === 1;
+  const since = w.since != null ? ` since ${clock(w.since)}` : "";
+  const until = w.gives_up_at != null ? `, and ends without agreement at ${clock(w.gives_up_at)} if not` : "";
+  return { kind: "waiting", title: `Run ${run.run_id} is waiting for ${who.join(", ")}`,
+    body: `Paused at round ${w.round}${since}; nothing is lost. It continues by itself when ${one ? "it is" : "they are"} `
+      + `back${until}. To go on without ${one ? "it" : "them"}, remove ${one ? "it" : "them"} from the network, or stop the run.`,
+    to: "/app/network", cta: "See the hospitals" };
+}
+
 // The one thing to do next: { kind, title, body, to? (a page), start? (opens the Start dialog), forceable? (the
 // organiser may open the Start dialog to start anyway) }.
 export function nextAction(snapshot, connection = "live") {
@@ -130,6 +146,7 @@ export function nextAction(snapshot, connection = "live") {
   }
   const run = snapshot.run;
   const round = Math.max(0, ...onlineHospitals(snapshot).map((n) => n.current_round || 0));
+  if (run?.waiting && ACTIVE.has(run.state)) return waitingAction(run);
   if (run?.state === "running") {
     return { kind: "running", title: `Training: round ${round} of ${run.total_rounds}`,
       body: `Run ${run.run_id} is training. Watch how close the hospitals are to agreeing on Runs.`,

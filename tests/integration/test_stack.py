@@ -410,11 +410,24 @@ def test_training_run_completes_and_is_audited():
     assert httpx.get(f"{node_url(chain[0])}/model", timeout=10, verify=CA).status_code == 401
 
 
+def waiting_for(node_id: str) -> list[str]:
+    """Whom `node_id`'s run is waiting for (GET /status `waiting`), [] when it is not waiting."""
+    return (status(node_id).get("waiting") or {}).get("for") or []
+
+
+def frozen(nodes: list[str], run_id: str, seconds: float = 4) -> bool:
+    """No node in `nodes` finished a round during the next `seconds`."""
+    before = {n: rounds_done(n, run_id) for n in nodes}
+    time.sleep(seconds)
+    return all(rounds_done(n, run_id) == before[n] for n in nodes)
+
+
 @gossip_only
-def test_kill_node_turns_orange_and_survivors_keep_training():
+def test_kill_node_turns_orange_and_the_run_waits_for_it():
+    """R15: a hospital that drops mid-run turns orange and the run holds at the round boundary, naming it; it does
+    not train on without it. Here the organiser ends the wait with Stop; a restarted gossip node rejoining the run
+    at the held round is covered in tests/unit/test_run_wait.py."""
     wait_idle()
-    # long enough that the run outlasts the heartbeat-based down detection (~7s) and the survivors are
-    # still visibly training afterwards (a round takes ~0.2s with the configured round_pause_s)
     rounds = 100
     run_id = start_via_dashboard(rounds)
     kill_node = current_chain()[1]
@@ -430,18 +443,20 @@ def test_kill_node_turns_orange_and_survivors_keep_training():
         took = time.monotonic() - killed_at
         print(f"{kill_node} marked down {took:.1f}s after docker kill")
         assert took <= 10, f"{kill_node} took {took:.1f}s to turn orange"
-        at_kill = {n: rounds_done(n, run_id) for n in survivors}
 
-        assert all(at_kill[n] < rounds for n in survivors), f"run finished before the kill was detected: {at_kill}"
-        wait_until(lambda: all(rounds_done(n, run_id) == rounds for n in survivors), 150, what="survivors finish the run")
+        # the run holds: every survivor says it waits for the dropped hospital, and no round finishes any more
+        wait_until(lambda: all(waiting_for(n) == [kill_node] for n in survivors), 60, what="survivors wait for the dropped hospital")
+        assert wait_until(lambda: frozen(survivors, run_id), 30, what="survivors hold the round")
         for n in survivors:
-            assert rounds_done(n, run_id) > at_kill[n], f"{n} stopped training after the kill"
-            assert metrics(n)["run_state"] == "completed"
-        assert all(n["status"] == "alive" for n in snapshot()["nodes"] if n["node_id"] in survivors)
-        unreachable = db_rows(
-            "SELECT count(*) FROM updates_meta WHERE run_id = %s AND receiver = %s AND status = 'unreachable'", (run_id, kill_node)
-        )[0][0]
-        assert unreachable > 0
+            assert metrics(n)["run_state"] == "running" and rounds_done(n, run_id) < rounds
+        waits = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'run_waiting'", (run_id,))
+        assert {n for (n,) in waits} >= set(survivors)
+
+        # the organiser's Stop ends the wait; the run does not report success
+        assert dash().post("/api/round/stop", json={}).status_code == 200
+        wait_until(lambda: all(metrics(n)["run_state"] == "stopped" for n in survivors), 30, what="survivors stopped")
+        ended = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'run_wait_ended'", (run_id,))
+        assert {n for (n,) in ended} >= set(survivors)
     finally:
         docker("start", PREFIX + kill_node)
         wait_until(lambda: get(f"{node_url(kill_node)}/health").status_code == 200, 60, what=f"{kill_node} back up")
@@ -450,16 +465,16 @@ def test_kill_node_turns_orange_and_survivors_keep_training():
 
 
 @admm_only
-def test_kill_a_tail_mid_round_heads_continue_and_it_rejoins_from_its_checkpoint():
-    """docker kill a TAIL node mid-run; the heads keep training; on restart it reloads its checkpoint,
-    resyncs its mirrors with one GET /snapshot per neighbour, rejoins at the current round, and the
-    residuals resume falling to consensus."""
+def test_kill_a_tail_mid_round_the_run_waits_and_it_rejoins_from_its_checkpoint():
+    """docker kill a TAIL node mid-run; the heads hold the round and say whom they wait for (R15); on restart it
+    reloads its checkpoint, resyncs its mirrors with one GET /snapshot per neighbour, rejoins at the current round,
+    the run goes on by itself, and the residuals resume falling to consensus."""
     chain = current_chain()
     kill_node = chain[1]  # position 2: a TAIL
     heads = [chain[0], chain[2]]
     wait_idle()
-    # a larger round budget than the default: while the tail is down the heads run on alone (tens of
-    # rounds), and after the rejoin the chain needs roughly a fresh run's worth of rounds to agree again
+    # a larger round budget than the default: after the rejoin the chain needs roughly a fresh run's worth of
+    # rounds to agree again
     budget = 400
     run_id = start_via_dashboard(budget)
     wait_until(lambda: rounds_done(kill_node, run_id) >= 12, 90, what=f"{kill_node} past round 12 (a checkpoint exists)")
@@ -470,7 +485,8 @@ def test_kill_a_tail_mid_round_heads_continue_and_it_rejoins_from_its_checkpoint
         wait_until(lambda: next(n for n in snapshot()["nodes"] if n["node_id"] == kill_node)["status"] == "down",
                    12, interval=0.2, what=f"{kill_node} marked down")
         print(f"{kill_node} marked down {time.monotonic() - killed_at:.1f}s after docker kill; heads at {at_kill}")
-        wait_until(lambda: all(rounds_done(n, run_id) >= at_kill[n] + 5 for n in heads), 60, what="heads keep training")
+        wait_until(lambda: all(kill_node in waiting_for(n) for n in heads), 60, what="heads wait for the dropped tail")
+        assert wait_until(lambda: frozen(heads, run_id), 30, what="heads hold the round")
         for n in heads:
             assert metrics(n)["run_state"] == "running"
     finally:
@@ -493,8 +509,14 @@ def test_kill_a_tail_mid_round_heads_continue_and_it_rejoins_from_its_checkpoint
     assert all(p == 3 * D * 8 and d["reason"] == "rejoin after restart" for _, p, d in resyncs)  # byte cost audited
     served = db_rows("SELECT node_id, receiver FROM audit_logs WHERE run_id = %s AND event = 'snapshot_served'", (run_id,))
     assert {(n, r) for n, r in served} >= {(h, kill_node) for h in heads}
-    degraded = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'round_degraded'", (run_id,))
-    assert {h for (h,) in degraded} >= set(heads), "heads should log degraded rounds while the tail is down"
+    waited = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'run_waiting'", (run_id,))
+    assert {h for (h,) in waited} >= set(heads), "heads should log that the run waited while the tail was down"
+    # the heads leave the wait only once the rejoined tail's next update reaches them, a moment after its rejoin row
+    def heads_resumed():
+        rows = db_rows("SELECT DISTINCT node_id FROM audit_logs WHERE run_id = %s AND event = 'run_wait_ended'", (run_id,))
+        return {h for (h,) in rows} >= set(heads)
+
+    wait_until(heads_resumed, 60, what="heads log how long the run waited")
 
     wait_until(lambda: all(completed(n, run_id) for n in NODES), 240, what="run completes after the rejoin")
     final = {n: status(n)["current_round"] for n in NODES}

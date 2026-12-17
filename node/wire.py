@@ -33,6 +33,7 @@ H_VIEW = "X-MedChain-Residuals"  # JSON: the sender's recent per-edge residuals 
 H_STOP = "X-MedChain-Stop"  # agreed last round once consensus is detected
 H_MIRROR_SEQ = "X-MedChain-Mirror-Seq"  # /snapshot: seq of the server's mirror of the requester
 H_MODEL = "X-MedChain-Model"  # hash of the sender's model spec (node/qgadmm/model_spec.py); must equal the receiver's
+H_REFUSED = "X-MedChain-Refused"  # on a refused /update: "final" when the receiver no longer waits for that packet
 
 
 def checksum(body: bytes) -> str:

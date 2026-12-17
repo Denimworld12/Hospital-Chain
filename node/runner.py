@@ -3,12 +3,32 @@
 A run starts when any node receives POST /round/start; it floods the start to its
 neighbours (who flood onward) and then every node runs its own loop:
 
-    train locally -> POST /update to each neighbour -> wait (bounded) for the
-    neighbours' updates for this round -> apply them -> evaluate -> log
+    train locally -> POST /update to each neighbour -> wait for the neighbours'
+    updates for this round -> apply them -> evaluate -> log
 
-A neighbour that is unreachable, or not taking part in the run, is simply not
-waited for, so the surviving nodes keep training when one goes down. Only the
-engine's serialized weight arrays ever leave this process.
+A run waits for a member that stops answering (R15); it never trains on without it.
+A round ends only when every neighbour still in the chain has sent me its update for
+the round and has taken mine. When one is late by more than `round_timeout_s`, the
+run is *waiting*: the round holds, `waiting` (GET /status) names the hospital it waits
+for and since when (a silent neighbour's own /status says whom it waits for in turn,
+so every hospital names the one that actually dropped), an update that did not get
+through is sent again every `wait_retry_s`, and nothing advances. The round finishes
+by itself when that hospital answers again (or, after a restart, rejoins: an ADMM
+engine from its checkpoint at the next round, the gossip baseline with a fresh model at
+the held round). Three things end a wait otherwise, each recorded in the audit log:
+  - the directory schedules the hospital out of the chain (the organiser's Remove, or
+    its own leave): its neighbours stop waiting for it at once and go on without it
+    until the boundary that bridges them (run_wait_ended, outcome "removed");
+  - the organiser stops the run (POST /round/stop);
+  - the run has waited `wait_limit_s` in total (2 hours by default; every wait in the
+    run counts): it ends as ended_without_consensus, reason "wait limit".
+A neighbour whose own run is over at the agreed stop or the round limit is not waited
+for. One whose run ended any other way (its wait limit, a Stop, a failure) is waited
+for like a silent member: nothing a neighbour says ends my run. A resent update whose
+first answer was lost gets the same answer again (node/qgadmm/scheduler.py), and a
+refused update is dropped only when the receiver says the refusal is final, so both
+ends of a link always agree on what a round counted. Only the engine's serialized
+weight arrays ever leave this process.
 
 Membership (who my neighbours are) is a `Membership` document (node/membership.py):
 the static chain from my config, or the directory's signed documents. A new document
@@ -47,6 +67,20 @@ ACTIVE = ("running", "paused")
 # a consensus engine's run that used up its round limit before its hospitals agreed (QGADMMRunner); "completed"
 # means they did. The gossip baseline has no agreement test, so its runs end "completed".
 ENDED_WITHOUT_CONSENSUS = "ended_without_consensus"
+WAIT_LIMIT = "wait limit"  # why a run ended when it waited too long for a member (run_end.reason, /update "ended")
+# how a neighbour's copy of the run can end without my run waiting for it any more: at the agreed stop round, or at
+# the round limit, which every hospital reaches at the same round. Any other end there (its wait limit, a Stop, a
+# failure) leaves it a member my run waits for: no neighbour can end my run by what it says (review F5); my run ends
+# only at its own wait limit, or by the organiser's Stop or Remove.
+DRAINED = ("completed", ENDED_WITHOUT_CONSENSUS)
+
+
+class WaitLimitReached(Exception):
+    """The run waited `wait_limit_s` in total for members that stopped answering, or a neighbour gave up first."""
+
+    def __init__(self, detail: dict):
+        super().__init__(detail.get("why", WAIT_LIMIT))
+        self.detail = detail
 
 
 @dataclass
@@ -86,6 +120,8 @@ class Runner:
     # How far past my current round a packet may be and still be buffered, beyond the chain length: no honest
     # neighbour gets that far ahead while it still waits for me. Bounds what one neighbour can park here.
     AHEAD_ROUNDS = 32
+    WAIT_TICK = 0.5  # seconds between checks of a held round (a packet arriving wakes it at once)
+    GIVES_UP_DRIFT_S = 5.0  # a wait is reported to the hub again once its give-up time moved by more than this
 
     def __init__(self, cfg: NodeConfig, engine: Engine, db: DbWriter, client: httpx.AsyncClient, *,
                  signing_key=None, membership: Membership | None = None):
@@ -115,10 +151,24 @@ class Runner:
         self._resume.set()
         self._task: asyncio.Task | None = None
         self._finished_runs: list[str] = []
+        self._ended_as: dict[str, str] = {}  # finished run -> how it ended here (told to a neighbour still in it)
+        self._reset_wait()
         self._seen_ops: set[str] = set()
         self.log_heads: dict[int, str] = {}  # epoch -> digest of every directory-signed document I have taken
         self.equivocations: list[dict] = []  # the forks I have detected (each raised once)
         self._set_membership(membership or static_membership(cfg, self.public_key, self.tls_pin))
+
+    def _reset_wait(self) -> None:
+        """Per-run wait state (a new run, a join, a rejoin)."""
+        self._rejoined_at: dict[str, int] = {}  # gossip rejoin: neighbour -> first round I wait for its update in
+        self._reported_gives_up_at = 0.0  # the give-up time the hub last saw (in the newest run_waiting row)
+        self.waiting: dict | None = None  # the wait in progress: whom, since when, until when (GET /status)
+        self.run_end: dict | None = None  # why the run ended, when it ended at the wait limit (GET /status)
+        self._waited_s = 0.0  # seconds this run has spent waiting so far (the limit counts them all)
+        self._undelivered: dict[str, tuple[int, UpdatePackage, dict[str, str] | None]] = {}  # m -> my unsent update
+        self._delivery: dict[int, dict[str, tuple[bool, bool]]] = {}  # round -> m -> (participating, on_time)
+        self._ended_peers: dict[str, str] = {}  # neighbour -> how its own copy of this run ended
+        self._refused: set[tuple[int, str]] = set()  # (round, sender): a packet I authenticated and then refused
 
     # -- membership -----------------------------------------------------------
     @property
@@ -291,7 +341,7 @@ class Runner:
         "on_time": whether the update will be counted in its round}.
         """
         if run_id in self._finished_runs:
-            return {"participating": False, "on_time": False}
+            return {"participating": False, "on_time": False, "ended": self._ended_as.get(run_id, self.state)}
         if self._too_far_ahead(run_id, update.round):
             log.warning("dropping %s's packet for round %d of run %s: I am at round %d", update.sender,
                         update.round, run_id, self.current_round)
@@ -322,6 +372,17 @@ class Runner:
     def _on_time(self, run_id: str, update: NeighborUpdate) -> bool:
         return True
 
+    def refused(self, run_id: str, round_num: int, sender: str) -> bool:
+        """I refused `sender`'s (authenticated) packet for round_num of my run in progress: a bad packet. Returns
+        whether the refusal is final: then my answer says so (X-MedChain-Refused: final), the sender does not send
+        that round's packet again, and the round no longer waits for it: the edge is stale for that round at both
+        ends, as before R15, and the bad-packet defence never turns into a hang. Any other refusal is not final:
+        the sender sends the packet again and the round waits for it (sender and receiver always agree)."""
+        if run_id == self.run_id and self.active:
+            self._refused.add((round_num, sender))
+            return True
+        return False
+
     def seen_op(self, op_id: str) -> bool:
         if op_id in self._seen_ops:
             return True
@@ -348,6 +409,7 @@ class Runner:
         self.start_round = 1
         self.epoch_start_round = 1
         self.history = []
+        self._reset_wait()
         self.state = "running"
         self._resume.set()
         self.db.create_run(run_id, rounds, self.engine.label, initiated_by)
@@ -390,6 +452,7 @@ class Runner:
         self.run_id, self.total_rounds = doc.run_id, max(int(s.get("total_rounds") or 0) for s in peers.values())
         self.current_round, self.start_round, self.epoch_start_round = start - 1, start, start
         self.history = []
+        self._reset_wait()
         self.engine.reset()
         await self._prepare_join(peers)
         self.state = "running"
@@ -403,6 +466,62 @@ class Runner:
                     doc.chain.index(self.cfg.node_id) + 1, len(doc.chain))
         self.launch()
         return "joined"
+
+    async def rejoin(self, attempts: int = 20, delay_s: float = 1.0) -> str:
+        """After a restart (gossip baseline): rejoin the run my neighbours are still in, at the round they hold.
+
+        A neighbour in a run in progress waits for me (R15: it never trains on without a member of its chain),
+        so it holds at its current round until I send that round's update and take its own. The gossip baseline
+        keeps no checkpoint: I rejoin with a fresh local model, which the next rounds' averaging pulls back
+        towards my neighbours'. No round is lost or run twice at my neighbours: I start at the round each holds
+        (the lowest). I never wait for a neighbour's update for a round it had already reached when I rejoined:
+        it may have sent that update to my old process, and having counted it as delivered it never sends it
+        again (waiting for it would deadlock us both until the wait limit). My own update closes that round for
+        it; if its update does arrive in time I average it in. The ADMM engines override this with their
+        checkpoint rejoin (node/qgadmm/scheduler.py)."""
+        if self.active:
+            return "busy"
+        peers: dict[str, dict] = {}
+        for _ in range(attempts):
+            for n in self.neighbours:
+                try:
+                    s = (await self.client.get(f"{n.url}/status")).json()
+                except (httpx.HTTPError, ValueError):
+                    continue
+                if (isinstance(s, dict) and s.get("run_state") in ACTIVE and s.get("run_id")
+                        and s["run_id"] not in self._finished_runs
+                        and self.cfg.node_id in (s.get("chain") or [])):
+                    peers[n.id] = s
+            if peers or self.active:
+                break
+            await asyncio.sleep(delay_s)
+        if self.active:
+            return "busy"
+        if not peers:
+            return "run-over"
+        run_id = sorted(peers.values(), key=lambda s: -int(s.get("current_round") or 0))[0]["run_id"]
+        peers = {m: s for m, s in peers.items() if s["run_id"] == run_id}
+        rounds = {m: max(int(s.get("current_round") or 0), 1) for m, s in peers.items()}
+        start = min(rounds.values())
+        self.run_id = run_id
+        self.total_rounds = max(int(s.get("total_rounds") or 0) for s in peers.values())
+        self.current_round, self.start_round, self.epoch_start_round = start - 1, start, start
+        self.history = []
+        self._reset_wait()
+        self._rejoined_at = {m: held + 1 for m, held in rounds.items()}  # first round I wait for each one's update
+        self.engine.reset()
+        self.state = "running"
+        self._resume.set()
+        self.db.create_run(run_id, self.total_rounds, self.engine.label, "rejoin")
+        self.db.audit(node_id=self.cfg.node_id, event="rejoined_run", run_id=run_id, round_num=start,
+                      detail={"rejoin_round": start, "neighbours": rounds, "engine": self.engine.label,
+                              "note": "restarted; the gossip baseline keeps no checkpoint, so it rejoins with a "
+                                      "fresh local model at the round its neighbours hold"})
+        self.db.heartbeat(self.cfg.node_id, run_id, self.state, self.current_round)
+        log.warning("rejoined run %s at round %d after a restart (fresh local model) [%s]", run_id, start,
+                    self.engine.label)
+        self.launch()
+        return "rejoined"
 
     async def _prepare_join(self, peers: Mapping[str, dict]) -> None:
         """Engine-specific set-up before a mid-run join's first round."""
@@ -468,9 +587,9 @@ class Runner:
 
                 local = await asyncio.to_thread(self.engine.train_round, r)
                 pkg = await asyncio.to_thread(self.engine.package_update, r)
-                sent = await asyncio.gather(*(self._send(n, pkg, run_id, r) for n in self.neighbours))
-                expected = {n.id for n, participating in sent if participating}
-                received = await self._collect(run_id, r, expected)
+                await asyncio.gather(*(self._send(n, pkg, run_id, r) for n in self.neighbours))
+                received = await self._collect(run_id, r)
+                expected = {n.id for n in self.neighbours if self._owed(n.id, r)} | set(received)
                 await asyncio.to_thread(self.engine.apply_neighbor_update, list(received.values()))
                 ev = await asyncio.to_thread(self.engine.evaluate)
 
@@ -490,6 +609,8 @@ class Runner:
             self.db.audit(node_id=self.cfg.node_id, event="run_completed", run_id=run_id, round_num=self.total_rounds,
                           detail={"engine": self.engine.label, **(asdict(self.history[-1]) if self.history else {})})
             log.info("run %s completed [%s]", run_id, self.engine.label)
+        except WaitLimitReached as exc:
+            self._gave_up(run_id, exc)
         except asyncio.CancelledError:
             self.state = "stopped"
             raise
@@ -499,9 +620,28 @@ class Runner:
             self.db.audit(node_id=self.cfg.node_id, event="run_failed", run_id=run_id, round_num=self.current_round,
                           detail={"error": str(exc)})
         finally:
-            self._finished_runs = (self._finished_runs + [run_id])[-32:]
-            self._flush_pending()
-            self.db.heartbeat(self.cfg.node_id, run_id, self.state, self.current_round)
+            self._finish(run_id)
+
+    def _finish(self, run_id: str) -> None:
+        """Whatever ended the run: close a wait still open, remember the run as over, apply held documents."""
+        if self.waiting is not None:  # stopped (or failed) while waiting
+            self._end_wait(run_id, self.current_round, f"the run {self.state} while it waited")
+        self._finished_runs = (self._finished_runs + [run_id])[-32:]
+        self._ended_as[run_id] = WAIT_LIMIT if self.run_end else self.state
+        for old in list(self._ended_as)[:-32]:
+            del self._ended_as[old]
+        self._flush_pending()
+        self.db.heartbeat(self.cfg.node_id, run_id, self.state, self.current_round)
+
+    def _gave_up(self, run_id: str, exc: WaitLimitReached) -> None:
+        """The run waited too long for a member: it ends without agreement, and says why."""
+        self.state = ENDED_WITHOUT_CONSENSUS
+        self.run_end = {"reason": WAIT_LIMIT, **exc.detail}
+        self.waiting = None
+        self.db.audit(node_id=self.cfg.node_id, event="run_ended_without_consensus", run_id=run_id,
+                      round_num=self.current_round,
+                      detail={"engine": self.engine.label, "converged": False, "ended": WAIT_LIMIT, **exc.detail})
+        log.error("run %s ended without agreement at round %d: %s", run_id, self.current_round, exc.detail["why"])
 
     def signed_headers(self, body: bytes, headers: dict[str, str], context: str = "update") -> dict[str, str]:
         if self.signing_key is not None:
@@ -514,8 +654,12 @@ class Runner:
         return n, participating
 
     async def _post_update(self, n: Neighbour, pkg: UpdatePackage, run_id: str, r: int,
-                           extra_headers: dict[str, str] | None = None) -> tuple[Neighbour, bool, bool]:
-        """POST one signed update; returns (neighbour, participating, on_time) and logs it to updates_meta."""
+                           extra_headers: dict[str, str] | None = None, *,
+                           retry: bool = False) -> tuple[Neighbour, bool, bool]:
+        """POST one signed update; returns (neighbour, participating, on_time) and logs it to updates_meta.
+
+        An update the neighbour did not take (unreachable, refused, or not in the run yet) is kept and sent again
+        while the round waits (`retry=True`: a failed retry is not logged again, only the one that gets through)."""
         headers = self.signed_headers(pkg.body, {
             wire.H_RUN: run_id,
             wire.H_ROUND: str(r),
@@ -529,6 +673,10 @@ class Runner:
         })
         headers |= {wire.H_SECRET: self.cfg.shared_secret, "Content-Type": "application/octet-stream"}
         participating = on_time = False
+        ended = None
+        final = False  # the neighbour refused this packet for good and no longer waits for it
+        before = self.neighbour_status.get(n.id)
+        error: BaseException | None = None
         try:
             resp = await self.client.post(f"{n.url}/update", content=pkg.body, headers=headers)
             if resp.status_code == 200:
@@ -536,15 +684,40 @@ class Runner:
                 answer = resp.json()
                 participating = bool(answer.get("participating"))
                 on_time = bool(answer.get("on_time", participating))
+                ended = answer.get("ended") if not participating else None
             else:
                 status = f"rejected-{resp.status_code}"
+                final = resp.headers.get(wire.H_REFUSED) == "final"
         except httpx.HTTPError as exc:
             status = "tls-key-mismatch" if pinning.is_pin_error(exc) else "unreachable"
-            if status == "unreachable":
-                log.warning("round %d: neighbour %s unreachable (%s)", r, n.id, type(exc).__name__)
-            else:
-                self.tls_refused(n.id, exc, run_id, r)
+            error = exc
+        # a retry of the same failure is not logged again: only a change, and the attempt that gets through
+        quiet = retry and not participating and status == before
+        if not quiet and status == "unreachable":
+            log.warning("round %d: neighbour %s unreachable (%s)", r, n.id, type(error).__name__)
+        elif not quiet and status == "tls-key-mismatch":
+            self.tls_refused(n.id, error, run_id, r)
+        if run_id == self.run_id:
+            self._delivery.setdefault(r, {})[n.id] = (participating, on_time)
+            if participating:
+                self._undelivered.pop(n.id, None)
+                self._ended_peers.pop(n.id, None)  # in the run again (rejoined from its checkpoint)
+            elif isinstance(ended, str) and ended in DRAINED:
+                self._ended_peers[n.id] = ended  # its copy of this run is over: nothing to send it any more
+                self._undelivered.pop(n.id, None)
+            elif isinstance(ended, str) and ended:  # ended there some other way: still owed, named for the display
+                self._ended_peers[n.id] = ended
+                self._undelivered[n.id] = (r, pkg, extra_headers)
+            elif final:
+                # refused for good, and the neighbour said so: it no longer waits for this packet, so I drop it too.
+                # It counts as not taken on time (no dual step on this edge for round r, at both ends)
+                self._undelivered.pop(n.id, None)
+            else:  # unreachable, a server error, its TLS key changed, not in the run (yet), or a refusal it did not
+                # make final (it still waits for the packet): sent again while the round waits, so both ends agree
+                self._undelivered[n.id] = (r, pkg, extra_headers)
         self.neighbour_status[n.id] = status
+        if quiet:
+            return n, participating, on_time
         self.db.update_sent(run_id=run_id, round_num=r, sender=self.cfg.node_id, receiver=n.id,
                             payload_bytes=pkg.payload_bytes if status == "delivered" else 0,
                             full_precision_bytes=pkg.full_precision_bytes, bits=pkg.bits, dtype=pkg.dtype,
@@ -560,26 +733,226 @@ class Runner:
         self.db.audit(node_id=self.cfg.node_id, event="tls_pin_mismatch", run_id=run_id, round_num=r,
                       sender=self.cfg.node_id, receiver=peer, detail={"reason": str(exc)})
 
-    async def _collect(self, run_id: str, r: int, expected: set[str]) -> dict[str, NeighborUpdate]:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.cfg.timing.round_timeout_s
+    async def _collect(self, run_id: str, r: int) -> dict[str, NeighborUpdate]:
+        """Hold round r until every neighbour still owed has sent its update and taken mine; then its updates."""
+        await self._hold(run_id, r)
         neighbour_ids = {n.id for n in self.neighbours}
         async with self._cond:
-            while True:
-                got = self._inbox.get((run_id, r), {})
-                remaining = deadline - loop.time()
-                if expected <= got.keys() or remaining <= 0:
+            got = dict(self._inbox.get((run_id, r), {}))
+        return {s: u for s, u in got.items() if s in neighbour_ids}
+
+    # -- waiting for a member that stopped answering (R15) ----------------------
+    def _removal(self, m: str) -> Membership | None:
+        """A directory-signed document I hold for a coming boundary that takes m (or me) out of the chain."""
+        for d in self._pending:
+            if not d.has(m) or not d.has(self.cfg.node_id):
+                return d
+        return None
+
+    def _owed(self, m: str, r: int) -> bool:
+        """Whether round r still waits for neighbour m: always, unless the directory has scheduled it (or me) out
+        of the chain, or its own copy of the run finished at the agreed stop or the round limit (DRAINED). A copy
+        that ended there any other way (failed, its wait limit, stopped) is waited for like a silent member. Never
+        skipped because it is merely slow or silent, and never ended because of what a neighbour says."""
+        return self._ended_peers.get(m) not in DRAINED and self._removal(m) is None
+
+    def _not_owed_because(self, m: str, r: int) -> str:
+        if (r, m) in self._refused:
+            return "sent a packet for this round that I refused (update_rejected)"
+        d = self._removal(m)
+        if d is not None:
+            when = f", from round {d.effective_round}" if d.effective_round else ""
+            return f"scheduled out of the chain by the directory (epoch {d.epoch}{when}: {d.reason})"
+        if self._ended_peers.get(m) in DRAINED:
+            return f"its copy of the run is over ({self._ended_peers[m]})"
+        return "answered"
+
+    def _can_send(self, m: str) -> bool:
+        return True
+
+    def _awaits_update(self, m: str, r: int) -> bool:
+        """Whether round r still waits for m's own round-r update (an owed neighbour; ADMM: unless it is past r).
+        After a gossip rejoin, not for a round the neighbour had already reached: it may have sent that update to
+        my old process, and it never sends it again."""
+        return r >= self._rejoined_at.get(m, 0)
+
+    def _missing(self, run_id: str, r: int, recv: bool) -> dict[str, str]:
+        """Neighbours round r still waits for: m -> "update" (its update has not arrived) or "delivery" (mine has
+        not reached it)."""
+        got = self._inbox.get((run_id, r), {})
+        out = {}
+        for n in self.neighbours:
+            if not self._owed(n.id, r):
+                self._undelivered.pop(n.id, None)
+            elif n.id in self._undelivered:
+                out[n.id] = "delivery"
+            elif recv and n.id not in got and (r, n.id) not in self._refused and self._awaits_update(n.id, r):
+                out[n.id] = "update"
+        return out
+
+    async def _retry_deliveries(self, run_id: str) -> None:
+        sends = [(n, *self._undelivered[n.id]) for n in self.neighbours
+                 if n.id in self._undelivered and self._can_send(n.id)]
+        await asyncio.gather(*(self._post_update(n, pkg, run_id, rr, extra, retry=True)
+                               for n, rr, pkg, extra in sends))
+
+    async def _diagnose(self, run_id: str, missing: dict[str, str]) -> dict[str, tuple[str, list[str]]]:
+        """Why each missing neighbour is late, and whom the run really waits for: m -> (reason, [hospital ids]).
+
+        A neighbour that answers but has not sent its update is usually waiting itself: its public GET /status
+        names whom it waits for, so the whole chain names the hospital that actually dropped. That answer is a
+        hint for the display only: it never decides whether or how long a round waits."""
+        def ended_there(m: str, how: str) -> tuple[str, str, list[str]]:
+            if how == "failed":
+                return m, "its run failed there (it rejoins after a restart)", [m]
+            return m, (f"its copy of the run ended ({how}); mine ends only at my own wait limit, "
+                       "or when the organiser stops the run or removes it"), [m]
+
+        async def one(m: str, kind: str) -> tuple[str, str, list[str]]:
+            n = self.neighbour(m)
+            if kind == "delivery" and self._ended_peers.get(m) not in (None, *DRAINED):
+                return ended_there(m, self._ended_peers[m])
+            if kind == "delivery" or n is None:
+                last = self.neighbour_status.get(m) or "unreachable"
+                why = {"unreachable": "not answering", "delivered": "answering but not in this run (restarted?)",
+                       "tls-key-mismatch": "its TLS key is not the one on record (refused before sending)"}
+                return m, why.get(last, f"refusing my update ({last})"), [m]
+            try:
+                s = (await self.client.get(f"{n.url}/status")).json()
+            except httpx.HTTPError as exc:
+                if pinning.is_pin_error(exc):  # refused before anything was sent, as for an update
+                    if self.neighbour_status.get(m) != "tls-key-mismatch":
+                        self.tls_refused(m, exc, run_id, self.current_round)
+                    self.neighbour_status[m] = "tls-key-mismatch"
+                    return m, "its TLS key is not the one on record (refused before sending)", [m]
+                return m, "not answering", [m]
+            except ValueError:
+                return m, "not answering", [m]
+            if not isinstance(s, dict) or s.get("run_id") != run_id:
+                return m, "answering but not in this run (restarted?)", [m]
+            if s.get("run_state") not in ACTIVE:
+                end = s.get("run_end") if isinstance(s.get("run_end"), dict) else {}
+                how = WAIT_LIMIT if end.get("reason") == WAIT_LIMIT else str(s.get("run_state"))
+                if how in DRAINED:
+                    self._ended_peers[m] = how
+                    return m, f"its copy of the run is over ({how})", []
+                return ended_there(m, how)
+            w = s.get("waiting") if isinstance(s.get("waiting"), dict) else {}
+            named = [x for x in (w.get("for") or []) if isinstance(x, str)]
+            if self.cfg.node_id in named:  # it waits for me as I wait for it: the trouble is between us two
+                return m, "answering, but cannot reach me", [m]
+            roots = [x for x in named if self.member(x) is not None]
+            if roots:
+                return m, f"waiting for {', '.join(roots)} itself", roots
+            return m, "answering, but its update has not arrived", [m]
+
+        return {m: (why, roots) for m, why, roots in
+                await asyncio.gather(*(one(m, kind) for m, kind in missing.items()))}
+
+    async def _hold(self, run_id: str, r: int, *, recv: bool = True) -> None:
+        """Hold round r until every neighbour still owed (_owed) has taken my round-r update and, with `recv`,
+        sent me its own. Never skips one that is merely silent: after `round_timeout_s` the run is waiting
+        (self.waiting, audit run_waiting), and it goes on by itself when that hospital answers again. Time spent
+        paused by the organiser counts neither toward the timeout nor toward the wait limit."""
+        for old in [k for k in self._delivery if k < r]:
+            self._delivery.pop(old)
+        self._refused = {k for k in self._refused if k[0] >= r}
+        loop = asyncio.get_running_loop()
+        t = self.cfg.timing
+        prev = loop.time()
+        held = 0.0
+        next_check = min(t.wait_retry_s, t.round_timeout_s)
+        last: dict[str, str] = {}
+        while True:
+            async with self._cond:
+                missing = self._missing(run_id, r, recv)
+                if not missing:
                     break
                 try:
-                    await asyncio.wait_for(self._cond.wait(), remaining)
+                    await asyncio.wait_for(self._cond.wait(), self.WAIT_TICK)
                 except asyncio.TimeoutError:
-                    break
-            got = dict(self._inbox.get((run_id, r), {}))
-        missing = expected - got.keys()
-        if missing:
-            log.warning("round %d: no update from %s within %.1fs; continuing without", r, sorted(missing),
-                        self.cfg.timing.round_timeout_s)
-        return {s: u for s, u in got.items() if s in neighbour_ids}
+                    pass
+            now = loop.time()
+            if self.state != "paused":
+                held += now - prev
+                if self.waiting is not None:
+                    self._waited_s += now - prev
+            prev = now
+            if held < next_check:
+                if self.waiting is not None:
+                    self._tick_wait()
+                    if self._waited_s >= t.wait_limit_s:
+                        raise WaitLimitReached(self._limit_detail(r))
+                continue
+            next_check = held + t.wait_retry_s
+            if self._undelivered:
+                await self._retry_deliveries(run_id)
+            if held >= t.round_timeout_s:
+                async with self._cond:
+                    missing = self._missing(run_id, r, recv)
+                if missing:
+                    last = missing
+                    self._note_wait(run_id, r, await self._diagnose(run_id, missing))
+                    if self._waited_s >= t.wait_limit_s:
+                        raise WaitLimitReached(self._limit_detail(r))
+        if self.waiting is not None:
+            dropped = {m: why for m in last if (why := self._not_owed_because(m, r)) != "answered"}
+            removed = {m: why for m, why in dropped.items() if self._removal(m) is not None}
+            outcome = ("removed" if removed else "continued")
+            how = ("; ".join(f"{m} {why}" for m, why in dropped.items()) if dropped
+                   else f"{', '.join(self.waiting['for'])} answered again")
+            self._end_wait(run_id, r, how, outcome=outcome, removed=sorted(removed))
+
+    def _limit_detail(self, r: int, why: str | None = None) -> dict:
+        w = self.waiting or {}
+        return {"why": why or (f"waited {self._waited_s:.0f}s in total for {', '.join(w.get('for') or ['a member'])}"
+                               f" (wait limit {self.cfg.timing.wait_limit_s:.0f}s)"),
+                "waiting_for": w.get("for") or [], "waited_s": round(self._waited_s, 1),
+                "wait_limit_s": self.cfg.timing.wait_limit_s, "round": r}
+
+    def _tick_wait(self) -> None:
+        w = self.waiting
+        w["waited_s"] = round(self._waited_s, 1)
+        w["gives_up_at"] = round(time.time() + max(0.0, self.cfg.timing.wait_limit_s - self._waited_s), 1)
+
+    def _note_wait(self, run_id: str, r: int, why: dict[str, tuple[str, list[str]]]) -> None:
+        """Enter (or update) the waiting state: whom the run waits for, which neighbours hold it, and since when."""
+        roots = sorted({x for _, ids in why.values() for x in ids}) or sorted(why)
+        if not roots:
+            return
+        names = {m: (self.member(m).display_name if self.member(m) else None) or m for m in roots}
+        fresh = self.waiting is None
+        if fresh:
+            self.waiting = {"run_id": run_id, "since": round(time.time(), 1), "since_round": r}
+        changed = fresh or self.waiting.get("for") != roots
+        before = None if fresh else self._reported_gives_up_at
+        self.waiting.update({"round": r, "for": roots, "names": names,
+                             "neighbours": {m: reason for m, (reason, _) in sorted(why.items())},
+                             "wait_limit_s": self.cfg.timing.wait_limit_s})
+        self._tick_wait()
+        # the hub sees a wait only through these rows: report again when the give-up time moved (an organiser
+        # pause, which does not count toward the limit, pushes it later), so the hub never shows a stale one
+        moved = before is not None and abs(self.waiting["gives_up_at"] - before) > self.GIVES_UP_DRIFT_S
+        if changed or moved:
+            self._reported_gives_up_at = self.waiting["gives_up_at"]
+            detail = {k: self.waiting[k] for k in ("for", "names", "neighbours", "since", "waited_s", "wait_limit_s",
+                                                    "gives_up_at")}
+            self.db.audit(node_id=self.cfg.node_id, event="run_waiting", run_id=run_id, round_num=r, detail=detail)
+            if not changed:
+                return
+            log.warning("run %s is waiting at round %d for %s (%s); it continues by itself when %s back, and ends "
+                        "without agreement after %.0fs of waiting in total", run_id, r, ", ".join(roots),
+                        "; ".join(f"{m}: {reason}" for m, (reason, _) in sorted(why.items())),
+                        "it is" if len(roots) == 1 else "they are", self.cfg.timing.wait_limit_s)
+
+    def _end_wait(self, run_id: str, r: int, how: str, *, outcome: str = "ended", removed: list[str] = ()) -> None:
+        w, self.waiting = self.waiting, None
+        detail = {"waited_for": w.get("for"), "since": w.get("since"), "since_round": w.get("since_round"),
+                  "waited_s": round(time.time() - w["since"], 1), "total_waited_s": round(self._waited_s, 1),
+                  "outcome": outcome, "how": how, **({"removed": list(removed)} if removed else {})}
+        self.db.audit(node_id=self.cfg.node_id, event="run_wait_ended", run_id=run_id, round_num=r, detail=detail)
+        log.warning("run %s waited %.0fs at round %d for %s: %s", run_id, detail["waited_s"], r,
+                    ", ".join(w.get("for") or []), how)
 
     def _drop_inbox(self, run_id: str, r: int) -> None:
         for key in [k for k in self._inbox if k[0] != run_id or k[1] <= r]:

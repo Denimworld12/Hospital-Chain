@@ -6,7 +6,8 @@ Endpoints
     POST /round/start     start (or join) a training run; floods to neighbours
     POST /round/pause     pause at the next round boundary; floods
     POST /round/resume    resume a paused run; floods
-    POST /round/stop      end the run now (the organiser's Stop, e.g. a neighbour is gone); floods
+    POST /round/stop      end the run now (the organiser's Stop, e.g. while the run waits for a hospital
+                          that has gone); floods
     POST /update          receive a neighbour's update (the engine's packet bytes; a body longer than the
                           engine's largest packet is refused unread (413), a malformed or out-of-range one
                           before it is buffered (400))
@@ -330,7 +331,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                 unreachable = exc.unreachable
             if unreachable and r.saved and await rejoin_from_saved(r) == "accepted":
                 rejoined = True
-                if cfg.is_admm and r.in_chain:
+                if r.in_chain:
                     await r.rejoin()
             await asyncio.sleep(delay)
             delay = min(delay * 2, 15.0)
@@ -341,7 +342,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         if joined and doc.run_id and doc.effective_round and r.in_chain:
             outcome = await r.join_run(doc)
             log.info("join of run %s: %s", doc.run_id, outcome)
-        elif cfg.is_admm and r.in_chain:
+        elif r.in_chain:  # restarted mid-run: rejoin it (ADMM from its checkpoint, gossip with a fresh model)
             await r.rejoin()
 
     @asynccontextmanager
@@ -375,7 +376,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             stay_out(rec, "left before this start")
         elif cfg.directory:
             state["rejoin"] = asyncio.create_task(register_with_directory(runner, come_back=bool(rec and rec.get("rejoin"))))
-        elif cfg.is_admm:  # a checkpoint on the volume means we were killed mid-run: rejoin it
+        else:  # restarted mid-run (ADMM: a checkpoint on the volume): rejoin the run my neighbours still hold
             state["rejoin"] = asyncio.create_task(runner.rejoin())
         log.info("%s (%s) up on :%d (%s) with %d patients, neighbours=%s, engine=%s", cfg.display_name, cfg.node_id,
                  cfg.port, cfg.scheme, trainer.n_patients, nbs, engine.label)
@@ -527,6 +528,10 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             "current_round": r.current_round,
             "total_rounds": r.total_rounds,
             "uptime_s": round(time.time() - started_at, 1),
+            # R15: the run is holding for a member that stopped answering (whom, since when, when it gives up), and
+            # why a run ended when it ended at the wait limit; both None otherwise (node/runner.py, Runner._hold)
+            "waiting": r.waiting,
+            "run_end": r.run_end,
             # with a directory: registered / retrying / refused (node/registered.py reads it for the install scripts)
             "registration": state.get("registration") or {"state": "registering" if cfg.directory else "static",
                                                           "detail": None},
@@ -679,14 +684,25 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                      receiver=cfg.node_id, detail={"reason": "sender is not a current or scheduled neighbour"})
             raise HTTPException(403, detail=f"{sender} is not a neighbour of {cfg.node_id}")
         require_caller(request, sender, peer, run_id, round_num)
+
+        def bad_packet(authenticated: bool = bool(cfg.tls) or signing_key is not None) -> dict[str, str]:
+            """A packet I refuse for what it carries. When its sender's identity is established (a TLS-pinned caller,
+            or a verified signature) and the packet is for my run in progress, round round_num stops waiting for it
+            (node/runner.py Runner.refused) and my answer says the refusal is final (X-MedChain-Refused: final), so
+            its sender drops it too. Otherwise the answer says nothing and the sender sends it again: sender and
+            receiver always agree whether that round still needs the packet."""
+            if authenticated and r.refused(run_id, round_num, sender):
+                return {wire.H_REFUSED: "final"}
+            return {}
+
         dtype = h.get(wire.H_DTYPE, "float64")
         if dtype != engine.dtype:
-            raise HTTPException(400, detail=f"unsupported dtype {dtype}: {cfg.node_id} runs {engine.label}")
+            raise HTTPException(400, headers=bad_packet(bool(cfg.tls)), detail=f"unsupported dtype {dtype}: {cfg.node_id} runs {engine.label}")
         body = await read_capped(request, engine.max_update_bytes)
         if body is None:
             db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, detail={"reason": f"body larger than {engine.max_update_bytes} bytes"})
-            raise HTTPException(413, detail=f"update body is larger than {engine.max_update_bytes} bytes")
+            raise HTTPException(413, headers=bad_packet(bool(cfg.tls)), detail=f"update body is larger than {engine.max_update_bytes} bytes")
         if signing_key is not None:  # who really sent this? (a checksum alone proves nothing)
             reason = None
             if not peer.public_key:
@@ -701,7 +717,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             if reason:
                 db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                          receiver=cfg.node_id, payload_bytes=len(body), detail={"reason": reason})
-                raise HTTPException(code, detail=f"update from {sender} rejected: {reason}")
+                raise HTTPException(code, headers=bad_packet(bool(cfg.tls)), detail=f"update from {sender} rejected: {reason}")
         head = parse_log_head(h.get(wire.H_LOG_HEAD)) if directory_key is not None else None
         mine = r.log_heads.get(head[0]) if head else None
         if head and mine is not None and mine != head[1]:  # we hold different documents for one epoch: a fork
@@ -718,11 +734,11 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             reason = f"model spec {h.get(wire.H_MODEL) or '(none)'} is not {cfg.node_id}'s {engine.spec_hash}"
             db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, payload_bytes=len(body), detail={"reason": reason})
-            raise HTTPException(409, detail=f"update from {sender} rejected: {reason}")
+            raise HTTPException(409, headers=bad_packet(), detail=f"update from {sender} rejected: {reason}")
         try:
             seq = int(h[wire.H_SEQ]) if cfg.is_admm else None
         except (KeyError, ValueError):
-            raise HTTPException(400, detail="missing or invalid sequence header")
+            raise HTTPException(400, headers=bad_packet(), detail="missing or invalid sequence header")
         claimed = h.get(wire.H_CHECKSUM, "")
         actual = wire.checksum(body)
         verified = claimed == actual
@@ -730,12 +746,12 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             db.audit(node_id=cfg.node_id, event="update_received", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, payload_bytes=len(body), checksum=actual,
                      detail={"verified": False, "dtype": dtype, "engine": engine.label})
-            raise HTTPException(400, detail="checksum mismatch")
+            raise HTTPException(400, headers=bad_packet(), detail="checksum mismatch")
         problem = engine.check_update(body)  # before it is buffered: a bad packet must never reach the round loop
         if problem:
             db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, payload_bytes=len(body), checksum=actual, detail={"reason": problem})
-            raise HTTPException(400, detail=f"update from {sender} rejected: {problem}")
+            raise HTTPException(400, headers=bad_packet(), detail=f"update from {sender} rejected: {problem}")
         upd = NeighborUpdate(sender=sender, round=round_num, body=body, checksum=actual, dtype=dtype, seq=seq,
                              base=h.get(wire.H_BASE) or None, produces=h.get(wire.H_PRODUCES) or None)
         answer = await r.receive(run_id, upd, {k: h[k] for k in (wire.H_VIEW, wire.H_STOP) if h.get(k)})

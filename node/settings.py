@@ -26,6 +26,7 @@ configured from an `.env` file alone, or from its kit's YAML plus a few override
     BITS, EPSILON                Q-GADMM bits per coordinate; consensus threshold
     BLOCK_SIZE                   Q-GADMM coordinates per quantizer range (0: one range)
     ROUND_TIMEOUT_S, ROUND_PAUSE_S
+    RUN_WAIT_LIMIT_S             how long a run waits in total for members that stopped answering (7200)
     HTTP_CONNECT_TIMEOUT_S, HTTP_READ_TIMEOUT_S
     TLS_CERT, TLS_KEY, TLS_CA    this node's certificate and key, and the network CA
     SIGNING_KEY                  this node's Ed25519 update-signing key
@@ -83,6 +84,7 @@ class NodeSettings(BaseSettings):
     block_size: int | None = _env("BLOCK_SIZE")
     epsilon: float | None = _env("EPSILON")
     round_timeout_s: float | None = _env("ROUND_TIMEOUT_S")
+    run_wait_limit_s: float | None = _env("RUN_WAIT_LIMIT_S")
     round_pause_s: float | None = _env("ROUND_PAUSE_S")
     http_connect_timeout_s: float | None = _env("HTTP_CONNECT_TIMEOUT_S")
     http_read_timeout_s: float | None = _env("HTTP_READ_TIMEOUT_S")
@@ -113,7 +115,8 @@ def apply_env(raw: dict, s: NodeSettings, source: str) -> dict:
            "shared_secret": Path(s.shared_secret_file).read_text().strip() if s.shared_secret_file else s.shared_secret,
            "image_version": s.image_version, "admin_token_sha256": s.admin_token_sha256}
     raw.update({k: v for k, v in top.items() if v is not None})
-    _block(raw, "timing", {"round_timeout_s": s.round_timeout_s, "round_pause_s": s.round_pause_s})
+    _block(raw, "timing", {"round_timeout_s": s.round_timeout_s, "round_pause_s": s.round_pause_s,
+                           "wait_limit_s": s.run_wait_limit_s})
     _block(raw, "http", {"connect_timeout_s": s.http_connect_timeout_s, "read_timeout_s": s.http_read_timeout_s})
     _block(raw, "tls", {"cert": s.tls_cert, "key": s.tls_key, "ca": s.tls_ca})
     if s.directory_credential_file:  # the kit's file replaces an inline credential

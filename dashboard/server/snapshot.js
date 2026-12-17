@@ -218,6 +218,28 @@ export function missingFromRun(run, state, nodes, topology, metrics) {
     .map((n) => ({ node_id: n.node_id, display_name: n.display_name }));
 }
 
+// R15: whom a run in progress is waiting for, from each hospital's own latest wait event (node/runner.py: run_waiting
+// when its round holds for a member that stopped answering, run_wait_ended when it goes on). A hospital counts only
+// while it is alive and still in that run, so a wait it never closed (it was stopped, or gave up at the wait limit)
+// is not shown. null when no hospital is waiting. The run keeps the state "running" meanwhile: it is in progress,
+// holding at a round boundary, and goes on by itself when the member answers again.
+export function waitingFrom(rows, run, nodes) {
+  if (!run) return null;
+  const inRun = new Map(nodes.filter((n) => n.status === "alive" && n.run_id === run.run_id
+    && ["running", "paused"].includes(n.run_state)).map((n) => [n.node_id, n]));
+  const open = rows.filter((r) => r.event === "run_waiting" && inRun.has(r.node_id) && Array.isArray(r.detail?.for));
+  if (!open.length) return null;
+  const ids = [...new Set(open.flatMap((r) => r.detail.for))].sort();
+  const names = Object.fromEntries(ids.map((id) => [id, open.map((r) => r.detail.names?.[id]).find(Boolean) || id]));
+  const num = (key, pick) => {
+    const v = open.map((r) => r.detail[key]).filter((x) => typeof x === "number");
+    return v.length ? pick(...v) : null;
+  };
+  return { for: ids, names, since: num("since", Math.min), gives_up_at: num("gives_up_at", Math.min),
+    wait_limit_s: num("wait_limit_s", Math.max), round: Math.max(0, ...open.map((r) => r.round || 0)),
+    reported_by: open.map((r) => r.node_id).sort() };
+}
+
 export async function buildSnapshot(pool) {
   const nodesRes = await pool.query(
     `SELECT node_id, display_name, url, patients, neighbours, engine, run_id, run_state, current_round,
@@ -276,6 +298,17 @@ export async function buildSnapshot(pool) {
     comm = commFrom(c.rows, topology, hospitalsByRound(m.rows));
   }
 
+  let waiting = null;
+  if (run) {
+    const w = await pool.query(
+      `SELECT DISTINCT ON (node_id) node_id, event, round, detail
+         FROM audit_logs WHERE run_id = $1 AND event IN ('run_waiting', 'run_wait_ended')
+        ORDER BY node_id, id DESC`,
+      [run.run_id],
+    );
+    waiting = waitingFrom(w.rows, run, nodes);
+  }
+
   const auditRes = await pool.query(
     `SELECT id, ts, node_id, event, run_id, round, sender, receiver, payload_bytes, checksum, detail
        FROM audit_logs ORDER BY id DESC LIMIT $1`,
@@ -290,7 +323,7 @@ export async function buildSnapshot(pool) {
     heartbeat_stale_after_s: STALE_AFTER_S,
     nodes,
     topology,
-    run: run ? { ...run, state, missing: missingFromRun(run, state, nodes, topology, metrics) } : null,
+    run: run ? { ...run, state, missing: missingFromRun(run, state, nodes, topology, metrics), waiting } : null,
     metrics,
     network_loss: networkLoss,
     consensus: settleConsensus(consensus, state),

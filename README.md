@@ -772,19 +772,21 @@ three-hospital MVP.)
 
 ![Topology after docker kill hospital-b: B is down, A and C are alive (gossip-baseline MVP dashboard)](docs/screenshots/kill-topology.png)
 
-Hospitals A and C (B's neighbours, both heads) keep training. Their rounds are
-marked degraded and logged: each has only B as a neighbour, so each trains on its
-own data. The chain is split around the gap until B comes
-back. B's curve stops at the round where it died:
+Hospitals A and C (B's neighbours, both heads) **stop at the round they were in
+and wait for B**; neither trains on without it. About 6 seconds after B's update
+was due, each one's `GET /status` shows `waiting` (`for: ["hospital-b"]`, since
+when, and when the run gives up), the audit log has a `run_waiting` row, and the
+dashboard's next action reads "Run ... is waiting for Hospital B". See
+[When a hospital drops out mid-run](#when-a-hospital-drops-out-mid-run) for
+everything a run does then.
 
-![Training monitor after the kill: A and C reach later rounds, B stops and shows DOWN (gossip-baseline MVP dashboard)](docs/screenshots/kill-training-monitor.png)
-
-The audit log records the failed sends and degraded rounds:
+The audit log records the failed sends:
 
 ![Audit log after the kill: neighbour unreachable rows from hospital-a and hospital-c to hospital-b (gossip-baseline MVP dashboard)](docs/screenshots/kill-audit-log.png)
 
-(These three screenshots are from the gossip-baseline MVP, where a restarted
-node only joined the next run.)
+(These two screenshots are from the gossip-baseline MVP. Back then a restarted
+node only joined the next run, and A and C trained on without B; since R15 they
+wait.)
 
 Bring B back:
 
@@ -794,9 +796,10 @@ docker start hospital-b
 
 With the ADMM engines, B reloads its last checkpoint, resyncs its mirrors from
 its neighbours with one `GET /snapshot` each (audited as `snapshot_resync`,
-with the byte cost) and rejoins the run at the current round; the residuals
-resume falling to consensus. With `engine: gossip`, B's dot turns green again
-and it joins the next run you start.
+with the byte cost) and rejoins the run at the round after the one A and C held
+at; they go on by themselves (`run_wait_ended`), and the residuals resume falling
+to consensus. With `engine: gossip` (no checkpoint) B rejoins at the round A and
+C held, with a fresh local model, and the run goes on.
 
 ### Stop
 
@@ -823,8 +826,8 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
   [Running on separate machines](#running-on-separate-machines)).
 - **Peer-to-peer rounds**: a start request floods from the node that receives it;
   the gossip baseline's loop is `node/runner.py`, the ADMM engines' head/tail loop is
-  `node/qgadmm/scheduler.py`. Unreachable neighbours are skipped, so survivors keep
-  training.
+  `node/qgadmm/scheduler.py`. A neighbour that stops answering is waited for, never
+  skipped ([When a hospital drops out mid-run](#when-a-hospital-drops-out-mid-run)).
 - **Swappable engine** (`node/engine.py`, registry in `node/engines.py`):
   `train_round()`, `package_update()`, `apply_neighbor_update()`, `evaluate()`.
 - **Checkpoints**: the ADMM engines pickle their state every `checkpoint_every`
@@ -920,9 +923,82 @@ next starts; an enrolled one is forgotten and needs a new join code).
 commands printed for a hospital run it and then stop the node.
 
 **A crash is not a departure.** A hospital that dies without notice stays in
-the chain: its neighbours skip it and reuse its last mirror until it comes back
-and rejoins from its checkpoint (the kill-and-rejoin demo above). Only a planned
-leave rewires the chain.
+the chain, and the run waits for it (below). Only a planned leave, or the
+organiser's Remove, rewires the chain.
+
+### When a hospital drops out mid-run
+
+A run of N hospitals never silently becomes a run of N-1. If a hospital stops
+answering in the middle of a run (its computer is off or restarting, its network
+or VPN is down, its node crashed), this is exactly what happens:
+
+1. **The run pauses at the round boundary.** Every round ends only when each
+   neighbour still in the chain has sent its update for that round and has taken
+   this hospital's. A neighbour that is late is waited for, never skipped. After
+   `round_timeout_s` (6 s) without its update the run is *waiting*. Nothing trains
+   on, and the hospitals further along the chain stop too, one round later at
+   most, because they wait for their own neighbours in the same way.
+2. **Everyone can see whom it waits for, and since when.** Each waiting hospital's
+   `GET /status` has `waiting`: `for` (the hospital that dropped), `names`,
+   `since` and `since_round`, `round`, `neighbours` (why each late neighbour is
+   late), `waited_s`, `wait_limit_s` and `gives_up_at`. A neighbour that is alive
+   but itself waiting says whom it waits for, so the hospitals further along the
+   chain name the one that actually dropped, not the neighbour in between. The
+   audit log has `run_waiting`. The dashboard's run carries the same as
+   `run.waiting`, and its next action reads "Run ... is waiting for St Mary's:
+   paused at round 186 since 10:41; nothing is lost. It continues by itself when
+   it is back, and ends without agreement at 12:41 if not."
+3. **Nothing is lost.** Nobody trains on a partial round, and an update that did
+   not get through is kept and sent again every `wait_retry_s` (2 s). If the
+   update arrived but its answer was lost on the way back, the resend gets the
+   same answer as the first copy ("counted on time"), so both ends of the link
+   still take the same step. A packet the neighbour refuses for good (a bad
+   packet from a sender it has authenticated) is dropped at both ends for that
+   round, and the answer says so (`X-MedChain-Refused: final`). Any other
+   refusal leaves the neighbour still waiting for it, so it is sent again. A
+   hospital's data never leaves it in any case.
+4. **It continues by itself when the hospital is back.**
+   - If only the connection dropped, the held round finishes exactly as it would
+     have: no round is degraded, run twice or skipped, and the models end up
+     identical to those of a run that was never interrupted (tested: bit for bit).
+   - If the computer restarted, an ADMM node reloads its last checkpoint, fetches
+     its neighbours' current models (`GET /snapshot`) and rejoins at the next
+     round. The held round closes without it (one `round_degraded` row on each
+     neighbour, saying it rejoined) and is never run twice.
+   - A restarted `engine: gossip` node has no checkpoint. It rejoins at the round
+     its neighbours hold, with a fresh local model, which the next rounds'
+     averaging pulls back towards theirs (`rejoined_run`). No round is
+     degraded or run twice.
+   - Either way `run_wait_ended` records how long the run waited.
+5. **It gives up after the wait limit.** The limit is `timing: wait_limit_s` in
+   the node config (or `RUN_WAIT_LIMIT_S`), 7200 s (2 hours) by default. Every
+   wait in the run counts toward it, so a hospital that keeps dropping out cannot
+   hold a run forever. Time the organiser has the run paused does not count. At
+   the limit the run ends as **ended without agreement**, with
+   `run_end: {reason: "wait limit", waiting_for, waited_s, round}` in `/status`
+   and a `run_ended_without_consensus` audit row with `ended: "wait limit"`.
+   Each hospital ends at its own limit. Nothing a neighbour says ends another
+   hospital's run: a neighbour whose copy of the run ended (at its own limit, by
+   a Stop, or by a failure) is waited for like a silent member, and named with
+   how it ended. Every hospital keeps its data and its own progress. No agreed model comes out of
+   such a run, so the dashboard never publishes one.
+6. **While it waits, the organiser can:**
+   - **Stop the run** (the bar's Stop). It goes to every hospital directly.
+   - **Remove the hospital** on the Network tab (`POST /admin/members/{id}/remove`). The
+     directory audits `member_removed` with who did it and issues a signed chain
+     without that hospital. Its neighbours stop waiting for it as soon as they
+     hold that document, and record `run_wait_ended` with `outcome: "removed"`.
+     The run then goes on with the smaller chain: up to the scheduled boundary
+     each neighbour logs a `round_degraded` row naming the removal, and from the
+     boundary the two neighbours bridge to each other. This is always an
+     explicit, recorded act of the organiser, never automatic.
+
+A hospital's own leave (`python -m node.leave`) works the same way as Remove.
+A neighbour that has already finished the run, at the agreed stop or at the
+round limit, is not waited for. The dashboard learns of a wait from the
+`run_waiting` rows. A node writes a new one when the hospitals it waits for
+change, and when its give-up time moves by more than 5 s (an organiser pause
+moves it later), so the time the dashboard shows stays current.
 
 Where a hospital is placed affects how fast the chain agrees: a longer chain
 needs more rounds (in the committed experiments, consensus takes about 69
@@ -1196,8 +1272,11 @@ MLP.
   is `lambda += alpha*rho*(theta_hat_left - theta_hat_right)`, local, no messages.
 - `scheduler.py`: each round the heads rebuild mirrors from pending packets, take their
   primal step, quantize and `POST /update` both neighbours; each tail waits for both
-  heads (barrier; on timeout the round is marked degraded, the stale mirror is reused
-  and `round_degraded` is audited), then does the same; then every node takes its dual
+  heads (barrier; a head that stops answering holds the round, see
+  [When a hospital drops out mid-run](#when-a-hospital-drops-out-mid-run); a round is
+  degraded, with the stale mirror reused and `round_degraded` audited, only for a
+  neighbour that rejoined at a later round, was removed, or already finished the run),
+  then does the same; then every node takes its dual
   step and logs the per-edge primal residual `||theta_hat_n - theta_hat_{n+1}||_2` to
   `metrics.residuals`. An edge takes its dual step only when both directions of that
   round's exchange were on time, which each end knows from the `/update` responses, so
@@ -1405,8 +1484,8 @@ with client sampling, many aggregation strategies, privacy add-ons and support
 for any model and framework. MedChain is a prototype tested with up to five
 hospitals, on one small logistic-regression model. A chain also has weak points. A longer chain needs
 more rounds to agree. A planned departure is repaired (the neighbours bridge),
-but a hospital that crashes without notice still splits the chain in two until
-it rejoins, and its neighbours train on their own data meanwhile. Mid-run joins
+but a hospital that crashes without notice holds the whole run until it
+rejoins, the organiser removes it, or the wait limit (2 hours) ends the run. Mid-run joins
 only append at the end. The directory is a single point of failure for joins and
 leaves, though not for training.
 
@@ -2150,7 +2229,11 @@ determinism (exact float equality over 50 rounds), the boundary nodes' single
 penalty/dual term, convergence sanity (N = 5 synthetic linear regression: Q-GADMM
 b=2 within 1% of full-precision GADMM and 2% of centralized scikit-learn), and
 chains of real node apps over HTTP in one process: three nodes, including a tail
-kill and checkpoint rejoin; four and five nodes (head/tail alternation, every link
+kill and checkpoint rejoin, and a run waiting for a hospital that drops
+(`test_run_wait.py`: the pause and what `/status` shows, resuming by itself with
+nothing lost after a network cut and after a restart, giving up at the wait limit,
+the organiser's Remove letting it go on, a hospital that keeps dropping and coming
+back, and an organiser pause not counting toward the limit); four and five nodes (head/tail alternation, every link
 every round, consensus); and, through the directory over TLS with signed updates,
 a fourth hospital joining a running chain of three, a middle hospital of four
 leaving with its neighbours bridging, a crash that changes no membership, the

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { commFrom, consensusFrom, currentTopology, hospitalsByRound, missingFromRun, networkLossFrom, proofsFrom,
-  runState, settleConsensus } from "./snapshot.js";
+  runState, settleConsensus, waitingFrom } from "./snapshot.js";
 import { W, chainLinks, chainMembers, layout } from "../src/topologyLayout.js";
 
 const EPS = 1e-3;
@@ -279,4 +279,24 @@ test("a run that ended without agreement never shows Consensus reached, even if 
     { ...c, reached: false, converged_round: null, ended_without_consensus: true });
   assert.equal(settleConsensus(c, "completed"), c);
   assert.equal(settleConsensus(c, "running"), c);
+});
+
+test("R15: the run's wait comes from each hospital's own latest wait event, while it is alive and in the run", () => {
+  const run = { run_id: "run-1" };
+  const node = (id, extra = {}) => ({ node_id: id, status: "alive", run_id: "run-1", run_state: "running", ...extra });
+  const wait = (id, detail, round = 7) => ({ node_id: id, event: "run_waiting", round,
+    detail: { names: { "hospital-b": "St Mary's" }, wait_limit_s: 7200, ...detail } });
+  const rows = [wait("hospital-a", { for: ["hospital-b"], since: 100, gives_up_at: 7300 }),
+    wait("hospital-c", { for: ["hospital-b"], since: 104, gives_up_at: 7304 }, 8)];
+  const nodes = [node("hospital-a"), node("hospital-b", { status: "down" }), node("hospital-c")];
+  assert.deepEqual(waitingFrom(rows, run, nodes), { for: ["hospital-b"], names: { "hospital-b": "St Mary's" },
+    since: 100, gives_up_at: 7300, wait_limit_s: 7200, round: 8, reported_by: ["hospital-a", "hospital-c"] });
+  // a hospital whose latest event closed its wait, one that is down, out of the run or no longer in it: not waiting
+  assert.equal(waitingFrom([{ node_id: "hospital-a", event: "run_wait_ended", round: 7, detail: {} }], run, nodes), null);
+  assert.equal(waitingFrom(rows, run, nodes.map((n) => ({ ...n, status: "down" }))), null);
+  assert.equal(waitingFrom(rows, run, nodes.map((n) => ({ ...n, run_state: "ended_without_consensus" }))), null);
+  assert.equal(waitingFrom(rows, run, nodes.map((n) => ({ ...n, run_id: "run-0" }))), null);
+  assert.equal(waitingFrom(rows, null, nodes), null);
+  // paused by the organiser while waiting: still waiting
+  assert.deepEqual(waitingFrom(rows, run, nodes.map((n) => ({ ...n, run_state: "paused" })))?.for, ["hospital-b"]);
 });

@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attention, configuredEngines, nextAction, offerStartAnyway, onlineHospitals, runStateLabel,
+import { attention, clock, configuredEngines, nextAction, offerStartAnyway, onlineHospitals, runStateLabel,
   startReadiness } from "./overview.js";
 
 const node = (id, extra = {}) => ({
@@ -254,4 +254,22 @@ test("more than three hospitals waited for are counted in the title, not listed"
   const s = snap({ nodes: [node("a"), node("f"), ...gone] });
   assert.equal(nextAction(s).title, "Waiting for 4 hospitals to come back online");
   assert.match(nextAction(s).body, /^Hospital B has been offline/);
+});
+
+test("R15: a run waiting for a hospital that dropped says for whom, since when, and that it goes on by itself", () => {
+  const waiting = { for: ["st-marys"], names: { "st-marys": "St Mary's" }, since: 1797500000, gives_up_at: 1797507200,
+    round: 186, wait_limit_s: 7200, reported_by: ["hospital-a", "hospital-c"] };
+  const s = snap({ nodes: [node("a"), node("c")], run: { run_id: "r-13", state: "running", total_rounds: 400, waiting } });
+  const next = nextAction(s);
+  assert.equal(next.kind, "waiting");
+  assert.equal(next.title, "Run r-13 is waiting for St Mary's");
+  assert.equal(next.body, `Paused at round 186 since ${clock(1797500000)}; nothing is lost. It continues by itself when it `
+    + `is back, and ends without agreement at ${clock(1797507200)} if not. To go on without it, remove it from the network, `
+    + "or stop the run.");
+  assert.equal(next.to, "/app/network");
+  // a run with no open wait reads as before
+  assert.equal(nextAction(snap({ nodes: [node("a"), node("c")],
+    run: { run_id: "r-13", state: "running", total_rounds: 400, waiting: null } })).kind, "running");
+  // Start stays refused while it waits: the run is still in progress
+  assert.equal(startReadiness(s).ok, false);
 });
