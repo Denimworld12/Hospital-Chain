@@ -318,9 +318,13 @@ def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
         ```sh
         docker compose --project-directory . -f deploy/node.yml up -d     # start (or restart)
         docker compose --project-directory . -f deploy/node.yml logs -f   # watch
-        docker compose --project-directory . -f deploy/node.yml exec node python -m node.leave
+        docker compose --project-directory . -f deploy/node.yml exec node python -m node.leave   # leave (kept)
         docker compose --project-directory . -f deploy/node.yml down      # stop
         ```
+
+        After a leave, starting the node again does not put this hospital back in the network:
+        run `docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.leave --rejoin`
+        first.
         """))
     _write(out / ".env", env)
 

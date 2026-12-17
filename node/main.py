@@ -21,7 +21,8 @@ Endpoints
                           is down; accepted only for an unchanged chain epoch and its pinned TLS key
     POST /membership/leave
                           planned departure: ask the directory to take me out of the chain at the next
-                          round boundary, and tell my neighbours so they bridge to each other
+                          round boundary, and tell my neighbours so they bridge to each other. The leave
+                          is kept (node/left.py): after a restart the node does not register again
     POST /assess, /assess/pdf, /assess/ecg, /assess/ecg/pdf
                           per-patient risk assessment (node/assess/routes.py)
 
@@ -71,7 +72,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sklearn.metrics import roc_auc_score
 
-from . import discovery, pinning, proof, rejoin, security, wire
+from . import discovery, left, pinning, proof, rejoin, security, wire
 from .assess.routes import Assessor, build_router as build_assess_router
 from .config import NodeConfig, load_config
 from .db import Database, NullDatabase
@@ -271,12 +272,20 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             r.saved = []
         return attempt.outcome
 
-    async def register_with_directory(r: Runner) -> None:
+    def stay_out(rec: dict, why: str) -> None:
+        """This hospital left the network (node/left.py): it does not register, and stays idle."""
+        line = left.describe(cfg, rec)
+        state["registration"] = {"state": "left", "detail": line}
+        log.warning("%s", line)
+        db.audit(node_id=cfg.node_id, event="left_stays_out", detail={"why": why, "left_at": rec.get("left_at")})
+
+    async def register_with_directory(r: Runner, come_back: bool = False) -> None:
         """Register (retrying while the directory is unreachable), then join or rejoin the chain's run.
 
         While the directory is unreachable, a restarted node may rejoin from its saved chain if its
         neighbours vouch that the chain is unchanged; it keeps registering in the background either way.
-        A directory that answers but refuses the registration is never bypassed this way."""
+        A directory that answers but refuses the registration is never bypassed this way.
+        `come_back`: this hospital left and its operator asked to rejoin (`python -m node.leave --rejoin`)."""
         joined, doc, rejoined = False, None, False
         r.saved = rejoin.load(r.state_file, directory_key) if r.state_file and directory_key else []
         r.remember(r.saved)  # what I held before the restart: the directory must not contradict it
@@ -284,11 +293,23 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         while doc is None:
             try:
                 doc, joined, admin_sha = await discovery.register(r.client, cfg, r.public_key, trainer.n_patients,
-                                                                  r.tls_pin)
+                                                                  r.tls_pin, rejoin=come_back)
                 remember_admin(admin_sha)
                 state["registration"] = {"state": "registered", "detail": None}
+                if come_back:
+                    left.clear(cfg)
+                    db.audit(node_id=cfg.node_id, event="rejoined_network", detail={"epoch": doc.epoch})
                 break
             except discovery.DirectoryError as exc:
+                if exc.status == discovery.LEFT_STATUS:  # the directory has this hospital's leave on record
+                    rec = {"left": True, "left_at": None, "by": "directory", "detail": str(exc)}
+                    try:
+                        left.record_left(cfg, by="directory", detail=str(exc))
+                        rec = left.read(cfg) or rec
+                    except OSError as write_exc:
+                        log.warning("could not keep the leave in %s: %s", left.path(cfg), write_exc)
+                    stay_out(rec, f"the directory refused: {exc}")
+                    return
                 if pinning.is_pin_error(exc):
                     db.audit(node_id=cfg.node_id, event="tls_pin_mismatch", receiver="directory",
                              detail={"reason": str(exc.__cause__ or exc)})
@@ -340,8 +361,11 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         if cfg.observer and signing_key is not None:
             state["proof"] = asyncio.create_task(proof_loop(runner, proof.Prover(
                 cfg.node_id, signing_key, trainer.n_patients, cfg.image_version)))
-        if cfg.directory:
-            state["rejoin"] = asyncio.create_task(register_with_directory(runner))
+        rec = left.read(cfg) if cfg.directory else None
+        if rec and rec["left"]:  # this hospital left: a restart must not put it back in the chain
+            stay_out(rec, "left before this start")
+        elif cfg.directory:
+            state["rejoin"] = asyncio.create_task(register_with_directory(runner, come_back=bool(rec and rec.get("rejoin"))))
         elif cfg.is_admm:  # a checkpoint on the volume means we were killed mid-run: rejoin it
             state["rejoin"] = asyncio.create_task(runner.rejoin())
         log.info("%s (%s) up on :%d (%s) with %d patients, neighbours=%s, engine=%s", cfg.display_name, cfg.node_id,
@@ -772,10 +796,21 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         if cfg.directory is None:
             raise HTTPException(409, detail=f"{cfg.node_id} has a static chain (no directory configured)")
         r = runner()
+        rec = left.read(cfg)
+        leaving = not r.in_chain or any(not d.has(cfg.node_id) for d in r._pending)
+        if rec and rec["left"] and leaving:  # a second Leave: out already, or on its way out
+            return {"status": "already-left", "node_id": cfg.node_id, "left_at": rec.get("left_at"),
+                    "detail": left.describe(cfg, rec)}
         try:
             doc = await discovery.leave(r.client, cfg)
         except discovery.DirectoryError as exc:
             raise HTTPException(502, detail=f"directory refused or unreachable: {exc}")
+        # kept before anything else: from here on a restart must not register this hospital again
+        try:
+            left.record_left(cfg, epoch=doc.epoch, effective_round=doc.effective_round)
+        except OSError as exc:  # the directory has the leave on record too, and refuses a re-registration
+            log.error("could not keep the leave in %s: %s", left.path(cfg), exc)
+        state["registration"] = {"state": "left", "detail": left.describe(cfg, left.read(cfg) or {})}
         neighbours = list(r.neighbours)
         outcome = take_membership(doc, "directory (leave)")
         told = {}

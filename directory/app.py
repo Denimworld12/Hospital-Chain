@@ -9,7 +9,9 @@ What it does, and only this:
                      chain gets the current document back; a new one is placed in the
                      chain and every member is told.
     POST /leave      planned departure: the hospital is taken out and its two neighbours
-                     are told to bridge to each other.
+                     are told to bridge to each other. The leave is kept: a hospital that left
+                     is refused (409) when it registers again, until it registers with
+                     `rejoin: true`, which only its own operator's explicit rejoin sends.
     GET  /membership the current signed membership document.
     POST /enroll     a new hospital joins the network with a one-time join code instead of a
                      kit: it gets its certificate, pins and node id (directory/enroll.py).
@@ -22,7 +24,8 @@ What it does, and only this:
     POST /admin/members/{id}/leave
                      the organiser asks a running hospital to leave: relayed to that node's own
                      POST /membership/leave with the directory's pinned certificate (a node takes
-                     that call only from itself or from the directory).
+                     that call only from itself or from the directory). Kept like any leave: the
+                     hospital stays out until its own operator rejoins; the organiser cannot undo it.
 
 A registration's answer also carries the SHA-256 of that hospital's own control token: the
 dashboard's credential on that one node, which it then accepts on /round/*, /assess* and
@@ -67,6 +70,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from collections import Counter
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
@@ -185,6 +189,7 @@ class RegisterRequest(BaseModel):
     display_name: str | None = None
     patients: int | None = None
     tls_spki_sha256: str | None = None  # the pin of the TLS certificate this registration connects with
+    rejoin: bool = False  # a hospital that left asks to come back (its operator ran `python -m node.leave --rejoin`)
 
 
 class LeaveRequest(BaseModel):
@@ -458,6 +463,16 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             latest = store.latest()
             chain = list(latest.chain) if latest else []
             members = dict(latest.members) if latest else {}
+            gone = store.departure(req.node_id) if req.node_id not in chain else None
+            if gone and not req.rejoin:  # it chose to leave: a restart, a reboot or a re-install does not undo that
+                when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(gone["left_at"]))
+                audit("rejoin_refused", req.node_id, {"left_at": gone["left_at"], "epoch": gone["epoch"]})
+                raise HTTPException(409, detail=f"{req.node_id} left the network on {when} and is not re-admitted "
+                                                "automatically; to come back, its operator runs `python -m node.leave "
+                                                "--rejoin` in its node, then starts it again")
+            if gone:
+                store.clear_left(req.node_id)
+                audit("rejoined", req.node_id, {"left_at": gone["left_at"]})
             if req.node_id in chain:
                 if members[req.node_id] == me:  # a restart: same address, same key
                     store.log("registered", req.node_id, {"epoch": latest.epoch, "change": "none"})
@@ -503,6 +518,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         authenticate(request, req.node_id)
         async with lock:
             doc, told, bridge, at = await take_out(req.node_id, "left")
+            store.mark_left(req.node_id, doc.epoch)  # it is not re-admitted until it asks to rejoin
             store.log("left", req.node_id, {"epoch": doc.epoch, "bridge": bridge, "effective_round": at})
             return {"membership": doc.to_dict(), "told": told}
 
@@ -523,6 +539,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             forgotten = store.remove_enrolled(node_id)
             if forgotten:
                 db.hospital_forgotten(node_id=node_id)
+                store.clear_left(node_id)
             if not in_chain and not forgotten:
                 raise HTTPException(404, detail=f"{node_id} is neither in the chain nor an enrolled hospital")
             audit("member_removed", node_id, {"by": req.removed_by, "from_chain": in_chain, "forgotten": forgotten,

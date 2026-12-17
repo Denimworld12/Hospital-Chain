@@ -2,7 +2,8 @@
 
 It holds every membership document the directory has issued (the latest one is the
 current chain), a log of registrations, joins and leaves, the join codes the organiser
-created (only a hash of each), and the hospitals that enrolled with one (directory/enroll.py).
+created (only a hash of each), the hospitals that enrolled with one (directory/enroll.py), and
+the hospitals that left on their own and have not asked to rejoin (never re-admitted automatically).
 No model state, no metrics, no patient data: the directory never receives any of it.
 """
 
@@ -53,6 +54,11 @@ CREATE TABLE IF NOT EXISTS enrolled (
     data_slice            TEXT NOT NULL,
     code_id               TEXT NOT NULL,
     enrolled_at           REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS departed (
+    node_id  TEXT PRIMARY KEY,  -- a hospital that left (POST /leave); cleared when it registers with rejoin
+    left_at  REAL NOT NULL,
+    epoch    INTEGER            -- the document that took it out
 );
 """
 
@@ -147,6 +153,23 @@ class Store:
                                      "WHERE code_id = ? AND failures >= ? AND revoked_at IS NULL AND used_at IS NULL",
                                      (time.time(), code_id, MAX_FAILURES))
             return cur.rowcount == 1
+
+    # -- hospitals that left ------------------------------------------------------------------------
+    def mark_left(self, node_id: str, epoch: int | None) -> None:
+        with self._lock:
+            self._conn.execute("INSERT OR REPLACE INTO departed (node_id, left_at, epoch) VALUES (?, ?, ?)",
+                               (node_id, time.time(), epoch))
+
+    def departure(self, node_id: str) -> dict | None:
+        """When `node_id` left ({node_id, left_at, epoch}), or None if it has not (or asked to rejoin since)."""
+        with self._lock:
+            row = self._conn.execute("SELECT node_id, left_at, epoch FROM departed WHERE node_id = ?",
+                                     (node_id,)).fetchone()
+        return dict(zip(("node_id", "left_at", "epoch"), row)) if row else None
+
+    def clear_left(self, node_id: str) -> bool:
+        with self._lock:
+            return self._conn.execute("DELETE FROM departed WHERE node_id = ?", (node_id,)).rowcount == 1
 
     # -- hospitals enrolled with a join code ------------------------------------------------------
     def add_enrolled(self, row: dict) -> None:

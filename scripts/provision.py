@@ -332,8 +332,11 @@ def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: i
         ```
 
         The directory takes this hospital out at the next round boundary and its two
-        neighbours bridge to each other. Stopping without leaving counts as a crash: the
-        neighbours skip it and wait for it to come back. `data/` keeps its checkpoints.
+        neighbours bridge to each other. The leave is kept: starting the node again does not
+        put it back in the network until you run
+        `{up} run --rm node python -m node.leave --rejoin` first. Stopping without leaving
+        counts as a crash: the neighbours skip it and wait for it to come back. `data/` keeps
+        its checkpoints.
 
         ## Switching to a phone hotspot
 

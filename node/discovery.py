@@ -13,6 +13,10 @@ from .config import NodeConfig
 from .membership import Membership
 
 
+# the directory's answer to a registration from a hospital that left and has not asked to rejoin
+LEFT_STATUS = 409
+
+
 class DirectoryError(Exception):
     status: int | None = None  # the directory's HTTP answer, when it answered
 
@@ -43,17 +47,22 @@ async def _call(client: httpx.AsyncClient, method: str, url: str, **kw) -> dict:
 
 
 async def register(client: httpx.AsyncClient, cfg: NodeConfig, public_key: str | None,
-                   patients: int, tls_pin: str | None = None) -> tuple[Membership, bool, str | None]:
+                   patients: int, tls_pin: str | None = None,
+                   rejoin: bool = False) -> tuple[Membership, bool, str | None]:
     """Returns (the membership document that places me, whether this registration added me to the chain, the
     SHA-256 of this node's own control token: the dashboard's credential on this node, which it then accepts on
     /round/*, /assess* and /model; None when the hub has no admin API).
 
     `tls_pin` is my TLS certificate's key pin: the directory records it for my id (this call is authenticated
     with my kit credential, and made over a connection that presents that certificate) and publishes it in
-    the signed documents, which is how the other hospitals know which key is really me."""
+    the signed documents, which is how the other hospitals know which key is really me.
+
+    `rejoin`: this hospital left and its operator asked to come back (node/left.py). Without it the directory
+    refuses a hospital that left with 409 (LEFT_STATUS)."""
+    body = {"node_id": cfg.node_id, "url": cfg.advertise_url, "public_key": public_key,
+            "display_name": cfg.display_name, "patients": patients, "tls_spki_sha256": tls_pin}
     out = await _call(client, "POST", f"{cfg.directory.url}/register", headers=_auth(cfg),
-                      json={"node_id": cfg.node_id, "url": cfg.advertise_url, "public_key": public_key,
-                            "display_name": cfg.display_name, "patients": patients, "tls_spki_sha256": tls_pin})
+                      json={**body, **({"rejoin": True} if rejoin else {})})
     return Membership.from_dict(out["membership"]), bool(out.get("joined")), out.get("admin_token_sha256") or None
 
 

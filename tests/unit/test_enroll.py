@@ -321,6 +321,17 @@ def test_forgetting_an_abandoned_enrollment_frees_its_name(hub):
     wait_until(lambda: hub.db.events("member_removed"), 5, "the removal in the audit log")
 
 
+def test_forgetting_an_enrolled_hospital_also_drops_its_leave(hub):
+    """The directory keeps a leave until the hospital rejoins; once the organiser forgets an enrolled hospital its
+    credential is dead, so its leave record goes with it (nothing is left to rejoin)."""
+    gone = enroll.request_enrollment(hub.hub, "Hillside", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
+    hub.directory.store.mark_left(gone["node_id"], 1)
+    assert hub.directory.store.departure(gone["node_id"])
+    out = hub.admin("POST", f"/admin/members/{gone['node_id']}/remove", json={"removed_by": "admin"}).json()
+    assert out["forgotten"]
+    assert hub.directory.store.departure(gone["node_id"]) is None
+
+
 def test_removing_an_enrolled_hospital_from_a_two_hospital_chain_frees_its_name(hub, tmp_path, monkeypatch):
     """The friend's laptop dies after it joined: the organiser forgets it, and the name can be enrolled again."""
     hub.nodes.append(NodeServer(hub.cfgs["hospital-a"]).start())

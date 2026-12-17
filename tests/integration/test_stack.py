@@ -622,8 +622,13 @@ def test_a_hospital_joins_mid_run_then_a_middle_hospital_leaves_and_the_dashboar
         a, c = start_chain[0], start_chain[2]
         assert {(n, snd) for n, snd, _ in bridge} >= {(a, c), (c, a)}  # full snapshot both ways over the new link
     finally:
-        # back to the starting stack for whoever runs next: the joiner leaves, the leaver re-registers
+        # back to the starting stack for whoever runs next: the joiner leaves, the leaver re-registers. A leave is
+        # kept across restarts (node/left.py), so both ask to rejoin explicitly, as their operators would
         subprocess.run(["docker", "exec", PREFIX + JOINER, "python", "-m", "node.leave"], capture_output=True)
+        subprocess.run(["docker", "exec", PREFIX + JOINER, "python", "-m", "node.leave", "--rejoin"],
+                       capture_output=True)
         compose("--profile", "join", "stop", JOINER)
+        subprocess.run(["docker", "exec", PREFIX + leaver, "python", "-m", "node.leave", "--rejoin"],
+                       capture_output=True)
         docker("restart", PREFIX + leaver)
         wait_until(all_placed, 120, what="the original chain is back")

@@ -694,6 +694,22 @@ gap move up one position, so their head/tail roles flip, all on the same round.
 docker compose exec hospital-b python -m node.leave  # A - B - C - D  ->  A - C - D
 ```
 
+**A leave is kept.** The node writes it to its state dir (`<node id>.left.json`)
+and the directory records it too, so a restart, a reboot or an installer re-run
+does not put the hospital back: the node stays idle and says so in its logs and
+on `GET /status` (`registration.state: left`), and the directory answers `409`
+to a registration from a hospital that left, even one that lost its state dir.
+Only its own operator brings it back, with `python -m node.leave --rejoin`
+followed by a restart; that registration tells the directory it is an explicit
+rejoin. This holds for a leave the organiser asks for from the dashboard
+(`POST /admin/members/{id}/leave`) too: it goes through the hospital's own
+leave, so that hospital also stays out until its operator rejoins, and the
+organiser has no way to undo it. To take a hospital out only until it starts
+again, use **Remove** instead (a kit hospital then re-registers when its node
+next starts; an enrolled one is forgotten and needs a new join code).
+`python -m node.leave` returns once the chain no longer has the hospital, so the
+commands printed for a hospital run it and then stop the node.
+
 **A crash is not a departure.** A hospital that dies without notice stays in
 the chain: its neighbours skip it and reuse its last mirror until it comes back
 and rejoins from its checkpoint (the kill-and-rejoin demo above). Only a planned
@@ -1458,8 +1474,11 @@ docker compose --project-directory . -f deploy/node.yml exec node python -m node
 docker compose --project-directory . -f deploy/node.yml down
 ```
 
-The directory takes it out at the next boundary and its neighbours bridge. To
-stop it from ever registering again, delete its line from `hospitals.yaml`.
+The directory takes it out at the next boundary and its neighbours bridge. The
+leave is kept: starting the node again does not register it, until its operator
+runs `docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.leave --rejoin`
+and starts it. To stop it from ever registering again, even with a rejoin, delete
+its line from `hospitals.yaml`.
 
 **Changing an address without re-provisioning.** Edit `ADVERTISE_ADDR` (alias
 `MEDCHAIN_ADVERTISE_URL`), a node's own address, or `DIRECTORY_URL` (alias

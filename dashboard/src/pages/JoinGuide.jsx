@@ -81,8 +81,10 @@ export default function JoinGuide() {
               </p>
               <p>
                 At <b>Done</b> the installer prints three commands: <b>Watch it</b>, <b>Leave</b> and <b>Stop</b>.
-                Keep them. <b>Leave</b> takes your hospital out of the chain at the next round boundary, and your
-                neighbours join up behind you.
+                Keep them. <b>Leave</b> takes your hospital out of the chain at the next round boundary, your
+                neighbours join up behind you, and then it stops your hospital. Leaving is kept: a restart or
+                running the installer again does not put you back until you ask to rejoin
+                (<code>python -m node.leave --rejoin</code>).
               </p>
             </li>
           </ol>

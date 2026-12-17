@@ -77,6 +77,9 @@ def test_piped_into_bash_it_runs_to_the_end_and_prints_the_commands(tmp_path):
     assert "Done. This computer is running hospital st-marys-3f9a" in r.stdout, r.stdout + r.stderr
     for command in ("Watch it:", "Leave:", "Stop:"):
         assert command in r.stdout
+    # Leave takes the hospital out and then stops it (a leave is kept; a node left running has nothing to do)
+    leave = next(line for line in r.stdout.splitlines() if "Leave:" in line)
+    assert "exec node python -m node.leave && docker compose" in leave and leave.endswith(" down"), leave
 
 
 @pytest.mark.parametrize("minutes, says", [(240, "for 4 hours after"), (60, "for 1 hour after"),
@@ -201,3 +204,17 @@ def test_a_placed_hospital_says_done_without_reading_its_logs(tmp_path):
     assert r.returncode == 0 and "Done. This computer is running hospital st-marys-3f9a" in r.stdout
     assert "Started, but" not in r.stdout
     assert not any(" logs " in c for c in calls.splitlines())
+
+
+def test_a_hospital_that_left_is_not_put_back_by_a_re_run(tmp_path):
+    """Re-running the installer after a Leave: the node stays out (node/left.py), so no "Done", and it says how to
+    come back instead of "not registered yet"."""
+    kit = tmp_path / "MedChain"
+    (kit / "pki" / "st-marys-3f9a").mkdir(parents=True)
+    (kit / "pki" / "st-marys-3f9a" / "tls.crt").write_text("cert")
+    (kit / ".env").write_text("NODE_ID=st-marys-3f9a\nNODE_PORT=8000\n")
+    r, calls = run_installer(tmp_path, REGISTER_EXIT="4")
+    assert r.returncode == 1 and "Done" not in r.stdout, r.stdout + r.stderr
+    assert "This hospital left the network" in r.stderr and "python -m node.leave --rejoin" in r.stderr
+    assert "has been stopped" in r.stderr and "keeps trying" not in r.stdout
+    assert calls.splitlines()[-1].endswith("down"), "the node that left is stopped"
