@@ -1,0 +1,103 @@
+// node --test: what the Overview and the Start button make of a snapshot (src/overview.js): Start is disabled
+// with a reason when it could only fail, the next action follows the network's state, attention lists problems.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { attention, keyNumbers, nextAction, onlineHospitals, startReadiness } from "./overview.js";
+
+const node = (id, extra = {}) => ({
+  node_id: `hospital-${id}`, display_name: `Hospital ${id.toUpperCase()}`, status: "alive", in_chain: true,
+  current_round: 0, seconds_since_heartbeat: 1, ...extra,
+});
+
+function snap({ nodes = [], chain = nodes.map((n) => n.node_id), run = null, ...rest } = {}) {
+  return { engine: "Q-GADMM (b=2)", nodes, topology: { chain, links: [], left: [] }, run, proofs: [], network_loss: [],
+    comm: { round: 0, bytes_this_round: 0, failed_this_round: 0 }, ...rest };
+}
+
+test("a fresh network: Start is disabled, and the next action is to invite the first hospital", () => {
+  const s = snap();
+  assert.deepEqual(startReadiness(s), { ok: false, reason: "Needs 2 online hospitals (0 now)." });
+  const next = nextAction(s);
+  assert.equal(next.kind, "invite-first");
+  assert.equal(next.to, "/app/join-codes");
+  assert.deepEqual(attention(s), []);
+});
+
+test("one hospital online is not enough to start: invite one more", () => {
+  const s = snap({ nodes: [node("a")] });
+  assert.deepEqual(startReadiness(s), { ok: false, reason: "Needs 2 online hospitals (1 now)." });
+  assert.equal(nextAction(s).kind, "invite-more");
+  assert.match(nextAction(s).body, /Hospital A is online/);
+});
+
+test("only the chain's alive hospitals count as online", () => {
+  const s = snap({
+    nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 42 }), node("c", { in_chain: false })],
+    chain: ["hospital-a", "hospital-b"],
+  });
+  assert.deepEqual(onlineHospitals(s).map((n) => n.node_id), ["hospital-a"]);
+  assert.equal(startReadiness(s).ok, false);
+  const next = nextAction(s);
+  assert.equal(next.kind, "wait");
+  assert.match(next.body, /Hospital B is down/);
+  assert.deepEqual(attention(s), [{ key: "down-hospital-b", text: "Hospital B is down (no heartbeat for 42 s).", to: "/app/nodes" }]);
+});
+
+test("two online hospitals and no run: Start is ready and is the next action", () => {
+  const s = snap({ nodes: [node("a"), node("b")] });
+  assert.deepEqual(startReadiness(s), { ok: true, reason: null });
+  const next = nextAction(s);
+  assert.equal(next.kind, "start");
+  assert.equal(next.title, "Start your first training run");
+  assert.equal(next.start, true);
+  assert.equal(next.disabled, false);
+});
+
+test("without the live connection Start waits, whatever the last snapshot said", () => {
+  const s = snap({ nodes: [node("a"), node("b")] });
+  assert.equal(startReadiness(s, "reconnecting").ok, false);
+  assert.equal(startReadiness(null).ok, false);
+  assert.equal(nextAction(null).kind, "connecting");
+  assert.equal(nextAction(s, "reconnecting").disabled, true);
+});
+
+test("a running or paused run cannot be started again; the next action follows the run", () => {
+  const nodes = [node("a", { current_round: 42 }), node("b", { current_round: 41 })];
+  const running = snap({ nodes, run: { run_id: "r-7", state: "running", total_rounds: 200 } });
+  assert.equal(startReadiness(running).ok, false);
+  assert.match(startReadiness(running).reason, /r-7 is running/);
+  assert.deepEqual([nextAction(running).kind, nextAction(running).title], ["running", "Training: round 42 of 200"]);
+  const paused = snap({ nodes, run: { run_id: "r-7", state: "paused", total_rounds: 200 } });
+  assert.equal(startReadiness(paused).ok, false);
+  assert.equal(nextAction(paused).kind, "paused");
+  const done = snap({ nodes, run: { run_id: "r-7", state: "completed", total_rounds: 200, missing: [] } });
+  assert.equal(startReadiness(done).ok, true);
+  assert.equal(nextAction(done).title, "Start another training run");
+});
+
+test("attention lists a failed run, hospitals missing from it, refused proofs and lost updates", () => {
+  const s = snap({
+    nodes: [node("a"), node("b")],
+    run: { run_id: "r-8", state: "failed", total_rounds: 20, missing: [{ node_id: "hospital-c", display_name: "Hospital C" }] },
+    proofs: [{ node_id: "hospital-a", display_name: "Hospital A", status: "rejected", rejection: "unknown key" },
+      { node_id: "hospital-b", display_name: "Hospital B", status: "verified" }],
+  });
+  assert.deepEqual(attention(s).map((i) => i.key), ["run", "missing-hospital-c", "proof-hospital-a"]);
+  assert.equal(attention(s)[2].text, "Hospital A's signed status was refused: unknown key");
+  const lossy = snap({ nodes: [node("a"), node("b")], run: { run_id: "r-9", state: "running", total_rounds: 20 },
+    comm: { round: 5, bytes_this_round: 10, failed_this_round: 2 } });
+  assert.deepEqual(attention(lossy), [{ key: "failed", text: "2 updates failed to arrive in round 5.", to: "/app/communication" }]);
+});
+
+test("the key numbers: hospitals online, network loss, bytes this round, proofs verified", () => {
+  const s = snap({
+    nodes: [node("a"), node("b"), node("c", { status: "down" })],
+    network_loss: [{ round: 1, loss: 0.69 }, { round: 2, loss: 0.4812 }],
+    comm: { round: 2, bytes_this_round: 1234, failed_this_round: 0 },
+    proofs: [{ node_id: "hospital-a", status: "verified" }, { node_id: "hospital-b", status: "stale" }],
+  });
+  assert.deepEqual(Object.fromEntries(keyNumbers(s).map((k) => [k.key, k.value])),
+    { online: "2 / 3", loss: "0.481", bytes: "1,234", proofs: "1 / 2" });
+  assert.deepEqual(keyNumbers(null).map((k) => k.value), ["0 / 0", "-", "0", "0 / 0"]);
+});

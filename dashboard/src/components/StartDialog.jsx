@@ -1,0 +1,77 @@
+import { useEffect, useRef, useState } from "react";
+import { EngineChip, PillButton } from "./ui.jsx";
+import { onlineHospitals, startReadiness } from "../overview.js";
+import { control } from "../useSnapshot.js";
+
+// "Start a training run": what will run (the engine, the hospitals) before anything starts. The engine is the
+// one every hospital's config sets (`engine:` and `bits:` in config/*.yaml): a node cannot switch engines
+// mid-network, so the dialog shows the choice the network made instead of offering one it would refuse.
+export default function StartDialog({ open, snapshot, connection, onClose }) {
+  const ref = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      setMessage("");
+      dialog.showModal();
+    }
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  const ready = startReadiness(snapshot, connection);
+  const online = onlineHospitals(snapshot);
+  const engine = snapshot?.engine || "naive gossip baseline";
+
+  const start = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      // no round count: each node runs its configured training.rounds (config/*.yaml)
+      const res = await control("start");
+      if (res.ok) onClose();
+      else setMessage(res.detail || res.error || "The nodes refused the request.");
+    } catch {
+      setMessage("Could not reach the dashboard server.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    // Escape fires "cancel", which closes the dialog: keep React's state in step
+    <dialog ref={ref} className="start-dialog card" aria-labelledby="start-dialog-title" onCancel={onClose}
+      data-testid="start-dialog">
+      <h2 id="start-dialog-title" className="heading start-dialog__title">Start a training run</h2>
+      <section className="start-dialog__row">
+        <p className="eyebrow">Engine</p>
+        <EngineChip label={engine} />
+        <p className="note">
+          Every hospital trains with the engine its config sets (<code>engine:</code> and <code>bits:</code> in
+          {" "}<code>config/*.yaml</code>). To compare another, change it on every node and restart them.
+        </p>
+      </section>
+      <section className="start-dialog__row">
+        <p className="eyebrow">Hospitals ({online.length} online)</p>
+        <p className="start-dialog__who" data-testid="start-hospitals">
+          {online.length ? online.map((n) => n.display_name || n.node_id).join(" - ") : "No hospital is online."}
+        </p>
+        <p className="note">
+          Each trains on its own patients and sends compressed updates to its neighbours only. The run stops at its
+          configured round limit, or earlier once the hospitals agree (consensus).
+        </p>
+      </section>
+      {!ready.ok && <p className="start-dialog__reason" id="start-dialog-reason">{ready.reason}</p>}
+      {message && <p className="start-dialog__reason" role="status">{message}</p>}
+      <div className="start-dialog__actions">
+        <PillButton variant="secondary" onClick={onClose}>Cancel</PillButton>
+        <PillButton variant="primary" onClick={start} disabled={busy || !ready.ok}
+          aria-describedby={ready.ok ? undefined : "start-dialog-reason"} data-testid="start-confirm">
+          {busy ? "Starting..." : "Start training"}
+        </PillButton>
+      </div>
+    </dialog>
+  );
+}
