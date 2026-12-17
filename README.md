@@ -707,13 +707,15 @@ it is not once hospitals run on separate machines. So:
 - **Signed updates.** Every `/update` carries an Ed25519 signature over the
   body's SHA-256 and every `X-MedChain-*` header that steers training (run,
   round, sender, receiver, sequence, snapshot fingerprints, residual view, stop
-  proposal, epoch). The receiver checks it with the sender's public key, which
+  proposal, epoch, model spec hash). The receiver checks it with the sender's public key, which
   it learned from the directory's signed membership document. A tampered packet
   (even with a recomputed checksum), an injected header, a packet signed by
   another key, one replayed to another node, or one from a sender with no key on
   record is rejected and audited as `update_rejected` (tested). `GET /snapshot`
   responses are signed the same way, since a snapshot replaces a mirror
-  wholesale.
+  wholesale. An ADMM node also refuses an update or a snapshot whose
+  `X-MedChain-Model` hash is not its own model spec's (`409`, audited), so two
+  hospitals running different models never mix weights.
 - **Who may start, stop or take a hospital out.** No secret is shared by the
   whole network: a hospital that enrolls with a join code never receives one,
   and a kit carries none. Each endpoint checks:
@@ -777,6 +779,15 @@ The ADMM settings sit next to it: `rho` (5), `alpha` (1.0), `bits` (2),
 offset). The gossip baseline ignores them. The chain order comes from the
 directory; a node without one can instead list `chain` (the node order 1..N) and
 `neighbours` in its YAML, which is what the in-process tests do.
+
+`model:` (env `MODEL`, same value on every node) picks what the ADMM engines
+train (`node/qgadmm/model_spec.py`). `linear` is the default: the d = 16
+logistic regression every figure here uses. `mlp` is a 15 -> 32 -> 1 ReLU
+network (d = 545) that starts every hospital from the same seeded point. The
+engines see either one only as a flat `theta` (torch's `parameters_to_vector`
+order), so the quantizer, wire format and scheduler are unchanged. At b=2 one
+quantizer scale for all 545 coordinates is too coarse for the MLP; use `bits: 8`
+or `gadmm_fp` with it for now.
 
 ### How Q-GADMM runs on the chain (`node/qgadmm/`)
 
@@ -922,7 +933,7 @@ environment, which takes precedence over the YAML named by `NODE_CONFIG` (now
 optional), which takes precedence over the defaults (`node/settings.py` lists
 them all). The main ones are:
 `NODE_ID`, `BIND_HOST`, `NODE_PORT`, `ADVERTISE_ADDR`, `DIRECTORY_URL`,
-`OBSERVER_URL`, `DATA_PATH`, `ALGORITHM`, `BITS`, `EPSILON`, `ROUND_TIMEOUT_S`
+`OBSERVER_URL`, `DATA_PATH`, `ALGORITHM`, `MODEL`, `BITS`, `EPSILON`, `ROUND_TIMEOUT_S`
 and `IMAGE_VERSION`. The keys and secrets come in as `TLS_CERT`, `TLS_KEY`,
 `TLS_CA`, `SIGNING_KEY`, `DIRECTORY_CREDENTIAL_FILE`, `DIRECTORY_PUBLIC_KEY`,
 `DIRECTORY_TLS_PIN` and `OBSERVER_TOKEN` (`SHARED_SECRET` only on a chain

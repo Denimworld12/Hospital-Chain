@@ -35,13 +35,12 @@ import torch
 from .. import wire
 from ..engine import Engine, Evaluation, LocalRoundResult, NeighborUpdate, UpdatePackage
 from . import quantizer
+from .model_spec import LINEAR, LOGISTIC, ModelSpec, get_spec  # noqa: F401 - LINEAR re-exported for callers
 from .state import ChainPosition, NodeState, edge_key, load_checkpoint, save_checkpoint
 
 log = logging.getLogger("medchain.qgadmm")
 
 DTYPE = "qgadmm-packet"  # value of the X-MedChain-Dtype header for Q-GADMM / GADMM packets
-LOGISTIC = "logistic"
-LINEAR = "linear"
 
 
 def fingerprint(v: np.ndarray) -> str:
@@ -79,11 +78,13 @@ class QGADMMEngine(Engine):
         seed: int,
         batch_size: int | None = None,
         task: str = LOGISTIC,
+        model: ModelSpec | str | None = None,
     ):
+        """`model`: a ModelSpec, or a shipped spec's name (node/qgadmm/model_spec.py); default the
+        linear model for `task`. A ModelSpec brings its own task."""
         if bits != quantizer.FULL_PRECISION_BITS and bits not in quantizer.QUANTIZED_BITS:
             raise ValueError(f"Q-GADMM bits must be 1..8 (config uses 2, 4 or 8), got {bits}")
-        if task not in (LOGISTIC, LINEAR):
-            raise ValueError(f"unknown task {task!r}")
+        spec = model if isinstance(model, ModelSpec) else get_spec(model or "linear", task)
         if rho <= 0 or alpha <= 0 or local_epochs < 1 or lr <= 0:
             raise ValueError("rho, alpha, lr must be > 0 and local_epochs >= 1")
         self.name = "gadmm_fp" if bits == quantizer.FULL_PRECISION_BITS else "qgadmm"
@@ -95,7 +96,8 @@ class QGADMMEngine(Engine):
         self.local_epochs = int(local_epochs)
         self.lr = float(lr)
         self.seed = int(seed)
-        self.task = task
+        self.spec = spec
+        self.task = spec.task
         self.dtype = DTYPE
         self._X = torch.as_tensor(np.asarray(X_train, dtype=np.float64))
         self._y = torch.as_tensor(np.asarray(y_train, dtype=np.float64)).reshape(-1)
@@ -104,7 +106,9 @@ class QGADMMEngine(Engine):
         self.n_train = int(self._y.shape[0])
         self.batch_size = int(batch_size) if batch_size else self.n_train
         self.n_features = int(self._X.shape[1])
-        self.d = self.n_features + 1  # weights + bias
+        self.d = spec.n_params(self.n_features)  # the linear model: weights + bias
+        self.spec_hash = spec.hash(self.n_features)
+        self._theta0 = spec.initial_theta(self.n_features)
         self.lock = threading.RLock()
         self.reset()
 
@@ -112,23 +116,32 @@ class QGADMMEngine(Engine):
     def reset(self, run_id: str | None = None) -> None:
         with self.lock:
             self.state = NodeState.zeros(self.d, self.pos, self.seed, run_id=run_id)
+            if self._theta0.any():  # every hospital starts at the same point, so mirrors start exact too
+                self.state.theta, self.state.theta_hat = self._theta0.copy(), self._theta0.copy()
+                for m in self.state.mirrors:
+                    self.state.mirrors[m] = self._theta0.copy()
+            self.state.extra["model"] = self.spec_hash
             self._build_model()
 
     def _build_model(self) -> None:
         torch.manual_seed(self.seed)
-        self.model = torch.nn.Linear(self.n_features, 1, dtype=torch.float64)
+        self.model = self.spec.build(self.n_features)
+        self._params = list(self.model.parameters())
         self._load_theta(self.state.theta)
         self.opt = torch.optim.Adam(self.model.parameters(), lr=self.lr)
         if self.state.optimizer:
             self.opt.load_state_dict(self.state.optimizer)
 
     def _load_theta(self, theta: np.ndarray) -> None:
+        """Copy theta into the model's parameters (vector_to_parameters would alias theta's memory)."""
+        t, i = torch.as_tensor(theta), 0
         with torch.no_grad():
-            self.model.weight.copy_(torch.as_tensor(theta[:-1]).reshape(1, -1))
-            self.model.bias.copy_(torch.as_tensor(theta[-1:]))
+            for p in self._params:
+                p.copy_(t[i:i + p.numel()].reshape(p.shape))
+                i += p.numel()
 
     def _theta_tensor(self) -> torch.Tensor:
-        return torch.cat([self.model.weight.reshape(-1), self.model.bias])
+        return torch.nn.utils.parameters_to_vector(self._params)
 
     @property
     def theta(self) -> np.ndarray:
@@ -289,8 +302,7 @@ class QGADMMEngine(Engine):
     def evaluate(self) -> Evaluation:
         with self.lock:
             theta = self.state.theta
-        with np.errstate(all="ignore"):  # spurious macOS Accelerate matmul warnings (see node/trainer.py)
-            z = self.X_test @ theta[:-1] + theta[-1]
+            z = self.scores(self.X_test, theta)
         if self.task == LOGISTIC:
             p = np.clip(1.0 / (1.0 + np.exp(-np.clip(z, -30, 30))), 1e-15, 1 - 1e-15)
             y = self.y_test
@@ -302,6 +314,19 @@ class QGADMMEngine(Engine):
             var = float(np.var(self.y_test))
             acc = float(1 - np.mean(err**2) / var) if var > 0 else 0.0
         return Evaluation(loss=loss, accuracy=acc, n_test=len(self.y_test))
+
+    def scores(self, X: np.ndarray, theta: np.ndarray | None = None) -> np.ndarray:
+        """The model's raw output on rows X at theta (default: my theta): a logit, or the predicted value."""
+        theta = self.state.theta if theta is None else np.asarray(theta, dtype=np.float64)
+        X = np.asarray(X, dtype=np.float64)
+        if self.spec.architecture == "linear":
+            with np.errstate(all="ignore"):  # spurious macOS Accelerate matmul warnings (see node/trainer.py)
+                return X @ theta[:-1] + theta[-1]
+        with self.lock, torch.no_grad():
+            self._load_theta(theta)
+            out = self.model(torch.as_tensor(X)).reshape(-1).numpy().copy()
+            self._load_theta(self.state.theta)
+            return out
 
     def local_loss_mean(self, theta: np.ndarray | None = None) -> float:
         """Training objective per sample at theta (default: my current theta)."""
@@ -398,6 +423,9 @@ class QGADMMEngine(Engine):
                 return False
             if st.theta.shape != (self.d,):
                 raise ValueError(f"checkpoint has d={st.theta.shape}, model has d={self.d}")
+            if st.extra.get("model", self.spec_hash) != self.spec_hash:
+                raise ValueError(f"checkpoint was trained with model spec {st.extra['model']}, "
+                                 f"this node runs {self.spec_hash}")
             self.state = st
             self._build_model()
             return True

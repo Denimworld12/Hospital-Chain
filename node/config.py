@@ -10,7 +10,9 @@ Engines (`engine:`, exactly one of these): `gossip` (the naive baseline),
 `qgadmm` (Q-GADMM, `bits` in {2, 4, 8}) and `gadmm_fp` (full-precision
 GADMM). The ADMM engines also read `chain` (node order 1..N),
 `rho`, `alpha`, `local_epochs`, `lr`, `epsilon`, `checkpoint_every`,
-`checkpoint_dir` and `seed` (the node's RNG uses seed + its chain position).
+`checkpoint_dir` and `seed` (the node's RNG uses seed + its chain position), and
+`model` (`linear`, the default 16-parameter logistic regression, or `mlp`; see
+node/qgadmm/model_spec.py). Every hospital of one network must run the same model.
 The optional `assess` block overrides where the risk-assessment models are read from.
 
 Membership comes from one of two places:
@@ -143,6 +145,7 @@ QGADMM = "qgadmm"
 GADMM_FP = "gadmm_fp"
 ENGINE_ALIASES = {"gossip": GOSSIP, "qgadmm": QGADMM, "gadmm_fp": GADMM_FP}
 ADMM_ENGINES = (QGADMM, GADMM_FP)
+MODELS = ("linear", "mlp")  # node/qgadmm/model_spec.py ARCHITECTURES (repeated here so config needs no torch)
 
 ADVERTISE_URL_ENV = "MEDCHAIN_ADVERTISE_URL"
 DIRECTORY_URL_ENV = "MEDCHAIN_DIRECTORY_URL"
@@ -195,6 +198,7 @@ class NodeConfig:
     alpha: float = 1.0
     local_epochs: int = 50
     lr: float = 0.01
+    model: str = "linear"  # ADMM engines: the model spec's name (node/qgadmm/model_spec.py)
     epsilon: float = 1e-3
     checkpoint_every: int = 5
     checkpoint_dir: str = "/checkpoints"
@@ -260,6 +264,12 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
     if engine not in ENGINE_ALIASES:
         raise ValueError(f"{path}: unknown engine {engine!r}; use one of {sorted(ENGINE_ALIASES)}")
     engine = ENGINE_ALIASES[engine]
+    model = str(raw.get("model") or "linear")
+    if model not in MODELS:
+        raise ValueError(f"{path}: unknown model {model!r}; use one of {list(MODELS)}")
+    if model != "linear" and engine not in ADMM_ENGINES:
+        raise ValueError(f"{path}: model {model!r} needs an ADMM engine (qgadmm or gadmm_fp); gossip trains the "
+                         "linear model only")
     chain = tuple(str(c) for c in raw.get("chain") or ())
     directory = _directory(path, raw.get("directory"))
     if directory and (chain or neighbours):
@@ -311,6 +321,7 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
         alpha=float(raw.get("alpha", 1.0)),
         local_epochs=int(raw.get("local_epochs", 50)),
         lr=float(raw.get("lr", 0.01)),
+        model=model,
         epsilon=float(raw.get("epsilon", 1e-3)),
         checkpoint_every=int(raw.get("checkpoint_every", 5)),
         checkpoint_dir=str(raw.get("checkpoint_dir", "/checkpoints")),

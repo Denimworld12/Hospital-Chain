@@ -12,7 +12,10 @@ import pytest
 from chain_harness import PEER, DirectoryServer, NodeServer, directory_configs, wait_until
 from node import security, wire
 from node.membership import Membership
+from node.qgadmm.model_spec import get_spec
 from node.qgadmm.state import HEAD, TAIL
+
+LINEAR_SPEC = get_spec().hash(15)  # the model every test node runs: 15 UCI features, d = 16
 
 HOSPITALS = ["hospital-a", "hospital-b", "hospital-c", "hospital-d"]
 RHO = 5.0
@@ -248,7 +251,7 @@ def test_the_directory_going_down_does_not_stop_training(net):
 def signed_update(sender_key, sender, receiver, body, **extra):
     headers = {wire.H_RUN: "r", wire.H_ROUND: "1", wire.H_SENDER: sender, wire.H_RECEIVER: receiver,
                wire.H_EPOCH: "1", wire.H_CHECKSUM: wire.checksum(body), wire.H_DTYPE: "qgadmm-packet",
-               wire.H_SEQ: "1", wire.H_BASE: "", wire.H_PRODUCES: "", **extra}
+               wire.H_SEQ: "1", wire.H_BASE: "", wire.H_PRODUCES: "", wire.H_MODEL: LINEAR_SPEC, **extra}
     headers[wire.H_SIGNATURE] = security.sign(sender_key, body, headers, "update")
     return headers | PEER
 
@@ -290,8 +293,11 @@ def test_tampered_or_unsigned_or_unknown_updates_are_rejected(net, tmp_path):
     # a packet a really signed for c, replayed to b
     r = post(body, signed_update(a_key, "hospital-a", "hospital-c", body))
     assert r.status_code == 403
+    # correctly signed by a, but for another model: never folded into b's mirror
+    r = post(body, signed_update(a_key, "hospital-a", "hospital-b", body, **{wire.H_MODEL: get_spec("mlp").hash(15)}))
+    assert r.status_code == 409 and "model spec" in r.json()["detail"]
     reasons = [x["detail"]["reason"] for x in b.db.events("update_rejected")]
-    assert len(reasons) == 6 and any("signature" in x for x in reasons)
+    assert len(reasons) == 7 and any("signature" in x for x in reasons) and any("model spec" in x for x in reasons)
     # plain HTTP is not served at all
     with pytest.raises(httpx.HTTPError):
         httpx.get(b.url.replace("https://", "http://") + "/health", timeout=3)

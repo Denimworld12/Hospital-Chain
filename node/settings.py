@@ -21,6 +21,7 @@ configured from an `.env` file alone, or from its kit's YAML plus a few override
     DATA_SLICE                   this hospital's CSV (default DATA_PATH/<NODE_ID>.csv)
     CHECKPOINT_DIR               default DATA_PATH/checkpoints
     ALGORITHM                    engine: qgadmm | gadmm_fp | gossip
+    MODEL                        ADMM engines' model: linear (default) | mlp
     BITS, EPSILON                Q-GADMM bits per coordinate; consensus threshold
     ROUND_TIMEOUT_S, ROUND_PAUSE_S
     HTTP_CONNECT_TIMEOUT_S, HTTP_READ_TIMEOUT_S
@@ -74,6 +75,7 @@ class NodeSettings(BaseSettings):
     data_slice: str | None = _env("DATA_SLICE")
     checkpoint_dir: str | None = _env("CHECKPOINT_DIR")
     algorithm: str | None = _env("ALGORITHM")
+    model: str | None = _env("MODEL")
     bits: int | None = _env("BITS")
     epsilon: float | None = _env("EPSILON")
     round_timeout_s: float | None = _env("ROUND_TIMEOUT_S")
@@ -102,7 +104,7 @@ def apply_env(raw: dict, s: NodeSettings, source: str) -> dict:
     raw = copy.deepcopy(raw)
     top = {"node_id": s.node_id, "host": s.bind_host, "port": s.node_port, "advertise_url": s.advertise_addr,
            "data_path": s.data_path, "data_slice": s.data_slice, "checkpoint_dir": s.checkpoint_dir,
-           "engine": s.algorithm, "bits": s.bits, "epsilon": s.epsilon, "signing_key": s.signing_key,
+           "engine": s.algorithm, "model": s.model, "bits": s.bits, "epsilon": s.epsilon, "signing_key": s.signing_key,
            "shared_secret": Path(s.shared_secret_file).read_text().strip() if s.shared_secret_file else s.shared_secret,
            "image_version": s.image_version, "admin_token_sha256": s.admin_token_sha256}
     raw.update({k: v for k, v in top.items() if v is not None})

@@ -443,7 +443,8 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             "position": r.membership.chain.index(cfg.node_id) + 1 if r.in_chain else None,
             "tls": bool(cfg.tls),
             "signed_updates": signing_key is not None,
-            **({"group": engine.pos.group if r.in_chain else None, "d": engine.d, "stop_at": r.stop_at,
+            **({"group": engine.pos.group if r.in_chain else None, "d": engine.d, "model": engine.spec.architecture,
+                "model_spec": engine.spec_hash, "stop_at": r.stop_at,
                 "converged_round": r.converged_round} if cfg.is_admm else {}),
             "neighbours": [{"id": n.id, "url": n.url, "last_send": r.neighbour_status.get(n.id)} for n in r.neighbours],
             "run_id": r.run_id,
@@ -573,6 +574,11 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         dtype = h.get(wire.H_DTYPE, "float64")
         if dtype != engine.dtype:
             raise HTTPException(400, detail=f"unsupported dtype {dtype}: {cfg.node_id} runs {engine.label}")
+        if cfg.is_admm and h.get(wire.H_MODEL) != engine.spec_hash:  # never fold another model's weights into mine
+            reason = f"model spec {h.get(wire.H_MODEL) or '(none)'} is not {cfg.node_id}'s {engine.spec_hash}"
+            db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
+                     receiver=cfg.node_id, payload_bytes=len(body), detail={"reason": reason})
+            raise HTTPException(409, detail=f"update from {sender} rejected: {reason}")
         try:
             seq = int(h[wire.H_SEQ]) if cfg.is_admm else None
         except (KeyError, ValueError):
@@ -615,6 +621,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                          "contents": "theta_hat, my mirror of the requester, our edge's lambda (model state only)"})
         headers = r.signed_headers(body, {wire.H_SENDER: cfg.node_id, wire.H_RECEIVER: requester,
                                           wire.H_SEQ: str(snap["seq"]), wire.H_MIRROR_SEQ: str(snap["mirror_seq"]),
+                                          wire.H_MODEL: engine.spec_hash,
                                           wire.H_CHECKSUM: wire.checksum(body)}, "snapshot")
         return Response(content=body, media_type="application/octet-stream", headers=headers)
 

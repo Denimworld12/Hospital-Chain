@@ -369,7 +369,7 @@ class ChainRoundScheduler(Runner):
     async def _send_all(self, run_id: str, r: int) -> tuple[set[str], set[str]]:
         pkg = await asyncio.to_thread(self.engine.package_update, r)
         extra = {wire.H_SEQ: str(pkg.seq), wire.H_BASE: pkg.base or "", wire.H_PRODUCES: pkg.produces or "",
-                 wire.H_VIEW: self._view_header()}
+                 wire.H_VIEW: self._view_header(), wire.H_MODEL: self.engine.spec_hash}
         if self.stop_at is not None:
             extra[wire.H_STOP] = str(self.stop_at)
         # no quantized packet on a link whose full snapshot exchange has not happened yet
@@ -526,6 +526,12 @@ class ChainRoundScheduler(Runner):
                 self.db.audit(node_id=self.cfg.node_id, event="snapshot_rejected", run_id=self.run_id, sender=m,
                               receiver=self.cfg.node_id, detail={"reason": str(exc)})
                 return None
+        model = resp.headers.get(wire.H_MODEL)
+        if model != self.engine.spec_hash:  # same d is not the same model: never adopt another model's weights
+            log.error("snapshot from %s refused: model spec %s, mine is %s", m, model, self.engine.spec_hash)
+            self.db.audit(node_id=self.cfg.node_id, event="snapshot_rejected", run_id=self.run_id, sender=m,
+                          receiver=self.cfg.node_id, detail={"reason": f"model spec {model} is not {self.engine.spec_hash}"})
+            return None
         snap = qengine.parse_snapshot(body, self.engine.d, int(resp.headers[wire.H_SEQ]),
                                       int(resp.headers[wire.H_MIRROR_SEQ]))
         return snap, len(body)
