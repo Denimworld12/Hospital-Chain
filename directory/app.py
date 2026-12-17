@@ -135,17 +135,26 @@ def _count(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def boundary(reports: Iterable, margin_rounds: int) -> tuple[str | None, int | None]:
+class UnclearRun(ValueError):
+    """The members disagree on which run is in progress, and nothing the directory knows itself settles it."""
+
+
+def boundary(reports: Iterable, margin_rounds: int, known_run: str | None = None) -> tuple[str | None, int | None]:
     """The run in progress and the round a change should take effect at, from members' GET /status answers.
 
     Every answer is untrusted: one that is not a well-formed active run (a run id, and a current round within its
-    total rounds) is ignored. The run is the one most members report; its length is the median member's total,
-    and the round is the upper median of the rounds within that length, so a minority that lies cannot move
-    the boundary out of reach, nor (when a removal leaves only two reports) pull it into the past. (None, None) when no member reports an active run.
+    total rounds) is ignored. The run is the one more than half the answers report; on a tie, `known_run` (the
+    run of the directory's own latest document) if it is one of the tied runs, and otherwise UnclearRun is raised
+    rather than taking one member's word for it. The run's length is the median member's total, and the round is
+    the upper median of the rounds within that length, so a minority that lies cannot move the boundary out of
+    reach, nor (when a removal leaves only two reports) pull it into the past. (None, None) when no member
+    reports an active run.
 
-    Known limit: with three or fewer hospitals a removal leaves two reports, and a colluding member can still push
-    another hospital's removal past the run's end. A bound independent of member claims (rounds the directory
-    observes itself) is follow-up work, together with k-of-n run control."""
+    Known limit: with an even number of answers, half of them colluding win the upper median, so they can push a
+    change past the run's end: in any chain of three or fewer hospitals that is a single member (a removal leaves
+    two answers), and removing one of five hospitals leaves four answers, two of which suffice. Every later change
+    in that run then waits behind it, since changes take effect in epoch order. A bound independent of member
+    claims (rounds the directory observes itself) is follow-up work, together with k-of-n run control."""
     runs = []
     for s in reports:
         if not isinstance(s, dict) or s.get("run_state") not in ACTIVE:
@@ -155,7 +164,14 @@ def boundary(reports: Iterable, margin_rounds: int) -> tuple[str | None, int | N
             runs.append((run_id, now, total))
     if not runs:
         return None, None
-    run_id = Counter(r for r, _, _ in runs).most_common(1)[0][0]
+    counts = Counter(r for r, _, _ in runs).most_common()
+    leaders = [r for r, n in counts if n == counts[0][1]]
+    if len(leaders) == 1:
+        run_id = leaders[0]
+    elif known_run in leaders:
+        run_id = known_run
+    else:
+        raise UnclearRun(f"the members disagree on which run is in progress ({', '.join(sorted(leaders))})")
     total = median_low(t for r, _, t in runs if r == run_id)
     # nonempty: the member whose total is the median reports a round within it
     return run_id, median_high(n for r, n, _ in runs if r == run_id and n <= total) + margin_rounds
@@ -347,10 +363,15 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
     async def schedule(chain_before, without: str | None = None) -> tuple[str | None, int | None]:
         """The run in progress and the round boundary a change should take effect at (None, None if idle).
         `without`: the hospital being taken out, which has no say in when that happens."""
-        run_id, at = boundary((await statuses([m for m in chain_before if m != without])).values(), cfg.margin_rounds)
+        latest = store.latest()
+        try:
+            run_id, at = boundary((await statuses([m for m in chain_before if m != without])).values(),
+                                  cfg.margin_rounds, latest.run_id if latest else None)
+        except UnclearRun as exc:  # a node retries its registration; the organiser can try again
+            store.log("schedule_refused", without, {"reason": str(exc)})
+            raise HTTPException(503, detail=f"{exc}: no change scheduled, try again") from exc
         if run_id is None:
             return None, None
-        latest = store.latest()
         if latest and latest.run_id == run_id and latest.effective_round:
             at = max(at, latest.effective_round + 1)  # one change per boundary, in epoch order
         return run_id, at

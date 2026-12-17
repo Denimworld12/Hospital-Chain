@@ -696,9 +696,15 @@ round 86 with 17 degraded.
   public `GET /status` (run id, round, agreed stop) is all it reads, to pick the
   round boundary for a change. Those answers are untrusted: malformed or
   out-of-range ones are ignored and the departing hospital is not asked, so a
-  hospital cannot block its own removal. With three or fewer hospitals only two
-  reports remain, so a colluding member can still stall another hospital's
-  removal; a bound the directory observes itself is follow-up work.
+  hospital cannot block its own removal. The run is the one more than half the
+  answers name; on a tie, the run of the directory's own latest document, and
+  otherwise the change is refused (503, try again) rather than trusting one
+  member. Known limit: with an even number of answers, half of them colluding can
+  still push a change past the run's end, and every later change in that run
+  then waits behind it. In a chain of three or fewer hospitals that is a single
+  member (a removal leaves two answers); removing one of five leaves four
+  answers, two of which suffice. A bound the directory observes itself is
+  follow-up work, together with k-of-n run control.
 - Its storage is its own SQLite file (the `directory-data` volume): every
   membership document it issued, and a log of registrations, joins, leaves and
   failed authentications. It is separate from the Postgres the dashboard reads,
@@ -1213,9 +1219,13 @@ is never re-keyed. Every hospital kit holds:
   hospital's own observer ingest token (`pki/observer/token`), which writes
   telemetry only as this hospital. No other party's private key or token, and no
   database credentials. A kit made before per-hospital tokens holds the network's
-  observer token instead: provision the kits again with the same `--pki` and
-  replace them, and the observer refuses that token for every hospital that has
-  its own.
+  observer token instead. To upgrade, provision every kit again, the hub's
+  included, with the same `--pki`: the first such run replaces the network token
+  with a new one (it says so), and the hub's observer (`deploy/hub.yml`) takes no
+  telemetry with the network token at all, so an old kit's token writes nothing.
+  Replace the hub kit (with its `hospitals.yaml`) and the hospital kits together:
+  a hospital still running an old kit shows no telemetry on the dashboard (it
+  keeps training) until its new kit is in place.
 - `data/hospital-X.csv`, that hospital's slice. Pass `--data hospital-X=path.csv`
   to use different data.
 - `README.md`, with the exact commands, including how to leave the chain.
@@ -1370,7 +1380,7 @@ audit log (`proof_rejected`, at most once per hospital and reason every 5 minute
 Freshness is judged by arrival order (the boot id and sequence), not by the sender's
 clock, which on a laptop's Docker VM drifts after sleep; the page shows the clock skew
 when it exceeds a minute. A caller without that hospital's observer token (or the
-network's, for a hospital that has no token of its own) is refused before any of this and only logged, so it cannot mark someone
+network's, on the single-machine stack, for a hospital that has no token of its own) is refused before any of this and only logged, so it cannot mark someone
 else's hospital rejected. The dashboard's **Nodes** page shows each hospital's facts
 with a **Signature verified** badge and the key's fingerprint, or **Rejected** with the
 reason. This is in addition to the Start/Pause controls. One limit: the host's uptime

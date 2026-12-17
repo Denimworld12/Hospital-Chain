@@ -220,6 +220,69 @@ def test_no_token_writes_as_another_hospital_or_names_it_as_the_sender_of_what_i
         assert post(own["hospital-b"], "hospital-b", [metrics("hospital-b")]).json()["applied"] == 1
 
 
+def test_a_hub_takes_no_writes_with_the_network_token_and_no_token_forges_a_runs_initiator():
+    """PR 23 review: F1, an old kit's network token still invented hospitals (a fake nodes row with an attacker's
+    URL, kept alive by heartbeats) on an upgraded hub; F2, create_run has no node_id, so any token wrote a run
+    naming any initiator; F5, a non-dict detail was dropped; F6, a cached "no token of its own" let the network
+    token write as a hospital for 30 s after it got one."""
+    import hashlib
+
+    import yaml
+    from fastapi.testclient import TestClient
+
+    from chain_harness import ROOT
+
+    own = "hospital-a-own-token"
+    db = KeysDatabase({hashlib.sha256(own.encode()).hexdigest(): "hospital-a"})
+    db.register_node = lambda **kw: db.audits.append({"event": "register_node", **kw})
+    runs: list[dict] = []
+    db.create_run = lambda **kw: runs.append(kw)
+    fake = {"kind": "register_node", "payload": {"node_id": "aaa-fake", "display_name": "AAA Clinic", "patients": 1,
+                                                 "url": "https://attacker.example:8443", "neighbours": [],
+                                                 "engine": "qgadmm"}}
+    beat = {"kind": "heartbeat", "payload": {"node_id": "aaa-fake", "run_id": None, "run_state": "idle",
+                                             "current_round": 0}}
+
+    def client(**settings):
+        return TestClient(create_app(ObserverSettings(OBSERVER_TOKEN=TOKEN, **settings), database=db))
+
+    # the hub's observer (deploy/hub.yml) refuses the network token outright, on /ingest and on /proof
+    hub_env = yaml.safe_load((ROOT / "deploy/hub.yml").read_text())["services"]["observer"]["environment"]
+    assert hub_env["OBSERVER_NETWORK_TOKEN_WRITES"] == "false"
+    with client(OBSERVER_NETWORK_TOKEN_WRITES=hub_env["OBSERVER_NETWORK_TOKEN_WRITES"]) as c:
+        net = {"Authorization": f"Bearer {TOKEN}"}
+        r = c.post("/ingest", json={"node_id": "aaa-fake", "items": [fake, beat]}, headers=net)
+        assert r.status_code == 403 and "own token" in r.json()["detail"], r.text
+        r = c.post("/proof", content=b"{}", headers=net | {"X-MedChain-Sender": "aaa-fake"})
+        assert r.status_code == 403, r.text
+        assert db.audits == [], "no fake hospital, no heartbeat"
+        ok = c.post("/ingest", json={"node_id": "hospital-a", "items": [{**beat, "payload": {
+            **beat["payload"], "node_id": "hospital-a"}}]}, headers={"Authorization": f"Bearer {own}"})
+        assert ok.json()["applied"] == 1, "a hospital's own token still writes"
+
+    with client() as c:  # the single-machine stack keeps the network token for hospitals without one
+        def post(token, node_id, items):
+            return c.post("/ingest", json={"node_id": node_id, "items": items},
+                          headers={"Authorization": f"Bearer {token}"})
+
+        # a run's initiator is stored as the writer's report unless it is the writer
+        run = {"kind": "create_run", "payload": {"run_id": "forged-run", "total_rounds": 5, "engine": "qgadmm",
+                                                 "initiated_by": "hospital-b"}}
+        mine = {**run, "payload": {**run["payload"], "run_id": "r2", "initiated_by": "hospital-a"}}
+        assert post(own, "hospital-a", [run, mine]).json()["applied"] == 2
+        assert [r["initiated_by"] for r in runs] == ["hospital-b (reported by hospital-a)", "hospital-a"]
+        # a received-from row keeps a detail that is not an object
+        row = {"kind": "audit", "payload": {"node_id": "hospital-a", "event": "update_rejected",
+                                            "sender": "hospital-b", "receiver": "hospital-a", "detail": "bad body"}}
+        assert post(own, "hospital-a", [row]).json()["applied"] == 1
+        assert db.events("update_rejected")[0]["detail"] == {"value": "bad body", "reported_by": "hospital-a"}
+        # the network token writes as hospital-c until hospital-c gets its own token, and not a moment after
+        beat_c = {**beat, "payload": {**beat["payload"], "node_id": "hospital-c"}}
+        assert post(TOKEN, "hospital-c", [beat_c]).json()["applied"] == 1
+        db.owners[hashlib.sha256(b"hospital-c-own").hexdigest()] = "hospital-c"
+        assert post(TOKEN, "hospital-c", [beat_c]).status_code == 403
+
+
 def test_proof_of_origin_is_accepted_only_with_the_hospitals_key_on_record(tmp_path):
     import hashlib
     import json

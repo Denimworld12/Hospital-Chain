@@ -75,6 +75,8 @@ services:
       DATABASE_URL: postgresql://medchain:medchain@postgres:5432/medchain
       OBSERVER_PORT: ${OBSERVER_PORT:-8200}
       OBSERVER_TOKEN_FILE: /pki/observer/token
+      # every hospital kit and enrollment has an observer token of its own: the network's token writes nothing here
+      OBSERVER_NETWORK_TOKEN_WRITES: "false"
       TLS_CERT: /pki/observer/tls.crt
       TLS_KEY: /pki/observer/tls.key
       TLS_CA: /pki/ca.crt

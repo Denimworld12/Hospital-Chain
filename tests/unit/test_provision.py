@@ -197,6 +197,22 @@ def test_observer_address_and_token_flags(tmp_path, monkeypatch):
                            "--out", str(tmp_path / "bad")]) == 2
 
 
+def test_upgrading_a_network_from_before_per_hospital_tokens_replaces_the_network_token(tmp_path, capsys):
+    """PR 23 review F1: re-provisioning with the same --pki kept the network token that every old kit holds."""
+    pki_dir = tmp_path / ".pki"
+    (pki_dir / "observer").mkdir(parents=True)
+    (pki_dir / "observer" / "token").write_text("old-kits-token\n")  # as an older provision.py left it
+    assert run(tmp_path, "--pki", str(pki_dir)) == 0
+    new = (pki_dir / "observer" / "token").read_text().strip()
+    assert new and new != "old-kits-token"
+    assert (tmp_path / "directory/pki/observer/token").read_text().strip() == new, "the hub kit runs with the new one"
+    assert "replaced now" in capsys.readouterr().err
+    # only once: a later run (another hospital added) keeps it
+    assert run(tmp_path / "again", "--hospital", "hospital-a", "--pki", str(pki_dir)) == 0
+    assert (pki_dir / "observer" / "token").read_text().strip() == new
+    assert "replaced now" not in capsys.readouterr().err
+
+
 def test_the_node_yml_environment_and_the_example_env_load_as_a_node(monkeypatch):
     """deploy/node.yml + deploy/node.env.example, as Compose would hand them to the node (no files are read)."""
     env = provision.container_env(provision.read_env((ROOT / "deploy/node.env.example").read_text()))

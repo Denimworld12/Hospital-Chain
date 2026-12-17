@@ -230,6 +230,11 @@ def ensure_observer_token(pki_dir: Path, token: str | None) -> None:
         path.chmod(0o600)
 
 
+def legacy_network_token(pki_dir: Path) -> bool:
+    """True for a network provisioned before per-hospital observer tokens: its kits all hold the network token."""
+    return (pki_dir / OBSERVER / "token").is_file() and not any(pki_dir.glob(f"*/{pki.OBSERVER_TOKEN}"))
+
+
 def ensure_hospital_token(pki_dir: Path, hospital: str) -> None:
     """This hospital's own observer token (kept across runs, like its keys). The directory's hospitals.yaml
     carries its hash, and the observer then takes telemetry with it only as this hospital."""
@@ -499,6 +504,12 @@ def main(argv: list[str] | None = None) -> int:
             listen_port(h, peers[h], args.template)
         pki_dir = args.pki or args.out / ".pki"
         host = lambda u: [urlsplit(u).hostname, "localhost", "127.0.0.1"]  # noqa: E731 - + local checks
+        if legacy_network_token(pki_dir) and not args.observer_token:
+            # every kit made so far holds this token: replace it, so it stops being the observer's
+            (pki_dir / OBSERVER / "token").unlink()
+            print(f"provision: this network's kits were made before per-hospital observer tokens and all hold the "
+                  f"network's; it is replaced now. Replace the hub kit too (--hospital {DIRECTORY} --force) and every "
+                  "hospital kit together.", file=sys.stderr)
         for h in peers:  # before issue(): hospitals.yaml carries each token's hash
             ensure_hospital_token(pki_dir, h)
         pki.issue(pki_dir, (DIRECTORY, host(directory_url)), [(h, host(u)) for h, u in peers.items()],

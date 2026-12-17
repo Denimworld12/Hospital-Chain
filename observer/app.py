@@ -3,11 +3,14 @@
     POST /ingest   a batch of a node's writes, {"node_id", "items": [{"kind", "payload"}, ...]}, with
                    `Authorization: Bearer <token>`: a hospital's own token (made for its kit by
                    scripts/provision.py, or when it enrolled with a join code: directory/enroll.py),
-                   or the network's OBSERVER_TOKEN (the single-machine stack, and kits made before
-                   per-hospital tokens), which is refused for any hospital that has a token of its own.
+                   or the network's OBSERVER_TOKEN (the single-machine stack), which is refused for
+                   any hospital that has a token of its own, and refused outright with
+                   OBSERVER_NETWORK_TOKEN_WRITES=false (the hub, deploy/hub.yml: no hospital there
+                   needs it, and a kit made before per-hospital tokens still holds it).
                    Either way a batch writes only as its own `node_id`: every item must be written as
                    that hospital, and an audit row may name another hospital as the sender only of
-                   something this one received (stored with `detail.reported_by`). Each item is one
+                   something this one received (stored with `detail.reported_by`), and a run's
+                   `initiated_by` other than the writer is stored as reported by it. Each item is one
                    Database write (node/db.py: heartbeat, audit, record_metrics, ...), applied with
                    the same methods, so the Postgres schema and the dashboard are unchanged.
     POST /proof    a node's signed proof-of-origin message (node/proof.py): accepted only if its
@@ -22,7 +25,8 @@ waits for it: nodes queue their writes and send them from a background thread
 clock skew does not mark a node down.
 
 Settings (environment): OBSERVER_PORT (8200), BIND_HOST, DATABASE_URL,
-OBSERVER_TOKEN or OBSERVER_TOKEN_FILE, and TLS_CERT / TLS_KEY / TLS_CA for HTTPS.
+OBSERVER_TOKEN or OBSERVER_TOKEN_FILE, OBSERVER_NETWORK_TOKEN_WRITES (true; false refuses the network
+token on /ingest and /proof), and TLS_CERT / TLS_KEY / TLS_CA for HTTPS.
 """
 
 from __future__ import annotations
@@ -60,6 +64,7 @@ class ObserverSettings(BaseSettings):
     database_url: str | None = _env("DATABASE_URL")
     observer_token: str | None = _env("OBSERVER_TOKEN")
     observer_token_file: str | None = _env("OBSERVER_TOKEN_FILE")
+    network_token_writes: bool = _env("OBSERVER_NETWORK_TOKEN_WRITES", default=True)
     tls_cert: str | None = _env("TLS_CERT")
     tls_key: str | None = _env("TLS_KEY")
     tls_ca: str | None = _env("TLS_CA")
@@ -100,17 +105,21 @@ def foreign(item: Item, owner: str) -> bool:
 
 
 def claim(item: Item, owner: str) -> Item | None:
-    """An audit row as `owner` may store: one that names another hospital as its sender is that hospital's
-    word only about something `owner` received, kept marked `reported_by` it. None: it names another hospital
-    as the sender of something `owner` was not the receiver of, so it would put words in that hospital's mouth."""
+    """The item as `owner` may store it. An audit row that names another hospital as its sender is that
+    hospital's word only about something `owner` received, kept marked `reported_by` it; None if it names another
+    hospital as the sender of something `owner` was not the receiver of (words in that hospital's mouth). A run
+    record (create_run has no node_id) says who started the run: anyone but `owner` is stored as `owner`'s report."""
     p = item.payload
+    if item.kind == "create_run":
+        by = p.get("initiated_by")
+        return item if by == owner else Item(kind=item.kind, payload={**p, "initiated_by": f"{by} (reported by {owner})"})
     if item.kind != "audit" or p.get("sender") in (None, owner):
         return item
     if p.get("receiver") != owner:
         return None
     detail = p.get("detail")
-    return Item(kind=item.kind, payload={**p, "detail": {**(detail if isinstance(detail, dict) else {}),
-                                                         "reported_by": owner}})
+    kept = detail if isinstance(detail, dict) else {} if detail is None else {"value": detail}
+    return Item(kind=item.kind, payload={**p, "detail": {**kept, "reported_by": owner}})
 
 
 def create_app(settings: ObserverSettings | None = None, database: Database | None = None) -> FastAPI:
@@ -149,10 +158,11 @@ def create_app(settings: ObserverSettings | None = None, database: Database | No
             return hit[1]
         rows = db.fetch("SELECT 1 FROM hospital_keys WHERE node_id = %s AND observer_token_sha256 IS NOT NULL",
                         (node_id,))
-        if len(holders) > 1024:
-            holders.clear()
-        holders[node_id] = (time.monotonic(), bool(rows))
-        return holders[node_id][1]
+        if rows:  # only a yes is cached: a hospital that just got its own token is never written as from a stale no
+            if len(holders) > 1024:
+                holders.clear()
+            holders[node_id] = (time.monotonic(), True)
+        return bool(rows)
 
     async def authorize(request: Request, node_id: str) -> str:
         """The hospital this request writes as, always `node_id`: the hospital whose own token this is, or, with
@@ -160,6 +170,9 @@ def create_app(settings: ObserverSettings | None = None, database: Database | No
         auth = request.headers.get("Authorization", "")
         given = auth[7:].encode() if auth.startswith("Bearer ") else b""
         if given and hmac.compare_digest(given, token):
+            if not settings.network_token_writes:
+                raise HTTPException(403, detail="this observer takes telemetry only with a hospital's own token, "
+                                                "not the network's (a kit made before per-hospital tokens: replace it)")
             if await asyncio.to_thread(has_own_token, node_id):
                 raise HTTPException(403, detail=f"{node_id} has an observer token of its own: the network's token "
                                                 f"does not write as {node_id}")

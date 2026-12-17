@@ -419,6 +419,26 @@ def test_the_boundary_ignores_malformed_and_out_of_range_status_and_takes_the_me
     assert boundary([st(10), st(10), st(400, total=500, run="fake")], 3) == ("run-1", 13)
 
 
+def test_a_tie_on_the_run_id_is_settled_by_the_directory_never_by_the_member_listed_first():
+    """PR 23 review F3: with two answers naming different runs, the first one in chain order won, so one member
+    could get a change issued for a made-up run at a round of its choosing."""
+    import pytest
+
+    from directory.app import UnclearRun, boundary
+
+    def st(now, run):
+        return {"run_state": "running", "run_id": run, "current_round": now, "total_rounds": 100}
+
+    liar_first = [st(0, "FAKE"), st(10, "run-1")]
+    assert boundary(liar_first, 3, known_run="run-1") == ("run-1", 13), "the directory's own latest document decides"
+    assert boundary(list(reversed(liar_first)), 3, known_run="run-1") == ("run-1", 13), "whatever the order"
+    for known in (None, "an-older-run"):
+        with pytest.raises(UnclearRun, match="disagree"):
+            boundary(liar_first, 3, known_run=known)
+    # a strict majority needs no tie-break, whatever the directory last saw
+    assert boundary([st(10, "run-2"), st(10, "run-2"), st(0, "FAKE")], 3, known_run="run-1") == ("run-2", 13)
+
+
 def test_a_member_lying_on_its_status_cannot_block_joins_or_its_own_removal(tmp_path):
     """H3 (the security review): the directory scheduled every change for max(current_round) over the members' own
     unauthenticated GET /status. A member answering `current_round: "soon"` made every join fail with a 500, and one
