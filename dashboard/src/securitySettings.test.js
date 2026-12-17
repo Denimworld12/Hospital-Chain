@@ -95,7 +95,7 @@ describe("the Security tab", () => {
 
 describe("the Settings tab", () => {
   const settings = { hub_address: "100.64.0.1:8100", installer_version: "v1.1.0", offline_after_s: 15,
-    check_in_window_s: 35, session_hours: 12, admin_user: "admin", signed_in_as: "admin", invite_minutes: 240 };
+    session_hours: 12, signed_in_as: "admin", invite_minutes: 240 };
   const render = (props) => renderToStaticMarkup(createElement(SettingsView,
     { username: "admin", onLogout: () => {}, snapshot, status: "ready", settings, ...props }));
   const card = (out, id) => text(out.match(new RegExp(`data-testid="${id}".*?</section>`, "s"))[0]);

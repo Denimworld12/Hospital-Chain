@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 
 export const COOKIE = "medchain_session";
-const SESSION_HOURS = Number(process.env.SESSION_HOURS || 12);
+export const SESSION_HOURS = Number(process.env.SESSION_HOURS || 12);
 const BCRYPT_COST = 12;
 export const MIN_PASSWORD = 10;
 const LOCKOUT = { failures: 5, windowMs: 5 * 60 * 1000 };
