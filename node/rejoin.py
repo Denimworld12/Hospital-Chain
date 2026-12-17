@@ -9,7 +9,8 @@ On restart, if the directory cannot be reached, the node does not simply trust i
 saved chain. It asks each saved neighbour over pinned TLS (POST /membership/rejoin).
 The neighbour accepts only if:
   (a) the epoch the node presents is the neighbour's own latest epoch, so the chain has
-      not changed while it was gone; and
+      not changed while it was gone, and the digest it presents for that epoch's document
+      is the one the neighbour holds (a different one is a fork: membership_equivocation); and
   (b) the node's TLS certificate key is the one the neighbour has on record for it.
 Any refusal means the saved state is stale or not really this node, and the node goes
 back to waiting for the directory, as it did before. Saved documents are verified
@@ -86,15 +87,17 @@ def check_self(cfg: NodeConfig, docs: list[Membership], public_key: str | None) 
 
 
 async def ask_neighbours(client: httpx.AsyncClient, cfg: NodeConfig, docs: list[Membership]) -> Attempt:
-    """POST /membership/rejoin to each saved neighbour, presenting my latest saved epoch."""
+    """POST /membership/rejoin to each saved neighbour, presenting my latest saved epoch and its digest."""
     newest = docs[-1]
     epoch = max(d.epoch for d in docs)
+    digest = next(d.digest() for d in docs if d.epoch == epoch)
     answers: dict[str, str] = {}
     refused = accepted = False
     for m in newest.neighbours_of(cfg.node_id):
         try:
             resp = await client.post(f"{newest.members[m].url}/membership/rejoin", json={"node_id": cfg.node_id,
-                                                                                          "epoch": epoch},
+                                                                                          "epoch": epoch,
+                                                                                          "digest": digest},
                                      headers={wire.H_SECRET: cfg.shared_secret, wire.H_SENDER: cfg.node_id})
         except httpx.HTTPError as exc:
             answers[m] = f"unreachable ({type(exc).__name__}: {exc})"

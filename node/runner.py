@@ -15,6 +15,13 @@ the static chain from my config, or the directory's signed documents. A new docu
 never changes anything mid-round: it waits for the round boundary it names
 (`effective_round`), or applies at once when no run is in flight. A hospital that is
 not in the new chain leaves the run at that boundary.
+
+Every signed document I take is remembered by epoch and digest (its hash-chain
+identity, node/membership.py). Two different documents for one epoch, a document
+whose `prev` is not the document I hold for the epoch before, or a neighbour whose
+signed `X-MedChain-Log-Head` names a different document for an epoch I hold, mean
+the directory key showed different hospitals different histories: I raise
+`membership_equivocation` and pause the run rather than train on a forked chain.
 """
 
 from __future__ import annotations
@@ -31,7 +38,7 @@ import httpx
 from . import pinning, rejoin, security, wire
 from .config import Neighbour, NodeConfig
 from .engine import Engine, NeighborUpdate, UpdatePackage
-from .membership import Member, Membership, link_key
+from .membership import Member, Membership, link_key, log_head
 from .writer import DbWriter
 
 log = logging.getLogger("medchain.runner")
@@ -72,6 +79,7 @@ def static_membership(cfg: NodeConfig, public_key: str | None = None, tls_pin: s
 
 class Runner:
     INBOX_ROUNDS = 64  # rounds of neighbour updates kept buffered
+    LOG_HEADS = 1024  # epochs of membership history remembered for fork detection
 
     def __init__(self, cfg: NodeConfig, engine: Engine, db: DbWriter, client: httpx.AsyncClient, *,
                  signing_key=None, membership: Membership | None = None):
@@ -102,6 +110,8 @@ class Runner:
         self._task: asyncio.Task | None = None
         self._finished_runs: list[str] = []
         self._seen_ops: set[str] = set()
+        self.log_heads: dict[int, str] = {}  # epoch -> digest of every directory-signed document I have taken
+        self.equivocations: list[dict] = []  # the forks I have detected (each raised once)
         self._set_membership(membership or static_membership(cfg, self.public_key, self.tls_pin))
 
     # -- membership -----------------------------------------------------------
@@ -140,6 +150,47 @@ class Runner:
                 for doc in [*reversed(self._pending), self.membership, *reversed(self.saved)] if doc
                 for m in doc.members.values()]
 
+    @property
+    def log_head(self) -> str | None:
+        """My X-MedChain-Log-Head: `<epoch>:<digest>` of the signed document I run on (None: unsigned chain)."""
+        m = self.membership
+        return log_head(m.epoch, m.digest()) if m and m.signature else None
+
+    def remember(self, docs) -> None:
+        """Record signed documents in my epoch -> digest history (the hash chain I compare everyone against)."""
+        for d in docs:
+            if d is not None and d.signature:
+                self.log_heads.setdefault(d.epoch, d.digest())
+        for old in sorted(self.log_heads)[:-self.LOG_HEADS]:
+            del self.log_heads[old]
+
+    def fork_in(self, doc: Membership) -> tuple[str, int, str, str] | None:
+        """(kind, epoch, mine, theirs) if `doc` contradicts my history; None if it is consistent with it."""
+        digest = doc.digest()
+        mine = self.log_heads.get(doc.epoch)
+        if mine is not None and mine != digest:
+            return "two documents for one epoch", doc.epoch, mine, digest
+        before = self.log_heads.get(doc.epoch - 1)
+        if doc.prev is not None and before is not None and before != doc.prev:
+            return "prev is not the document I hold for the epoch before", doc.epoch - 1, before, doc.prev
+        return None
+
+    def equivocation(self, kind: str, epoch: int, mine: str, theirs: str, source: str) -> bool:
+        """Raise the membership_equivocation alarm (once per conflicting document) and pause my run.
+
+        Returns True the first time this conflict is seen, so the caller can tell the rest of the chain."""
+        if any(e["epoch"] == epoch and e["theirs"] == theirs for e in self.equivocations):
+            return False
+        detail = {"kind": kind, "epoch": epoch, "mine": mine, "theirs": theirs, "source": source,
+                  "my_epoch": self.epoch}
+        self.equivocations.append(detail)
+        log.error("membership equivocation from %s: %s (epoch %d: mine %s, theirs %s); pausing the run", source,
+                  kind, epoch, mine[:16], theirs[:16])
+        self.db.audit(node_id=self.cfg.node_id, event="membership_equivocation", run_id=self.run_id,
+                      round_num=self.current_round if self.active else None, detail=detail)
+        self.pause()
+        return True
+
     def _set_membership(self, doc: Membership) -> None:
         self.membership = doc
         ids = doc.neighbours_of(self.cfg.node_id)
@@ -147,10 +198,17 @@ class Runner:
                                 for m in ids)
         self.neighbour_status = {m: self.neighbour_status.get(m, "unknown") for m in ids}
 
-    def offer_membership(self, doc: Membership) -> str:
-        """Take a (verified) membership document: apply it now, or schedule it for its round boundary."""
+    def offer_membership(self, doc: Membership, source: str = "") -> str:
+        """Take a (verified) membership document: apply it now, or schedule it for its round boundary.
+
+        "equivocation" if it contradicts a signed document I already hold (the alarm is raised)."""
+        fork = self.fork_in(doc) if doc.signature else None
+        if fork:
+            self.equivocation(*fork, source or "a membership document")
+            return "equivocation"
         if doc.epoch <= self.known_epoch:
             return "stale"
+        self.remember([doc])
         outcome = self._offer(doc)
         if self.state_file:  # survives a restart, for rejoining without the directory (node/rejoin.py)
             try:
@@ -443,6 +501,7 @@ class Runner:
             wire.H_SENDER: self.cfg.node_id,
             wire.H_RECEIVER: n.id,
             wire.H_EPOCH: str(self.epoch),
+            **({wire.H_LOG_HEAD: self.log_head} if self.log_head else {}),
             wire.H_CHECKSUM: pkg.checksum,
             wire.H_DTYPE: pkg.dtype,
             **(extra_headers or {}),

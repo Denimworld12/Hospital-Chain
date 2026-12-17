@@ -293,7 +293,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         latest = store.latest()
         doc = Membership(epoch=(latest.epoch if latest else 0) + 1, chain=tuple(chain),
                          members={m: members[m] for m in chain}, effective_round=at, run_id=run_id,
-                         reason=reason).signed_by(key)
+                         reason=reason, prev=latest.digest() if latest else None).signed_by(key)
         store.save(doc)
         # tell every member of the old and new chain (a leaver learns when to stop; a joiner when to start)
         told_ids = list(dict.fromkeys([*(latest.chain if latest else ()), *chain]))

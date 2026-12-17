@@ -651,7 +651,8 @@ its saved chain to its saved neighbours (`POST /membership/rejoin`, over pinned
 TLS). A neighbour accepts only if:
 
 - the epoch it presents is the neighbour's own latest epoch, so the chain has not
-  changed; and
+  changed, and its saved document for that epoch has the same hash as the
+  neighbour's; and
 - the node connects with the TLS key on record for it.
 
 If either check fails, the node waits for the directory, as before, and never
@@ -678,6 +679,7 @@ round 86 with 17 degraded.
   verify the signature whoever delivers it (the directory, the leaving hospital,
   or a neighbour that has a newer epoch), so changes can travel peer to peer and
   nobody can forge one.
+- The membership history is a **tamper-evident log, not a blockchain**: each document carries the hash of the one before it, neighbours compare the hash of the document they run on in every signed update (`X-MedChain-Log-Head`), and two different documents for one epoch raise `membership_equivocation` and pause the run (tested). Today's limits: one online directory key still signs every change alone, so it can still fork the history or place its own node beside a hospital; this only makes a fork *noticed* where the two histories meet (neighbours, a rejoin, a forwarded document), and hospitals that never exchange packets are not compared. Co-signed (k-of-n) entries and a replicated ledger are a later stage.
 
 ### Security between nodes
 
@@ -709,7 +711,7 @@ it is not once hospitals run on separate machines. So:
 - **Signed updates.** Every `/update` carries an Ed25519 signature over the
   body's SHA-256 and every `X-MedChain-*` header that steers training (run,
   round, sender, receiver, sequence, snapshot fingerprints, residual view, stop
-  proposal, epoch, model spec hash). The receiver checks it with the sender's
+  proposal, epoch, membership log head, model spec hash). The receiver checks it with the sender's
   public key, which it learned from the directory's signed membership document.
   A tampered packet
   (even with a recomputed checksum), an injected header, a packet signed by
