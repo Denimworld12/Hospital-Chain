@@ -8,9 +8,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import WebSocket from "ws";
 import { DemoLoop } from "./demo.js";
-import { DEMO_WS, clientAddress, demoApi, positiveInt, startDemoHub } from "./demo-hub.js";
+import { DEMO_WS, addressKey, clientAddress, demoApi, frame, positiveInt, startDemoHub, trustedProxies } from "./demo-hub.js";
 import { encodeRecording } from "./replay.js";
 
 const snap = (round, chain) => ({
@@ -105,7 +106,10 @@ after(() => {
 const open = (route, at = base, options = {}) => new Promise((resolve, reject) => {
   const ws = new WebSocket(`ws://${at}${route}`, options);
   const messages = [];
-  ws.on("message", (raw) => messages.push(JSON.parse(String(raw))));
+  // a large message comes gzipped in a binary frame (what the page unzips: src/demoState.js), a small one as text
+  ws.on("message", (raw, binary) => messages.push(JSON.parse(String(binary ? gunzipSync(raw) : raw))));
+  ws.frames = [];
+  ws.on("message", (raw, binary) => ws.frames.push({ binary, bytes: raw.length }));
   ws.once("open", () => resolve({ ws, messages }));
   ws.once("unexpected-response", (_req, res) => reject(new Error(String(res.statusCode))));
   ws.once("error", reject);
@@ -136,8 +140,8 @@ const until = async (check, ms, what) => {
 };
 
 test("anyone can watch the demo stream, with no session: snapshots and sends of the recorded network", async () => {
-  const { ws, messages } = await open(DEMO_WS);
-  assert.equal(ws.extensions, "permessage-deflate", "compressed when the browser offers it");
+  const { ws, messages } = await open(DEMO_WS, base, { perMessageDeflate: true });
+  assert.equal(ws.extensions, "", "no permessage-deflate (a zlib stream per viewer), even when offered");
   await new Promise((r) => setTimeout(r, 1300));
   ws.close();
   const snapshots = messages.filter((m) => m.type === "snapshot").map((m) => m.data);
@@ -190,11 +194,69 @@ test("malformed upgrades do not use up an address's places", async () => {
   v.ws.close();
 });
 
-test("behind a trusted proxy the viewer's address is the one the proxy appended; otherwise the header is ignored", () => {
-  const req = { headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.7" }, socket: { remoteAddress: "127.0.0.1" } };
-  assert.equal(clientAddress(req, true), "203.0.113.7");
-  assert.equal(clientAddress(req, false), "127.0.0.1");
-  assert.equal(clientAddress({ headers: {}, socket: { remoteAddress: "::1" } }, true), "::1");
+test("the shipped recording's snapshots come gzipped in binary frames, the same bytes to every viewer", async () => {
+  const { base: at } = await startHub({ recording: SHIPPED, maxClients: 10, tickMs: 100 });
+  const a = await open(DEMO_WS, at);
+  const b = await open(DEMO_WS, at);
+  await new Promise((r) => setTimeout(r, 600));
+  a.ws.close();
+  b.ws.close();
+  const binary = a.ws.frames.filter((f) => f.binary);
+  assert.ok(binary.length >= 3, "snapshots are binary");
+  assert.ok(a.ws.frames.every((f) => f.binary || f.bytes < 1024), "only small messages go as text");
+  const plain = JSON.stringify(a.messages.find((m) => m.type === "snapshot"));
+  assert.ok(binary[0].bytes < plain.length / 3, `${binary[0].bytes} bytes for ${plain.length} of JSON`);
+  // both viewers got the same snapshots, read back to the same JSON
+  const snaps = (v) => v.messages.filter((m) => m.type === "snapshot").map((m) => m.data.demo.t);
+  assert.ok(snaps(b).some((t) => snaps(a).includes(t)));
+});
+
+test("a message is made once for every viewer: a snapshot is gzipped once, a small update stays text", () => {
+  const big = { type: "snapshot", data: { rows: Array.from({ length: 200 }, (_, i) => ({ round: i, loss: 0.5 })) } };
+  const zipped = frame(big);
+  assert.ok(Buffer.isBuffer(zipped) && zipped.length < JSON.stringify(big).length / 4, String(zipped.length));
+  assert.deepEqual(JSON.parse(gunzipSync(zipped)), big);
+  assert.equal(frame({ type: "update", data: [{ sender: "a" }] }), '{"type":"update","data":[{"sender":"a"}]}');
+});
+
+test("the viewer's address: X-Forwarded-For only from a listed proxy, and an IPv6 host counts by its /64", () => {
+  const req = (remoteAddress, xff) => ({ headers: xff ? { "x-forwarded-for": xff } : {}, socket: { remoteAddress } });
+  const proxies = trustedProxies("127.0.0.1, 172.16.0.0/12, ::1");
+  assert.equal(clientAddress(req("127.0.0.1", "6.6.6.6, 203.0.113.7"), proxies), "203.0.113.7");
+  assert.equal(clientAddress(req("::ffff:172.18.0.1", "203.0.113.7, 172.18.0.5"), proxies), "203.0.113.7", "a chain of trusted proxies");
+  assert.equal(clientAddress(req("127.0.0.1"), proxies), "127.0.0.1", "a proxy that sent no header");
+  // a peer that is not a listed proxy is never believed, whatever it claims
+  assert.equal(clientAddress(req("198.51.100.9", "203.0.113.7"), proxies), "198.51.100.9");
+  assert.equal(clientAddress(req("127.0.0.1", "6.6.6.6, 203.0.113.7"), null), "127.0.0.1", "no proxies listed");
+  // IPv6: one /64 is one address; IPv4 on a dual-stack socket is IPv4
+  assert.equal(addressKey("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+  assert.equal(addressKey("2001:db8:1:2:bbbb:cccc:dddd:eeee"), "2001:db8:1:2::/64");
+  assert.equal(addressKey("2001:db8::1"), "2001:db8:0:0::/64");
+  assert.equal(addressKey("::1"), "0:0:0:0::/64");
+  assert.equal(addressKey("fe80::1%en0"), "fe80:0:0:0::/64");
+  assert.equal(addressKey("::ffff:203.0.113.7"), "203.0.113.7");
+  for (const bad of ["not-an-ip", "10.0.0.0/33", "10.0.0.1/8/1", "::1/129"]) {
+    assert.throws(() => trustedProxies(bad), /DEMO_TRUSTED_PROXIES/, bad);
+  }
+  assert.equal(trustedProxies(""), null);
+});
+
+test("X-Forwarded-For from a viewer that is not a listed proxy cannot spread one client over many addresses", async () => {
+  const { base: at } = await startHub({ maxClients: 50, maxPerAddress: 2, proxies: trustedProxies("10.9.9.9") });
+  const spoof = (n) => open(DEMO_WS, at, { headers: { "x-forwarded-for": `203.0.113.${n}` } });
+  const mine = [await spoof(1), await spoof(2)];
+  await assert.rejects(spoof(3), /429/, "the header is ignored: all three are 127.0.0.1");
+  for (const m of mine) m.ws.close();
+});
+
+test("an address that keeps reconnecting is refused once it has opened its viewers for the minute", async () => {
+  const { base: at } = await startHub({ maxClients: 50, maxPerAddress: 10, maxConnectsPerMinute: 3 });
+  for (let i = 0; i < 3; i++) {
+    const v = await open(DEMO_WS, at);
+    v.ws.close();
+    await new Promise((r) => v.ws.once("close", r));
+  }
+  await assert.rejects(open(DEMO_WS, at), /429/, "a fourth new viewer in the minute");
 });
 
 test("a viewer that stops answering pings is dropped, and one that answers stays", async () => {
@@ -219,10 +281,14 @@ test("a viewer that stops reading is skipped, then dropped: its buffer cannot gr
   const watch = setInterval(() => {
     for (const ws of hub.wss.clients) peak = Math.max(peak, ws.bufferedAmount);
   }, 5);
-  await until(() => hub.wss.clients.size === 0, 15000, "the stalled viewer dropped");
-  clearInterval(watch);
-  assert.ok(peak < 64 * 1024 + 200 * 1024, `buffered at most one message past the limit (peak ${peak})`);
-  stalled.destroy();
+  try {
+    await until(() => hub.wss.clients.size === 0, 15000, "the stalled viewer dropped");
+    assert.ok(peak < 64 * 1024 + 200 * 1024, `buffered at most one message past the limit (peak ${peak})`);
+  } finally {
+    clearInterval(watch); // a regression fails here instead of leaving a paused socket that keeps the runner alive
+    stalled.destroy();
+    hub.close();
+  }
 });
 
 test("with an allowed origin set, other pages cannot show the stream", async () => {

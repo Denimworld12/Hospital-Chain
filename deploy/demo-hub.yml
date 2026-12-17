@@ -27,9 +27,12 @@ services:
       # per client address (a value that is not a positive whole number stops the hub from starting)
       DEMO_HOLD_S: ${DEMO_HOLD_S:-12}
       DEMO_MAX_CLIENTS: ${DEMO_MAX_CLIENTS:-200}
-      DEMO_MAX_PER_ADDRESS: ${DEMO_MAX_PER_ADDRESS:-4}
-      # 1 only behind a reverse proxy you run: the per-address cap then counts the address it appends to X-Forwarded-For
-      DEMO_TRUST_PROXY: ${DEMO_TRUST_PROXY:-}
+      DEMO_MAX_PER_ADDRESS: ${DEMO_MAX_PER_ADDRESS:-16}
+      # new viewers per client address a minute (a page reconnecting in a loop)
+      DEMO_MAX_CONNECTS_PER_MINUTE: ${DEMO_MAX_CONNECTS_PER_MINUTE:-30}
+      # the reverse proxies in front (addresses or CIDR ranges, comma-separated, e.g. 172.16.0.0/12): only their
+      # X-Forwarded-For is read, and the per-address limits then count the viewer's own address
+      DEMO_TRUSTED_PROXIES: ${DEMO_TRUSTED_PROXIES:-}
       # set to the public page's origin (https://demo.example.org) so other sites cannot embed the stream
       DEMO_ALLOWED_ORIGIN: ${DEMO_ALLOWED_ORIGIN:-}
       # how often each viewer gets a snapshot: the main lever on bandwidth (sizes and cost: the README's "The demo hub")
@@ -40,6 +43,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    # measured: about 70 MB idle, about 85 MB at 200 viewers (README, "Load and cost")
     mem_limit: 256m
     cpus: 0.5
     pids_limit: 64

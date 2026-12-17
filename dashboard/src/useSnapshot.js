@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { UNAUTHORIZED, notAuthorized } from "./auth.js";
-import { demoConnection } from "./demoState.js";
+import { decodeFrame, demoConnection, hubAnswer } from "./demoState.js";
 
 // "update" events (one per POST /update a node logged) go to subscribers instead of React state,
 // so a busy run animates envelopes without re-rendering the whole dashboard.
@@ -23,19 +23,27 @@ export function useSnapshot({ demo = false } = {}) {
     let timer;
     let closed = false;
     let opened = false;
+    let frames = Promise.resolve(); // demo frames, decoded in the order they came
+    const handle = (msg) => {
+      if (msg.type === "snapshot") setSnapshot(msg.data);
+      else if (msg.type === "update") for (const fn of updateListeners) fn(msg.data);
+    };
     const connect = () => {
       const proto = window.location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(`${proto}://${window.location.host}${demo ? "/demo/ws" : "/ws"}`);
+      ws.binaryType = "arraybuffer";
       ws.onopen = () => {
         retry.current = 0;
         opened = true;
         setConnection("live");
       };
       ws.onmessage = (ev) => {
+        if (demo) {
+          frames = frames.then(() => decodeFrame(ev.data)).then((msg) => closed || handle(msg)).catch(() => {});
+          return;
+        }
         try {
-          const msg = JSON.parse(ev.data);
-          if (msg.type === "snapshot") setSnapshot(msg.data);
-          else if (msg.type === "update") for (const fn of updateListeners) fn(msg.data);
+          handle(JSON.parse(ev.data));
         } catch {
           /* ignore malformed frames */
         }
@@ -44,7 +52,7 @@ export function useSnapshot({ demo = false } = {}) {
         if (closed) return;
         const delay = Math.min(5000, 500 * 2 ** retry.current++);
         if (demo) {
-          fetch("/api/auth/me").then((r) => r.json()).catch(() => null).then((me) => {
+          fetch("/api/auth/me").then(hubAnswer).catch(() => null).then((me) => {
             if (closed) return;
             const state = demoConnection(me, { opened });
             setConnection(state);

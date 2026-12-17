@@ -10,3 +10,17 @@ export function demoConnection(me, { opened }) {
   if (me.demo_hub !== true) return "unavailable";
   return opened ? "reconnecting" : "busy";
 }
+
+// The hub's answer to GET /api/auth/me, or null when it did not answer as itself: an error status (a proxy's or a
+// CDN's 429 or 502, even with a JSON body) says nothing about what the hub is, so the page tries again.
+export async function hubAnswer(res) {
+  return res.ok ? res.json() : null;
+}
+
+// A message on the demo stream: small ones are JSON text, large ones (snapshots) gzipped JSON in a binary frame
+// (server/demo-hub.js gzips each once for every viewer).
+export async function decodeFrame(data) {
+  if (typeof data === "string") return JSON.parse(data);
+  const text = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  return JSON.parse(text);
+}

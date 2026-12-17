@@ -11,21 +11,30 @@
 //   node server/demo-hub.js        (docker compose -f deploy/demo-hub.yml up -d --build: the README's one command)
 //
 // It is open to anyone, so no one client may hold it: at most DEMO_MAX_PER_ADDRESS viewers per client address
-// (behind a trusted reverse proxy, DEMO_TRUST_PROXY=1 reads the address the proxy appended to X-Forwarded-For),
-// at most DEMO_MAX_CLIENTS in all; every viewer is pinged and dropped if it stops answering; a viewer that stops
-// reading is skipped while its send buffer is over the limit and dropped if it stays there; and messages are
-// compressed (permessage-deflate) when the browser offers it, about 5x less to send.
+// (an IPv6 address counts by its /64; behind a reverse proxy listed in DEMO_TRUSTED_PROXIES, the address that proxy
+// put in X-Forwarded-For), at most DEMO_MAX_CONNECTS_PER_MINUTE new viewers per address a minute, and at most
+// DEMO_MAX_CLIENTS in all; every viewer is pinged and dropped if it stops answering; and a viewer that stops
+// reading is skipped while its send buffer is over the limit and dropped if it stays there.
+//
+// Every viewer gets the same messages, so each is made once for all of them: a large one (a snapshot) is gzipped
+// once and sent as a binary frame (the page unzips it: src/demoState.js), about 5x less to send. There is no
+// permessage-deflate: it keeps a zlib stream per viewer (about 0.85 MB each, measured: 200 viewers took the hub from
+// 69 MB to 238 MB), where one shared gzip costs nothing per viewer.
 //
 // Settings (environment; a value that is not a positive whole number is refused at start): PORT (8080),
 // DASHBOARD_DIST (../dist), DEMO_RECORDING (./demo-recording.json), DEMO_HOLD_S (12: seconds the finished run
-// stays up before the loop restarts), DEMO_MAX_CLIENTS (200), DEMO_MAX_PER_ADDRESS (4), DEMO_TRUST_PROXY (unset),
-// DEMO_ALLOWED_ORIGIN (unset: any page may show the stream; set, e.g. https://demo.example.org, only that one),
-// DEMO_HEARTBEAT_MS (30000), DEMO_MAX_BUFFERED_BYTES (524288), DEMO_SLOW_MS (10000: how long a viewer may stay
-// over the buffer limit), SNAPSHOT_INTERVAL_MS (1000), UPDATES_INTERVAL_MS (250).
+// stays up before the loop restarts), DEMO_MAX_CLIENTS (200), DEMO_MAX_PER_ADDRESS (16),
+// DEMO_MAX_CONNECTS_PER_MINUTE (30), DEMO_TRUSTED_PROXIES (unset: comma-separated addresses or CIDR ranges of the
+// reverse proxies in front; unset, X-Forwarded-For is never read), DEMO_ALLOWED_ORIGIN (unset: any page may show
+// the stream; set, e.g. https://demo.example.org, only that one), DEMO_HEARTBEAT_MS (30000),
+// DEMO_MAX_BUFFERED_BYTES (524288), DEMO_SLOW_MS (10000: how long a viewer may stay over the buffer limit),
+// SNAPSHOT_INTERVAL_MS (1000), UPDATES_INTERVAL_MS (250).
 
 import http from "node:http";
 import fs from "node:fs";
+import { BlockList, isIP, isIPv4, isIPv6 } from "node:net";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { WebSocketServer } from "ws";
 import { DemoLoop } from "./demo.js";
 import { parseUrl, send, serveStatic } from "./static.js";
@@ -49,14 +58,67 @@ export function positiveInt(name, value, fallback) {
   return n;
 }
 
-// The viewer's address: the TCP peer, or, behind a trusted proxy, the last address in X-Forwarded-For (the one
-// the proxy itself appended; anything before it is whatever the client claimed).
-export function clientAddress(req, trustProxy) {
-  if (trustProxy) {
-    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map((a) => a.trim()).filter(Boolean);
-    if (forwarded.length) return forwarded[forwarded.length - 1];
+// "::ffff:203.0.113.7" (an IPv4 peer on a dual-stack socket) is 203.0.113.7; a zone ("fe80::1%en0") is dropped.
+const plainIp = (ip) => {
+  const bare = String(ip || "").trim().split("%")[0];
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(bare);
+  return mapped ? mapped[1] : bare;
+};
+const ipType = (ip) => (isIPv4(ip) ? "ipv4" : isIPv6(ip) ? "ipv6" : null);
+
+// DEMO_TRUSTED_PROXIES: the reverse proxies whose X-Forwarded-For is believed, as comma-separated addresses or CIDR
+// ranges ("10.0.0.5, 172.16.0.0/12"). Unset: none (null). Anything that is not an address or a range is refused.
+export function trustedProxies(list) {
+  const entries = String(list || "").split(",").map((e) => e.trim()).filter(Boolean);
+  if (!entries.length) return null;
+  const proxies = new BlockList();
+  for (const entry of entries) {
+    const [ip, bits, extra] = entry.split("/");
+    const type = ipType(ip);
+    const max = type === "ipv4" ? 32 : 128;
+    if (!type || extra !== undefined || (bits !== undefined && !(/^\d+$/.test(bits) && Number(bits) <= max))) {
+      throw new Error(`DEMO_TRUSTED_PROXIES: ${JSON.stringify(entry)} is not an address or a CIDR range`);
+    }
+    if (bits === undefined) proxies.addAddress(ip, type);
+    else proxies.addSubnet(ip, Number(bits), type);
   }
-  return req.socket.remoteAddress || "unknown";
+  return proxies;
+}
+
+const listed = (proxies, ip) => Boolean(proxies && ipType(ip) && proxies.check(ip, ipType(ip)));
+
+// The address a viewer counts against: an IPv4 address, or an IPv6 address's /64 (one host usually has a whole /64).
+export function addressKey(ip) {
+  const plain = plainIp(ip);
+  if (!isIPv6(plain)) return plain || "unknown";
+  const [head, tail] = plain.split("::");
+  const groups = (part) => (part ? part.split(":") : []);
+  const width = (gs) => gs.reduce((n, g) => n + (g.includes(".") ? 2 : 1), 0);
+  const all = tail === undefined ? groups(head)
+    : [...groups(head), ...Array(8 - width(groups(head)) - width(groups(tail))).fill("0"), ...groups(tail)];
+  return `${all.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
+}
+
+// The viewer's address: the TCP peer; or, when the peer is a trusted proxy, the nearest address in X-Forwarded-For
+// that is not one of the trusted proxies (each proxy appends the address it got the request from: anything to the
+// left of that is whatever the client claimed). A peer that is not a trusted proxy is never believed.
+export function clientAddress(req, proxies) {
+  const peer = plainIp(req.socket.remoteAddress);
+  if (!listed(proxies, peer)) return addressKey(peer);
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map(plainIp).filter((ip) => isIP(ip));
+  while (forwarded.length && listed(proxies, forwarded[forwarded.length - 1])) forwarded.pop();
+  return addressKey(forwarded.length ? forwarded[forwarded.length - 1] : peer);
+}
+
+// A loopback or private address: with no trusted proxy set, viewers all arriving from one of these is a proxy in front.
+const PRIVATE = new BlockList();
+for (const [ip, bits, type] of [["127.0.0.0", 8, "ipv4"], ["10.0.0.0", 8, "ipv4"], ["172.16.0.0", 12, "ipv4"],
+  ["192.168.0.0", 16, "ipv4"], ["::1", 128, "ipv6"], ["fc00::", 7, "ipv6"]]) PRIVATE.addSubnet(ip, bits, type);
+
+// One message for every viewer, made once: JSON text when it is small, else gzipped JSON in a binary frame.
+export function frame(msg) {
+  const text = JSON.stringify(msg);
+  return text.length < 1024 ? text : gzipSync(text);
 }
 
 const env = process.env;
@@ -67,8 +129,9 @@ export function startDemoHub({
   recording = env.DEMO_RECORDING || fileURLToPath(new URL("./demo-recording.json", import.meta.url)),
   holdS = positiveInt("DEMO_HOLD_S", env.DEMO_HOLD_S, 12),
   maxClients = positiveInt("DEMO_MAX_CLIENTS", env.DEMO_MAX_CLIENTS, 200),
-  maxPerAddress = positiveInt("DEMO_MAX_PER_ADDRESS", env.DEMO_MAX_PER_ADDRESS, 4),
-  trustProxy = env.DEMO_TRUST_PROXY === "1",
+  maxPerAddress = positiveInt("DEMO_MAX_PER_ADDRESS", env.DEMO_MAX_PER_ADDRESS, 16),
+  maxConnectsPerMinute = positiveInt("DEMO_MAX_CONNECTS_PER_MINUTE", env.DEMO_MAX_CONNECTS_PER_MINUTE, 30),
+  proxies = trustedProxies(env.DEMO_TRUSTED_PROXIES),
   allowedOrigin = env.DEMO_ALLOWED_ORIGIN || null,
   heartbeatMs = positiveInt("DEMO_HEARTBEAT_MS", env.DEMO_HEARTBEAT_MS, 30000),
   maxBufferedBytes = positiveInt("DEMO_MAX_BUFFERED_BYTES", env.DEMO_MAX_BUFFERED_BYTES, 512 * 1024),
@@ -92,21 +155,34 @@ export function startDemoHub({
     return serveStatic(dist, req, res);
   });
 
-  // permessage-deflate at a light level, without keeping a compression window per viewer between messages
-  const wss = new WebSocketServer({
-    noServer: true,
-    maxPayload: 1024,
-    perMessageDeflate: { zlibDeflateOptions: { level: 1 }, serverNoContextTakeover: true, clientNoContextTakeover: true, threshold: 1024 },
-  });
+  // The latest snapshot, made (and gzipped) once a tick: a new viewer gets this one instead of its own.
+  let latest = null;
+  const snapshotFrame = (fresh = false) => {
+    const at = elapsed();
+    if (fresh || !latest || at - latest.at >= tickMs) latest = { at, data: frame({ type: "snapshot", data: loop.snapshotAt(at) }) };
+    return latest.data;
+  };
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const perAddress = new Map();
+  const connects = new Map(); // new viewers per address in the current minute (cleared every minute)
+  let warned = false;
   const refuse = (socket, status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
   server.on("upgrade", (req, socket, head) => {
     socket.on("error", () => {});
     if (parseUrl(req)?.pathname !== DEMO_WS) return refuse(socket, "404 Not Found");
     if (allowedOrigin && req.headers.origin !== allowedOrigin) return refuse(socket, "403 Forbidden");
-    const address = clientAddress(req, trustProxy);
-    if ((perAddress.get(address) || 0) >= maxPerAddress) return refuse(socket, "429 Too Many Requests");
+    const address = clientAddress(req, proxies);
+    if ((perAddress.get(address) || 0) >= maxPerAddress || (connects.get(address) || 0) >= maxConnectsPerMinute) {
+      if (!proxies && !warned && ipType(address) && PRIVATE.check(address, ipType(address))) {
+        warned = true;
+        console.warn(`demo hub: viewers from ${address} are being refused. If that is a reverse proxy in front of this hub, `
+          + "list it in DEMO_TRUSTED_PROXIES so viewers count by their own address.");
+      }
+      return refuse(socket, "429 Too Many Requests");
+    }
     if (wss.clients.size >= maxClients) return refuse(socket, "503 Service Unavailable");
+    connects.set(address, (connects.get(address) || 0) + 1);
     perAddress.set(address, (perAddress.get(address) || 0) + 1);
     socket.once("close", () => {
       const left = (perAddress.get(address) || 1) - 1;
@@ -119,7 +195,7 @@ export function startDemoHub({
       ws.on("pong", () => (ws.alive = true));
       ws.on("error", () => {}); // an oversized frame is reported as an error: the socket is closed, the hub carries on
       ws.on("message", () => {}); // viewers have nothing to say: anything sent is dropped
-      ws.send(JSON.stringify({ type: "snapshot", data: loop.snapshotAt(elapsed()) }));
+      ws.send(snapshotFrame());
     });
   });
   // A viewer that is not reading (its send buffer over the limit) is skipped, and dropped once it has been for slowMs.
@@ -138,7 +214,8 @@ export function startDemoHub({
   };
 
   const timers = [
-    setInterval(() => wss.clients.size && broadcast(JSON.stringify({ type: "snapshot", data: loop.snapshotAt(elapsed()) })), tickMs),
+    setInterval(() => wss.clients.size && broadcast(snapshotFrame(true)), tickMs),
+    setInterval(() => connects.clear(), 60000),
     // heartbeat: a viewer that did not answer the last ping (a dead connection, a stalled client) is dropped
     setInterval(() => {
       for (const ws of wss.clients) {
@@ -156,10 +233,11 @@ export function startDemoHub({
     const now = elapsed();
     const rows = loop.updatesBetween(sentUpTo, now);
     sentUpTo = now;
-    if (rows.length && wss.clients.size) broadcast(JSON.stringify({ type: "update", data: rows }));
+    if (rows.length && wss.clients.size) broadcast(frame({ type: "update", data: rows }));
   }, updatesMs));
 
-  server.listen(port, () => console.log(`medchain demo hub (read-only, recorded network) on :${port}`));
+  server.listen(port, () => console.log(`medchain demo hub (read-only, recorded network) on :${port}; viewers count by `
+    + (proxies ? `the address in X-Forwarded-For from ${env.DEMO_TRUSTED_PROXIES || "the trusted proxies"}` : "their TCP address")));
   return {
     server,
     wss,
