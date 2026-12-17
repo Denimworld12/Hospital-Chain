@@ -410,10 +410,14 @@ slice of the public UCI data once, at enrolment. The
 landing page has no form: a hospital's join code goes only into the installer on its own
 computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
-opens on its **OVERVIEW** at `/app` (the other pages are `/app/topology`, `/app/training`,
-`/app/nodes`, `/app/join-codes` and so on: each page
-has its own address, so a reload or a bookmark comes back to it, and a bookmark from before
-`/app` is sent on to its page). The public pages (landing, sign-in and the two guides below) are only the UI's static
+opens on its **NETWORK** tab at `/app/network`. The organiser console has five tabs: **Network**
+(`/app/network`, with the topology, nodes and join codes under it), **Runs** (`/app/runs`, the training monitor
+and communication, and where a run is started, paused or stopped), **Models**, **Security** (`/app/security`, the
+audit log) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
+bar at the bottom of the screen. Each page has its own address, so a reload or a bookmark comes back to it; an
+older address (`/app`, `/app/training`, `/app/nodes`, `/app/join-codes` and so on, or a bookmark from before
+`/app`) is sent on to the page's new home, and an address that is no page shows a not-found page with the way
+back. The public pages (landing, sign-in and the two guides below) are only the UI's static
 files: they show no live data. Everything with data needs the admin's session: every
 `/api` route and the live snapshot WebSocket refuse a browser without one, on any page
 (`dashboard/server/auth.js`), and a signed-out visit to an `/app` page goes to the

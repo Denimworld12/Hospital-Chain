@@ -45,7 +45,7 @@ function Router() {
   const route = resolve(pathname, hash);
   if (route.redirect) return <Redirect to={route.redirect} />;
   const View = PUBLIC_VIEWS[route.kind];
-  if (View) return <View />;
+  if (View) return <View path={route.path} />;
   if (route.kind === "demo") return <App route={route.path} demo />;
   return <Private page={route.kind} path={route.path} search={search} />;
 }

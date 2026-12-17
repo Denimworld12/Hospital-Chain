@@ -117,6 +117,20 @@ test("every public path renders its public page through the route table, never t
   for (const kind of ["signin", "app"]) assert.equal(PUBLIC_VIEWS[kind], undefined, kind);
 });
 
+test("an unknown public or demo path renders the not-found page, with no network call and no form", () => {
+  for (const path of ["/nope", "/demo/does-not-exist"]) {
+    const route = resolve(path);
+    assert.equal(route.kind, "not-found", path);
+    const View = PUBLIC_VIEWS[route.kind];
+    const { html, calls, err } = render(() => createElement(View, { path: route.path }));
+    assert.ifError(err);
+    assert.deepEqual(calls, [], path);
+    assert.match(html, /data-testid="not-found-page"/, path);
+    assert.match(html, /This page doesn&#x27;t exist/, path);
+    assert.doesNotMatch(html, /<(form|input|textarea|select)[\s>]/i, path);
+  }
+});
+
 test("a public guide page makes no network call, even from its effects", () => {
   for (const [name, Page] of Object.entries(pages)) {
     const { html, calls, err } = render(Page);
