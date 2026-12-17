@@ -18,7 +18,7 @@ import { WebSocketServer } from "ws";
 import { buildSnapshot, latestUpdateId, STALE_AFTER_S, updatesSince } from "./snapshot.js";
 import { Auth, sameOrigin, sessionCookie } from "./auth.js";
 import { directoryAdmin } from "./admin.js";
-import { activityRows, logCsv, logRows } from "./activity.js";
+import { activityRows, logCsvChunks } from "./activity.js";
 import { callNode } from "./control.js";
 import { CHAIN_MEMBERS_SQL, consensusModel, nodeStatus } from "./model.js";
 import { prepareStart, relayTo } from "./relay.js";
@@ -192,8 +192,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.url === "/api/activity" && req.method === "GET") return send(res, 200, { entries: await activityRows(pool) });
     if (req.url === "/api/activity/log.csv" && req.method === "GET") {
-      return send(res, 200, logCsv(await logRows(pool)), "text/csv; charset=utf-8",
-        { "Content-Disposition": 'attachment; filename="medchain-activity-log.csv"' });
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="medchain-activity-log.csv"' });
+      try {
+        for await (const chunk of logCsvChunks(pool)) res.write(chunk);
+        return res.end();
+      } catch (err) {
+        console.warn("log download failed:", err.message);
+        return res.destroy();
+      }
     }
     if (req.url === "/api/settings" && req.method === "GET") return send(res, 200, await settings(user));
     return send(res, 404, { detail: "not found" });
