@@ -36,8 +36,10 @@ export function serveStatic(dist, req, res) {
   } catch {
     return send(res, 400, { detail: "bad request" });
   }
-  let file = path.normalize(path.join(dist, pathname));
-  if (!file.startsWith(dist)) return send(res, 403, { detail: "forbidden" });
+  let file = path.resolve(dist, `.${path.sep}${pathname}`);
+  // inside dist itself: a sibling folder whose name merely starts with dist's (dist-secret/) is outside it
+  const root = path.resolve(dist);
+  if (file !== root && !file.startsWith(root + path.sep)) return send(res, 403, { detail: "forbidden" });
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, "index.html");
   if (!fs.existsSync(file)) return send(res, 404, { detail: "dashboard not built" });
   const type = TYPES[path.extname(file)] || "application/octet-stream";

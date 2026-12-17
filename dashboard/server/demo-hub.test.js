@@ -7,9 +7,10 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { DemoLoop } from "./demo.js";
-import { DEMO_WS, demoApi, startDemoHub } from "./demo-hub.js";
+import { DEMO_WS, clientAddress, demoApi, positiveInt, startDemoHub } from "./demo-hub.js";
 import { encodeRecording } from "./replay.js";
 
 const snap = (round, chain) => ({
@@ -64,35 +65,45 @@ test("the demo hub has no accounts and nothing to control: every /api route but 
   }
 });
 
-let hub;
-let base;
 let dist;
 let recordingFile;
+const SHIPPED = fileURLToPath(new URL("./demo-recording.json", import.meta.url));
+const hubs = [];
 
+const freePort = () => new Promise((resolve) => {
+  const s = net.createServer().listen(0, "127.0.0.1", () => {
+    const p = s.address().port;
+    s.close(() => resolve(p));
+  });
+});
+
+// a demo hub on a free port: { base ("127.0.0.1:port"), hub }
+async function startHub(opts = {}) {
+  const port = await freePort();
+  const hub = startDemoHub({ port, dist, recording: recordingFile, holdS: 1, maxClients: 2, maxPerAddress: 10, tickMs: 100,
+    updatesMs: 50, ...opts });
+  hubs.push(hub);
+  await new Promise((resolve) => hub.server.once("listening", resolve));
+  return { base: `127.0.0.1:${port}`, hub };
+}
+
+let base;
 before(async () => {
   dist = fs.mkdtempSync(path.join(os.tmpdir(), "medchain-demo-dist-"));
   fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html>");
   recordingFile = path.join(dist, "..", `${path.basename(dist)}-recording.json`);
   fs.writeFileSync(recordingFile, JSON.stringify(recording));
-  const port = await new Promise((resolve) => {
-    const s = net.createServer().listen(0, "127.0.0.1", () => {
-      const p = s.address().port;
-      s.close(() => resolve(p));
-    });
-  });
-  base = `127.0.0.1:${port}`;
-  hub = startDemoHub({ port, dist, recording: recordingFile, holdS: 1, maxClients: 2, tickMs: 100, updatesMs: 50 });
-  await new Promise((resolve) => hub.server.once("listening", resolve));
+  ({ base } = await startHub());
 });
 
 after(() => {
-  hub?.close();
+  for (const hub of hubs) hub.close();
   fs.rmSync(dist, { recursive: true, force: true });
   fs.rmSync(recordingFile, { force: true });
 });
 
-const open = (route) => new Promise((resolve, reject) => {
-  const ws = new WebSocket(`ws://${base}${route}`);
+const open = (route, at = base, options = {}) => new Promise((resolve, reject) => {
+  const ws = new WebSocket(`ws://${at}${route}`, options);
   const messages = [];
   ws.on("message", (raw) => messages.push(JSON.parse(String(raw))));
   ws.once("open", () => resolve({ ws, messages }));
@@ -100,8 +111,33 @@ const open = (route) => new Promise((resolve, reject) => {
   ws.once("error", reject);
 });
 
+// A bare WebSocket handshake over TCP: a client that never answers a ping and, with read: false, never reads.
+const rawViewer = (at, { read = true } = {}) => new Promise((resolve, reject) => {
+  const socket = net.connect(Number(at.split(":")[1]), "127.0.0.1", () => {
+    socket.write(`GET ${DEMO_WS} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n`
+      + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+  });
+  socket.on("error", () => {});
+  socket.once("data", (d) => {
+    if (!String(d).startsWith("HTTP/1.1 101")) return reject(new Error(String(d).split("\r\n")[0]));
+    if (read) socket.on("data", () => {});
+    else socket.pause();
+    resolve(socket);
+  });
+});
+
+const until = async (check, ms, what) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.fail(`timed out: ${what}`);
+};
+
 test("anyone can watch the demo stream, with no session: snapshots and sends of the recorded network", async () => {
   const { ws, messages } = await open(DEMO_WS);
+  assert.equal(ws.extensions, "permessage-deflate", "compressed when the browser offers it");
   await new Promise((r) => setTimeout(r, 1300));
   ws.close();
   const snapshots = messages.filter((m) => m.type === "snapshot").map((m) => m.data);
@@ -120,12 +156,79 @@ test("the demo hub serves the UI, refuses the rest, and caps how many watch at o
   assert.equal((await fetch(`http://${base}/demo`, { method: "POST" })).status, 405);
   assert.deepEqual(await (await fetch(`http://${base}/api/auth/me`)).json(),
     { authenticated: false, username: null, account_exists: false, demo_hub: true });
-  await assert.rejects(open("/ws"), /503/, "no hub snapshot stream here: only /demo/ws");
+  await assert.rejects(open("/ws"), /404/, "no hub snapshot stream here: only /demo/ws");
   const a = await open(DEMO_WS);
   const b = await open(DEMO_WS);
   await assert.rejects(open(DEMO_WS), /503/, "a third viewer waits for a free place");
   a.ws.close();
   b.ws.close();
+});
+
+test("one client cannot take every place: a few viewers per address, and the next one from it is refused", async () => {
+  const { base: at } = await startHub({ maxClients: 50, maxPerAddress: 3 });
+  const mine = [await open(DEMO_WS, at), await open(DEMO_WS, at), await open(DEMO_WS, at)];
+  await assert.rejects(open(DEMO_WS, at), /429/, "a fourth socket from the same address");
+  mine[0].ws.close();
+  await new Promise((r) => setTimeout(r, 100));
+  const again = await open(DEMO_WS, at); // its place is free again once one closes
+  again.ws.close();
+  for (const m of mine.slice(1)) m.ws.close();
+});
+
+test("behind a trusted proxy the viewer's address is the one the proxy appended; otherwise the header is ignored", () => {
+  const req = { headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.7" }, socket: { remoteAddress: "127.0.0.1" } };
+  assert.equal(clientAddress(req, true), "203.0.113.7");
+  assert.equal(clientAddress(req, false), "127.0.0.1");
+  assert.equal(clientAddress({ headers: {}, socket: { remoteAddress: "::1" } }, true), "::1");
+});
+
+test("a viewer that stops answering pings is dropped, and one that answers stays", async () => {
+  const { base: at, hub } = await startHub({ maxClients: 10, heartbeatMs: 100 });
+  const healthy = await open(DEMO_WS, at); // the ws client answers pings by itself
+  const silent = await rawViewer(at); // reads, but never sends a pong
+  await until(() => hub.wss.clients.size === 2, 1000, "both connected");
+  await until(() => hub.wss.clients.size === 1, 2000, "the silent viewer dropped");
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(healthy.ws.readyState, WebSocket.OPEN, "the healthy viewer is still watching after several pings");
+  healthy.ws.close();
+  silent.destroy();
+});
+
+test("a viewer that stops reading is skipped, then dropped: its buffer cannot grow without bound", async () => {
+  // the shipped recording (snapshots of tens of KB) sent every 20 ms fills a paused socket quickly
+  const { base: at, hub } = await startHub({ recording: SHIPPED, maxClients: 10, tickMs: 20, heartbeatMs: 60000,
+    maxBufferedBytes: 64 * 1024, slowMs: 300 });
+  const stalled = await rawViewer(at, { read: false });
+  await until(() => hub.wss.clients.size === 1, 1000, "connected");
+  let peak = 0;
+  const watch = setInterval(() => {
+    for (const ws of hub.wss.clients) peak = Math.max(peak, ws.bufferedAmount);
+  }, 5);
+  await until(() => hub.wss.clients.size === 0, 15000, "the stalled viewer dropped");
+  clearInterval(watch);
+  assert.ok(peak < 64 * 1024 + 200 * 1024, `buffered at most one message past the limit (peak ${peak})`);
+  stalled.destroy();
+});
+
+test("with an allowed origin set, other pages cannot show the stream", async () => {
+  const { base: at } = await startHub({ maxClients: 10, allowedOrigin: "https://demo.example.org" });
+  await assert.rejects(open(DEMO_WS, at, { origin: "https://elsewhere.example" }), /403/);
+  await assert.rejects(open(DEMO_WS, at), /403/, "no origin at all");
+  const ok = await open(DEMO_WS, at, { origin: "https://demo.example.org" });
+  ok.ws.close();
+});
+
+test("a limit that is not a positive whole number stops the hub from starting instead of being lifted", () => {
+  assert.equal(positiveInt("X", undefined, 7), 7);
+  assert.equal(positiveInt("X", "", 7), 7);
+  assert.equal(positiveInt("X", "12", 7), 12);
+  for (const bad of ["abc", "0", "-3", "1.5", "NaN"]) assert.throws(() => positiveInt("X", bad, 7), /X must be a positive whole number/);
+  process.env.DEMO_MAX_CLIENTS = "abc";
+  try {
+    assert.throws(() => startDemoHub({ dist, recording: recordingFile }), /DEMO_MAX_CLIENTS/);
+  } finally {
+    delete process.env.DEMO_MAX_CLIENTS;
+  }
 });
 
 test("one hostile client cannot take the hub down: a malformed path gets a 400, an oversized frame closes only that socket", async () => {

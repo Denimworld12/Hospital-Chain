@@ -64,6 +64,24 @@ test("a public frame keeps the training but not where a hospital's computer is o
   for (const leak of ["laptop", "macOS", "ts.net", "10.0.0", "https://", "admin"]) assert.ok(!text.includes(leak), leak);
 });
 
+test("a field the hub's snapshot gains later stays out of a public frame until it is allowed on purpose", () => {
+  const s = snap(2);
+  s.hub_address = "100.64.0.9:8100";
+  s.nodes[0].tailscale_ip = "100.64.0.1";
+  s.run.error = "connect ECONNREFUSED 10.0.0.3";
+  s.audit[0].peer_ip = "10.0.0.2";
+  s.proofs[0].message.clock_source = "ntp.internal.example";
+  s.consensus = { edges: ["a|b"], series: [{ round: 1, "a|b": 0.5, note: "from 10.0.0.1" }], reached: false, node_url: "https://a" };
+  s.model = { available: true, weights: [1], held_out: { auc: 0.8, host: "a-laptop" }, per_hospital: [{ node_id: "a", url: "https://a", held_out: { auc: 0.8 } }] };
+  const text = JSON.stringify(publicSnapshot(s));
+  for (const leak of ["100.64", "10.0.0", "https://", "ntp.internal", "a-laptop", "tailscale", "hub_address", "peer_ip", "error", "note"]) {
+    assert.ok(!text.includes(leak), leak);
+  }
+  const out = publicSnapshot(s);
+  assert.deepEqual(out.consensus.series, [{ round: 1, "a|b": 0.5 }]);
+  assert.equal(out.model.held_out.auc, 0.8);
+});
+
 test("a recording plays back every frame exactly as recorded, made public", () => {
   const snapshots = [3, 4, 4, 5, 6].map((r, i) => ({ t: 100 + i * 1.04, snapshot: snap(r) }));
   const events = [
@@ -112,5 +130,12 @@ test("the shipped recording is a real run: a fourth hospital joins, and the chai
   for (const { snapshot } of frames) {
     assert.ok(snapshot.nodes.every((n) => !("url" in n)));
     assert.ok(snapshot.proofs.every((p) => !p.message?.host));
+    assert.deepEqual(snapshot, publicSnapshot(snapshot), "every frame is exactly its own public form");
+  }
+  // and nothing in the whole file looks like an address, a host, a credential or who ran it
+  const text = JSON.stringify(rec);
+  for (const pattern of [/https?:\/\//, /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/, /ts\.net/, /localhost/, /\.local\b/, /initiated_by/,
+    /token|secret|password/i, /"host"/, /hostname/, /@/]) {
+    assert.ok(!pattern.test(text), String(pattern));
   }
 });

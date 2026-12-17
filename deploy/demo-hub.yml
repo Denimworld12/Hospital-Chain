@@ -17,13 +17,22 @@ services:
     build:
       context: .
       dockerfile: dashboard/Dockerfile
-    image: medchain-dashboard:latest
+    # its own tag, so rebuilding the demo hub never re-tags the image a real hub runs
+    image: medchain-demo-hub:latest
     command: ["node", "server/demo-hub.js"]
+    # the base image's unprivileged user: nothing is written to disk
+    user: node
     environment:
-      # seconds the finished run stays up before the loop starts over, and how many may watch at once
+      # seconds the finished run stays up before the loop starts over; how many may watch at once, in all and
+      # per client address (a value that is not a positive whole number stops the hub from starting)
       DEMO_HOLD_S: ${DEMO_HOLD_S:-12}
       DEMO_MAX_CLIENTS: ${DEMO_MAX_CLIENTS:-200}
-      # how often each viewer gets a snapshot (about 80 KB each): the main lever on bandwidth
+      DEMO_MAX_PER_ADDRESS: ${DEMO_MAX_PER_ADDRESS:-4}
+      # 1 only behind a reverse proxy you run: the per-address cap then counts the address it appends to X-Forwarded-For
+      DEMO_TRUST_PROXY: ${DEMO_TRUST_PROXY:-}
+      # set to the public page's origin (https://demo.example.org) so other sites cannot embed the stream
+      DEMO_ALLOWED_ORIGIN: ${DEMO_ALLOWED_ORIGIN:-}
+      # how often each viewer gets a snapshot (about 89 KB each, about 17 KB compressed): the main lever on bandwidth
       SNAPSHOT_INTERVAL_MS: ${SNAPSHOT_INTERVAL_MS:-1000}
     ports:
       - "${DEMO_HUB_BIND:-127.0.0.1}:${DEMO_HUB_PORT:-8080}:8080"

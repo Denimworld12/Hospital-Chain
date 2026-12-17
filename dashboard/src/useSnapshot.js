@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { UNAUTHORIZED, notAuthorized } from "./auth.js";
+import { demoConnection } from "./demoState.js";
 
 // "update" events (one per POST /update a node logged) go to subscribers instead of React state,
 // so a busy run animates envelopes without re-rendering the whole dashboard.
@@ -10,8 +11,8 @@ export function subscribeUpdates(fn) {
 }
 
 // Live snapshot from the observer server's WebSocket, with automatic reconnect. With { demo }, the demo hub's
-// public stream instead (server/demo-hub.js: a recorded network on a loop); a real hub refuses it, so on one the
-// demo page keeps reconnecting and says it is unavailable.
+// public stream instead (server/demo-hub.js: a recorded network on a loop). When that is refused, the hub is asked
+// what it is (src/demoState.js): a real hub has no demo (the page stops asking), a demo hub is full (it retries).
 export function useSnapshot({ demo = false } = {}) {
   const [snapshot, setSnapshot] = useState(null);
   const [connection, setConnection] = useState("connecting");
@@ -41,13 +42,21 @@ export function useSnapshot({ demo = false } = {}) {
       };
       ws.onclose = () => {
         if (closed) return;
-        // a demo stream this hub never served: it is not a demo hub
-        setConnection(demo && !opened ? "unavailable" : "reconnecting");
-        // a refused upgrade looks like any close: ask whether the session ended (the demo has none)
-        if (!demo) fetch("/api/auth/me").then((r) => r.json()).then((me) => {
+        const delay = Math.min(5000, 500 * 2 ** retry.current++);
+        if (demo) {
+          fetch("/api/auth/me").then((r) => r.json()).catch(() => null).then((me) => {
+            if (closed) return;
+            const state = demoConnection(me, { opened });
+            setConnection(state);
+            if (state !== "unavailable") timer = setTimeout(connect, delay);
+          });
+          return;
+        }
+        setConnection("reconnecting");
+        // a refused upgrade looks like any close: ask whether the session ended
+        fetch("/api/auth/me").then((r) => r.json()).then((me) => {
           if (!me.authenticated) window.dispatchEvent(new Event(UNAUTHORIZED));
         }).catch(() => {});
-        const delay = Math.min(5000, 500 * 2 ** retry.current++);
         timer = setTimeout(connect, delay);
       };
       ws.onerror = () => ws.close();

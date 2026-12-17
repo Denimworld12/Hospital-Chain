@@ -61,36 +61,62 @@ export function patch(prev, p) {
   return out;
 }
 
-// What a public page may show of a snapshot. The demo is for anyone, so it keeps the training (chain, metrics,
-// consensus, communication, the audit journal's update rows, the signature status) and drops what says where a
-// hospital's computer is or what it runs: node URLs, the signed proofs' host facts, audit details beyond the
-// checksum check, and the run's initiator.
+// What a public page may show of a snapshot: an allowlist of the fields the demo's pages render, so a field added
+// to the hub's snapshot later stays out of the next recording until it is added here on purpose. It keeps the
+// training (chain, metrics, consensus, communication, the audit journal's update rows, the signature status) and
+// leaves out what says where a hospital's computer is or what it runs (node URLs, the signed proofs' host facts),
+// audit details beyond the checksum check, error text, and who started the run.
+const pick = (o, keys) => (isObject(o) ? Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]])) : null);
+const list = (a, fn) => (Array.isArray(a) ? a.map(fn) : []);
+// a row of a series: its numbers only (series rows are keyed by round, node or edge id)
+const numbers = (o) => (isObject(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => v === null || typeof v === "number")) : null);
+const ids = (a) => list(a, String);
+
+const NODE = ["node_id", "display_name", "patients", "neighbours", "engine", "run_id", "run_state", "current_round", "epoch",
+  "chain", "in_chain", "membership_round", "registered_at", "seconds_since_heartbeat", "status"];
+const AUDIT = ["id", "ts", "node_id", "event", "run_id", "round", "sender", "receiver", "payload_bytes", "checksum"];
+const CONSENSUS = ["edges", "epsilon", "latest_round", "latest_max", "reached", "converged_round", "epoch", "epoch_start_round"];
+const COMM = ["round", "bytes_this_round", "full_precision_bytes_this_round", "ref32_bytes_this_round", "messages_this_round",
+  "failed_this_round", "hospitals_this_round", "total_bytes", "ref32_total_bytes", "coordinate_bytes_total", "messages_total",
+  "d", "bits", "hospitals", "links", "packets_per_round"];
+const MODEL = ["available", "run_id", "run_state", "engine", "round", "converged_round", "hospitals", "features", "weights",
+  "max_distance"];
+
 export function publicSnapshot(s) {
   if (!isObject(s)) return s;
-  const out = { ...s };
-  out.nodes = (s.nodes || []).map((n) => {
-    const copy = { ...n };
-    delete copy.url;
-    return copy;
-  });
-  out.proofs = (s.proofs || []).map((p) => {
-    const m = p.message || {};
-    return {
-      ...p,
-      rejection: null,
-      message: p.message ? { data_rows: m.data_rows ?? null, neighbours_rtt_ms: m.neighbours_rtt_ms ?? null } : null,
-    };
-  });
-  out.audit = (s.audit || []).map((r) => ({
-    ...r,
-    detail: r.detail && typeof r.detail.verified === "boolean" ? { verified: r.detail.verified } : null,
+  const out = pick(s, ["generated_at", "engine", "heartbeat_stale_after_s"]);
+  out.nodes = list(s.nodes, (n) => ({ ...pick(n, NODE), neighbours: ids(n?.neighbours), chain: n?.chain == null ? null : ids(n.chain) }));
+  out.topology = s.topology
+    ? { ...pick(s.topology, ["epoch", "membership_round"]), chain: ids(s.topology.chain), links: ids(s.topology.links), left: ids(s.topology.left) }
+    : null;
+  out.run = s.run
+    ? { ...pick(s.run, ["run_id", "total_rounds", "engine", "started_at", "state"]),
+      missing: list(s.run.missing, (m) => pick(m, ["node_id", "display_name"])) }
+    : null;
+  out.metrics = isObject(s.metrics)
+    ? Object.fromEntries(Object.entries(s.metrics).map(([id, rows]) => [id, list(rows, (r) => pick(r, ["round", "loss", "accuracy", "train_loss"]))]))
+    : {};
+  out.network_loss = list(s.network_loss, numbers);
+  out.consensus = s.consensus ? { ...pick(s.consensus, CONSENSUS), edges: ids(s.consensus.edges), series: list(s.consensus.series, numbers) } : null;
+  out.comm = s.comm ? { ...pick(s.comm, COMM), per_round: list(s.comm.per_round, numbers) } : null;
+  out.audit = list(s.audit, (r) => ({
+    ...pick(r, AUDIT),
+    detail: r?.detail && typeof r.detail.verified === "boolean" ? { verified: r.detail.verified } : null,
   }));
-  if (s.run) {
-    out.run = { ...s.run };
-    delete out.run.initiated_by;
-  }
+  out.proofs = list(s.proofs, (p) => ({
+    ...pick(p, ["node_id", "display_name", "enrolled", "status", "seconds_since_proof", "key_fingerprint"]),
+    rejection: null,
+    message: p?.message ? { data_rows: p.message.data_rows ?? null, neighbours_rtt_ms: numbers(p.message.neighbours_rtt_ms) } : null,
+  }));
   // the consensus model card (GET /api/model) the record script adds: who did not answer, but not why
-  if (isObject(s.model)) out.model = { ...s.model, unreachable: (s.model.unreachable || []).map((u) => ({ node_id: u.node_id })) };
+  if (isObject(s.model)) {
+    out.model = {
+      ...pick(s.model, MODEL),
+      held_out: numbers(s.model.held_out),
+      per_hospital: list(s.model.per_hospital, (h) => ({ ...pick(h, ["node_id", "display_name", "round"]), held_out: numbers(h?.held_out) })),
+      unreachable: list(s.model.unreachable, (u) => ({ node_id: u?.node_id })),
+    };
+  }
   return out;
 }
 

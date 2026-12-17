@@ -7,6 +7,21 @@ export const clock = (seconds) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+// What the banner says, by the stream's state (src/demoState.js) and the loop's position.
+function bannerText(connection, loop) {
+  if (connection === "unavailable") {
+    return "This hub runs a real network, not the demo: the demo runs on a MedChain demo hub.";
+  }
+  if (connection === "busy") return "The demo hub is full or out of reach right now. Trying again...";
+  if (!loop) return "Connecting to the demo hub...";
+  if (connection === "reconnecting") return "Lost the demo stream. Reconnecting...";
+  if (loop.ended) {
+    return "The run is over: the hospitals agreed on one model. It starts again in a moment. "
+      + "An organiser watches their own network on their own hub.";
+  }
+  return "A real training run on public data, on a loop: three hospitals train, a fourth joins, they agree on one model.";
+}
+
 // The read-only demo's banner (/demo): says plainly that what follows is a recording on a loop, shows how far
 // this pass has played (`loop`: the demo hub's snapshot.demo), and leads back to what MedChain is. (No sign-in:
 // a demo hub has no accounts, and an organiser signs in on their own hub.)
@@ -16,11 +31,7 @@ export default function DemoBanner({ loop, connection }) {
       <div className="page demo-banner__inner">
         <p className="demo-banner__text">
           <strong>Demo: recorded, nothing is live.</strong>{" "}
-          {connection === "unavailable"
-            ? "This hub runs a real network and has no demo: the demo runs on a MedChain demo hub."
-            : loop?.ended
-              ? "The run is over: the hospitals agreed on one model. It starts again in a moment. An organiser watches their own network on their own hub."
-              : "A real training run on public data, on a loop: three hospitals train, a fourth joins, they agree on one model."}
+          {bannerText(connection, loop)}
         </p>
         <div className="demo-banner__actions">
           {loop?.duration > 0 && (

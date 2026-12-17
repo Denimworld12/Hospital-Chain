@@ -456,19 +456,34 @@ Ops notes, for whoever puts one on the internet (this repository deploys nothing
 - **Exposure.** It listens on loopback unless `DEMO_HUB_BIND` says otherwise. Put it behind
   a TLS reverse proxy that passes WebSocket upgrades on `/demo/ws`, or set
   `DEMO_HUB_BIND=0.0.0.0` only on a host whose firewall admits just that proxy.
-  `DEMO_HUB_PORT` moves the published port.
-- **Hardening.** The container runs with a read-only filesystem, no Linux capabilities,
-  `no-new-privileges`, 256 MB of memory, half a CPU and 64 processes at most
-  (`deploy/demo-hub.yml`). It needs no volume and keeps no state: a restart just starts the
-  loop again. `GET /healthz` is its health check.
-- **Load and cost.** Each viewer gets one snapshot a second (about 80 KB on average, up to
-  120 KB at the end of the run: the same full snapshot a real hub sends), which is about
-  290 MB per viewer-hour, uncompressed. `DEMO_MAX_CLIENTS` (200) caps viewers at once, which
-  caps the outbound rate at about 16 MB/s; a later viewer is refused until a place frees up.
-  `SNAPSHOT_INTERVAL_MS` (1000) sends snapshots less often to cut that. The CPU and memory
-  are small, so bandwidth sets the price: the smallest VPS plans (one vCPU, 512 MB to 1 GB)
-  are enough, and the included egress decides how many viewer-hours a month it serves
-  (1 TB is about 3,400 viewer-hours).
+  `DEMO_HUB_PORT` moves the published port. Behind a proxy you run, set `DEMO_TRUST_PROXY=1`
+  so the per-address cap counts the address the proxy appends to `X-Forwarded-For` (without
+  it, every viewer would share the proxy's address). `DEMO_ALLOWED_ORIGIN` set to the public
+  page's origin stops other sites from embedding the stream.
+- **Hardening.** The container runs as the image's unprivileged `node` user, with a read-only
+  filesystem, no Linux capabilities, `no-new-privileges`, 256 MB of memory, half a CPU and
+  64 processes at most (`deploy/demo-hub.yml`), under its own image tag
+  (`medchain-demo-hub`). It needs no volume and keeps no state: a restart just starts the
+  loop again. `GET /healthz` is its health check. A limit set to anything but a positive
+  whole number stops it from starting rather than being ignored.
+- **Fair use.** No one client can hold the hub. Each address gets at most
+  `DEMO_MAX_PER_ADDRESS` (4) viewers, and the next one from it is refused (429). There are
+  at most `DEMO_MAX_CLIENTS` (200) viewers in all, and later ones are refused (503) until a
+  place frees up; the demo page then says the demo hub is full and keeps retrying. Every
+  viewer is pinged every 30 s and dropped if it does not answer. A viewer that stops
+  reading is skipped while more than 512 KB waits for it, and dropped after 10 s of that,
+  so a stalled client cannot grow the hub's memory.
+- **Load and cost.** Each viewer gets one snapshot a second: about 81 KB on average (up to
+  120 KB at the end of the run, the same full snapshot a real hub sends). It goes out
+  compressed (permessage-deflate, which every current browser offers) at about 17 KB on
+  average, 25 KB at most: about 60 MB per viewer-hour (about 290 MB for a client that
+  does not compress). A full hub, 200 viewers around the clock, sends about 3.4 MB/s, about
+  9 TB a month. Filling it takes at least 50 addresses, given the per-address cap.
+  `SNAPSHOT_INTERVAL_MS` (1000) sends snapshots less often, and a lower `DEMO_MAX_CLIENTS`
+  caps the worst case. CPU and memory needs are small, so bandwidth sets the price. The
+  smallest VPS plans (one vCPU, 512 MB to 1 GB) are enough, and their included egress
+  decides how many viewer-hours a month the hub serves (1 TB is about 16,000 compressed
+  viewer-hours).
 - **Updates.** The recording ships in the image, so rebuilding the image (and re-running
   `make demo-hub`) is how a new recording goes live.
 
