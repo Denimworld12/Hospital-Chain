@@ -685,7 +685,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             raise HTTPException(403, detail=f"{sender} is not a neighbour of {cfg.node_id}")
         require_caller(request, sender, peer, run_id, round_num)
 
-        def bad_packet(authenticated: bool = True) -> dict[str, str]:
+        def bad_packet(authenticated: bool = bool(cfg.tls) or signing_key is not None) -> dict[str, str]:
             """A packet I refuse for what it carries. When its sender's identity is established (a TLS-pinned caller,
             or a verified signature) and the packet is for my run in progress, round round_num stops waiting for it
             (node/runner.py Runner.refused) and my answer says the refusal is final (X-MedChain-Refused: final), so
