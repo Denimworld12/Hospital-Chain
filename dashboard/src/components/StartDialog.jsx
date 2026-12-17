@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { EngineChip, PillButton } from "./ui.jsx";
-import { configuredEngines, downHospitals, onlineHospitals, startReadiness } from "../overview.js";
+import { configuredEngines, downHospitals, offerStartAnyway, onlineHospitals, startReadiness } from "../overview.js";
 import { control } from "../useSnapshot.js";
 
 // "Start a training run": what will run (the engine, the hospitals) before anything starts. The engine is the
@@ -10,12 +10,16 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
   const ref = useRef(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // the server can refuse a start the snapshot did not yet show a reason for (a member went stale between pushes):
+  // its 409 says whether Start anyway may override it
+  const [serverForceable, setServerForceable] = useState(false);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
       setMessage("");
+      setServerForceable(false);
       dialog.showModal();
     }
     if (!open && dialog.open) dialog.close();
@@ -35,7 +39,10 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
       // no round count: each node runs its configured training.rounds (config/*.yaml)
       const res = await control("start", force ? { force: true } : {});
       if (res.ok) onClose();
-      else setMessage(res.detail || res.error || "The nodes refused the request.");
+      else {
+        setMessage(res.detail || res.error || "The nodes refused the request.");
+        setServerForceable(res.force_available === true);
+      }
     } catch {
       setMessage("Could not reach the dashboard server.");
     } finally {
@@ -75,7 +82,7 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
       {message && <p className="start-dialog__reason" role="status">{message}</p>}
       <div className="start-dialog__actions">
         <PillButton variant="secondary" onClick={onClose}>Cancel</PillButton>
-        {ready.forceable && (
+        {offerStartAnyway(ready, serverForceable) && (
           <PillButton variant="secondary" onClick={() => start(true)} disabled={busy} data-testid="start-force">
             Start anyway
           </PillButton>

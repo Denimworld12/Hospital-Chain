@@ -3,7 +3,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attention, configuredEngines, keyNumbers, nextAction, onlineHospitals, runStateLabel, startReadiness } from "./overview.js";
+import { attention, configuredEngines, keyNumbers, nextAction, offerStartAnyway, onlineHospitals, runStateLabel,
+  startReadiness } from "./overview.js";
 
 const node = (id, extra = {}) => ({
   node_id: `hospital-${id}`, display_name: `Hospital ${id.toUpperCase()}`, status: "alive", in_chain: true,
@@ -161,4 +162,22 @@ test("a run that ended without agreement says so, in attention and in the next a
   assert.equal(runStateLabel("completed"), "completed");
   const done = snap({ nodes: [node("a"), node("b")], run: { run_id: "r-5", state: "completed", total_rounds: 400, missing: [] } });
   assert.deepEqual(attention(done), []);
+});
+
+test("hospitals on different engines cannot be forced past, even with one down", () => {
+  const s = snap({ nodes: [node("a", { engine: "Q-GADMM (b=2)" }), node("b", { engine: "GADMM full precision" }),
+    node("c", { status: "down", engine: "Q-GADMM (b=2)" })] });
+  const ready = startReadiness(s);
+  assert.match(ready.reason, /different engines/);
+  assert.equal(ready.forceable, undefined);
+  assert.equal(offerStartAnyway(ready, true), false, "not even when the server says a member is stale");
+});
+
+test("Start anyway is offered for a down hospital, or when the server found a member stale the snapshot missed", () => {
+  const down = startReadiness(snap({ nodes: [node("a"), node("b", { status: "down" }), node("c")] }));
+  assert.equal(offerStartAnyway(down), true);
+  const fine = startReadiness(snap({ nodes: [node("a"), node("b")] }));
+  assert.equal(offerStartAnyway(fine), false);
+  assert.equal(offerStartAnyway(fine, true), true, "the server's 409 said force_available");
+  assert.equal(offerStartAnyway(startReadiness(snap({ nodes: [node("a")] })), true), false);
 });

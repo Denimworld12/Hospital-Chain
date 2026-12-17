@@ -15,7 +15,12 @@ export default function ConsensusPanel({ snapshot }) {
       <div className="card consensus__card">
         <div className="consensus__head">
           <h3 className="consensus__title">Primal residual per edge</h3>
-          {c.reached && <Pill className="status-pill--sage" data-testid="consensus-pill">Consensus reached</Pill>}
+          {c.reached && snapshot?.run?.state !== "ended_without_consensus" && (
+            <Pill className="status-pill--sage" data-testid="consensus-pill">Consensus reached</Pill>
+          )}
+          {snapshot?.run?.state === "ended_without_consensus" && (
+            <Pill className="status-pill--orange" data-testid="consensus-no-agreement">Ended without agreement</Pill>
+          )}
         </div>
         {c.edges.length ? (
           <>

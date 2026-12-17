@@ -365,9 +365,9 @@ class ChainRoundScheduler(Runner):
                 r += 1
                 if r <= self.total_rounds:
                     await asyncio.sleep(self.cfg.timing.round_pause_s)
-            # agreement: this node saw every edge below epsilon, or a neighbour did and passed on the stop round.
-            # Without either, the run used up its round limit and its hospitals still hold different models.
-            agreed = self.converged_round is not None or self.stop_at is not None
+            # agreement: this node detected consensus itself (a stop a neighbour proposes is adopted only after that,
+            # _finish_round). Without it, the run used up its round limit and the hospitals' models still differ.
+            agreed = self.converged_round is not None
             self.state = "completed" if agreed else ENDED_WITHOUT_CONSENSUS
             last = asdict(self.history[-1]) if self.history else {}
             self.db.audit(node_id=self.cfg.node_id, event="run_completed" if agreed else "run_ended_without_consensus",

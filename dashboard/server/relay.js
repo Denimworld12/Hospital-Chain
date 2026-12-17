@@ -44,7 +44,10 @@ export function startRefusal(nodes, staleAfter, { force = false } = {}) {
 export async function relayTo(action, body, nodes, post) {
   if (!nodes.length) return { status: 503, body: { detail: "No hospital node is alive." } };
   if (action === "stop") return stopAll(nodes, post);
-  const payload = action === "start" ? { rounds: body.rounds, initiated_by: "dashboard" } : {};
+  const payload = action !== "start" ? {}
+    : body.forced ? { rounds: body.rounds, initiated_by: "dashboard (forced)", forced_by: body.forced.by,
+                      forced_past: body.forced.stale }
+      : { rounds: body.rounds, initiated_by: "dashboard" };
   let last = null;
   for (const node of nodes) {
     const out = await attempt(node, payload, post);

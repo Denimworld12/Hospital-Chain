@@ -60,18 +60,26 @@ export function startReadiness(snapshot, connection = "live") {
   if (online < MIN_HOSPITALS) {
     return { ok: false, reason: `Needs ${MIN_HOSPITALS} online hospitals (${online} now).` };
   }
+  // checked before the down hospitals: a forced start must not skip it
+  const engines = configuredEngines(snapshot);
+  if (engines.length > 1) {
+    return { ok: false, reason: `The hospitals run different engines (${engines.join(", ")}): give every node the `
+      + "same engine: and bits: and restart them." };
+  }
   const down = downHospitals(snapshot);
   if (down.length) {
     return { ok: false, forceable: true, reason: `${down.map(name).join(", ")} ${isAre(down)} down: a run would stall at `
       + `${down.length === 1 ? "its" : "their"} neighbours and end without agreement. Wait for `
       + `${down.length === 1 ? "it" : "them"}, remove ${down.length === 1 ? "it" : "them"} on Nodes, or start anyway.` };
   }
-  const engines = configuredEngines(snapshot);
-  if (engines.length > 1) {
-    return { ok: false, reason: `The hospitals run different engines (${engines.join(", ")}): give every node the `
-      + "same engine: and bits: and restart them." };
-  }
   return { ok: true, reason: null };
+}
+
+// Whether the Start dialog offers "Start anyway": when the snapshot shows a down hospital (forceable), or when the
+// snapshot saw no problem but the server's 409 said a member had just gone stale (force_available). Never past any
+// other reason, such as hospitals on different engines.
+export function offerStartAnyway(ready, serverForceable = false) {
+  return !!ready.forceable || (ready.ok && serverForceable === true);
 }
 
 // The one thing to do next: { kind, title, body, to? (a page), start? (opens the Start dialog) }.

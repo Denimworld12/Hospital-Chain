@@ -101,3 +101,13 @@ test("silence reads in seconds, minutes or hours", () => {
   assert.equal(silentFor(240), "4 min");
   assert.equal(silentFor(3 * 3600 + 100), "3 h");
 });
+
+test("a forced start tells the node who forced it past which stale members, so its audit log records it", async () => {
+  const { calls, post } = fakeChain();
+  const stale = [{ node_id: "hospital-c", display_name: "St Mary's", seconds_since_heartbeat: 10800 }];
+  await relayTo("start", { rounds: 5, forced: { by: "admin", stale } }, CHAIN, post);
+  assert.deepEqual(calls[0].payload, { rounds: 5, initiated_by: "dashboard (forced)", forced_by: "admin", forced_past: stale });
+  calls.length = 0;
+  await relayTo("start", { rounds: 5 }, CHAIN, post);
+  assert.deepEqual(calls[0].payload, { rounds: 5, initiated_by: "dashboard" }, "an ordinary start carries no override");
+});

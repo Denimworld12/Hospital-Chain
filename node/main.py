@@ -92,6 +92,9 @@ class StartRequest(BaseModel):
     rounds: int | None = Field(default=None, ge=1, le=500)
     origin: str | None = None
     initiated_by: str | None = None
+    # a start the organiser forced past stale chain members (the dashboard's "Start anyway"): who, and which
+    forced_by: str | None = Field(default=None, max_length=200)
+    forced_past: list[dict] | None = Field(default=None, max_length=500)
 
 
 class RejoinRequest(BaseModel):
@@ -547,6 +550,13 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         if outcome == "alone":
             raise HTTPException(409, detail=f"{cfg.node_id} is alone in the chain: a run needs another hospital to join")
         forwarded = {}
+        if outcome == "started" and req.forced_past and not req.origin:
+            # the node that took the forced start records it (when: the audit row's time) in its durable audit log
+            db.audit(node_id=cfg.node_id, event="run_start_forced", run_id=run_id,
+                     detail={"forced_by": req.forced_by, "stale": req.forced_past})
+            log.warning("run %s was started by %s although %s %s stale", run_id, req.forced_by,
+                        ", ".join(str(m.get("node_id")) for m in req.forced_past),
+                        "was" if len(req.forced_past) == 1 else "were")
         if outcome == "started":
             # tell neighbours first so they are listening before our first /update arrives
             forwarded = await flood("/round/start", {"run_id": run_id, "rounds": rounds, "origin": cfg.node_id,

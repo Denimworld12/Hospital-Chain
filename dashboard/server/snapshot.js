@@ -196,6 +196,14 @@ async function proofRows(pool) {
   }
 }
 
+// The residual panel's verdict, settled by how the run ended: a run whose hospitals ended without agreement never
+// reached consensus, even if its last round or two dipped below epsilon (the nodes need 3 rounds in a row), so no
+// screen may say "Consensus reached" for it (RV-U7).
+export function settleConsensus(consensus, state) {
+  if (state !== "ended_without_consensus") return consensus;
+  return { ...consensus, reached: false, ended_without_consensus: true };
+}
+
 // The chain's hospitals that were registered before a run started but never took part in it (no round logged,
 // never on its run id): a laptop that was off, or one cut off behind it. A run that "completed" without them
 // did not train on their data, and the control strip says so. Only once the run is over: while it starts, the
@@ -285,7 +293,7 @@ export async function buildSnapshot(pool) {
     run: run ? { ...run, state, missing: missingFromRun(run, state, nodes, topology, metrics) } : null,
     metrics,
     network_loss: networkLoss,
-    consensus,
+    consensus: settleConsensus(consensus, state),
     comm,
     audit: auditRes.rows,
     proofs: proofsFrom(await proofRows(pool)),

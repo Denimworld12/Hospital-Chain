@@ -64,16 +64,21 @@ async function readJson(req) {
 
 // Relay a button press to the alive chain members (server/relay.js decides which ones).
 // (A hospital that left the chain has no neighbours to flood to, so it is skipped.)
-// Start is refused while a chain member is stale, unless the organiser forces it (startRefusal).
-async function relay(action, body) {
+// Start is refused while a chain member is stale, unless the organiser forces it (startRefusal). A forced start
+// is logged here and carried to the nodes (forced_by, forced_past), whose audit log records it durably.
+async function relay(action, body, user) {
   const { rows: nodes } = await pool.query(
     `SELECT node_id, display_name, url, neighbours, epoch, chain, in_chain,
             EXTRACT(EPOCH FROM (now() - last_heartbeat))::float AS seconds_since_heartbeat
        FROM nodes ORDER BY node_id`,
   );
   if (action === "start") {
-    const refused = startRefusal(nodes, STALE_AFTER_S, { force: body.force });
-    if (refused) return refused;
+    const refused = startRefusal(nodes, STALE_AFTER_S);
+    if (refused && !body.force) return refused;
+    if (refused) {
+      body = { ...body, forced: { by: user, stale: refused.body.stale } };
+      console.warn(`start forced by ${user} past stale members:`, refused.body.stale.map((n) => n.node_id).join(", "));
+    }
   }
   const rows = nodes.filter((n) => n.seconds_since_heartbeat != null && n.seconds_since_heartbeat < STALE_AFTER_S
     && n.in_chain !== false);
@@ -223,7 +228,7 @@ const server = http.createServer(async (req, res) => {
     if (m && req.method === "POST") {
       const body = await readJson(req);
       const rounds = Number.isInteger(body.rounds) && body.rounds > 0 ? body.rounds : undefined;
-      const out = await relay(m[1], { rounds, force: body.force === true });
+      const out = await relay(m[1], { rounds, force: body.force === true }, user);
       return send(res, out.status, out.body);
     }
     const url = new URL(req.url, "http://x");

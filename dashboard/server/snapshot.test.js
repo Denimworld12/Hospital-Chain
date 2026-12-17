@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { commFrom, consensusFrom, currentTopology, hospitalsByRound, missingFromRun, networkLossFrom, proofsFrom,
-  runState } from "./snapshot.js";
+  runState, settleConsensus } from "./snapshot.js";
 import { W, chainLinks, chainMembers, layout } from "../src/topologyLayout.js";
 
 const EPS = 1e-3;
@@ -269,4 +269,12 @@ test("a run that ended without consensus is shown as such, not as completed (RV-
   const nodes = [node("a", "ended_without_consensus"), node("c", "idle", { run_id: null })];
   assert.deepEqual(missingFromRun({ ...run, started_at: "2026-10-11T10:00:00Z" }, "ended_without_consensus", nodes, topology,
     { a: [{ round: 1 }] }).map((n) => n.node_id), ["c"]);
+});
+
+test("a run that ended without agreement never shows Consensus reached, even if its last round dipped below epsilon", () => {
+  // the last round's residual is below epsilon, but the nodes need 3 rounds in a row: they ended without agreement
+  const c = { reached: true, latest_max: 5e-4, epsilon: 1e-3, converged_round: null, edges: ["a|b"] };
+  assert.deepEqual(settleConsensus(c, "ended_without_consensus"), { ...c, reached: false, ended_without_consensus: true });
+  assert.equal(settleConsensus(c, "completed"), c);
+  assert.equal(settleConsensus(c, "running"), c);
 });
