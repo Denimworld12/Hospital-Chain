@@ -132,13 +132,12 @@ export function nextAction(snapshot, connection = "live") {
   const round = Math.max(0, ...onlineHospitals(snapshot).map((n) => n.current_round || 0));
   if (run?.state === "running") {
     return { kind: "running", title: `Training: round ${round} of ${run.total_rounds}`,
-      body: `Run ${run.run_id} is training. Watch how close the hospitals are to agreeing on the training monitor.`,
+      body: `Run ${run.run_id} is training. Watch how close the hospitals are to agreeing on Runs.`,
       to: "/app/runs", cta: "Open Runs" };
   }
   if (run?.state === "paused") {
     return { kind: "paused", title: `Run ${run.run_id} is paused`,
-      body: `It stopped at round ${round} of ${run.total_rounds} and keeps its progress. Resume or stop it from `
-        + "Runs.",
+      body: `It stopped at round ${round} of ${run.total_rounds} and keeps its progress. Resume or stop it on Runs.`,
       to: "/app/runs", cta: "Open Runs" };
   }
   const registered = (snapshot.nodes || []).length;
@@ -209,7 +208,7 @@ export function attention(snapshot) {
   const failed = snapshot.comm?.failed_this_round || 0;
   if (runActive(snapshot) && failed > 0) {
     items.push({ key: "failed", text: `${failed} update${failed === 1 ? "" : "s"} did not arrive in round ${snapshot.comm.round}.`,
-      to: "/app/runs/communication" });
+      to: "/app/runs" });
   }
   return items;
 }

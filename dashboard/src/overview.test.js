@@ -96,7 +96,7 @@ test("attention lists a failed run, hospitals missing from it, refused proofs an
   assert.equal(attention(s)[2].text, "Hospital A's signed check-in was refused: unknown key");
   const lossy = snap({ nodes: [node("a"), node("b")], run: { run_id: "r-9", state: "running", total_rounds: 20 },
     comm: { round: 5, bytes_this_round: 10, failed_this_round: 2 } });
-  assert.deepEqual(attention(lossy), [{ key: "failed", text: "2 updates did not arrive in round 5.", to: "/app/runs/communication" }]);
+  assert.deepEqual(attention(lossy), [{ key: "failed", text: "2 updates did not arrive in round 5.", to: "/app/runs" }]);
 });
 
 test("the engine for the next run is what the online hospitals are configured with, not the last run's", () => {

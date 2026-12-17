@@ -12,16 +12,18 @@ import CheckIns from "./pages/CheckIns.jsx";
 import JoinCodes from "./pages/JoinCodes.jsx";
 import Models from "./pages/Models.jsx";
 import Settings from "./pages/Settings.jsx";
+import Runs from "./pages/Runs.jsx";
 import DemoBanner from "./components/DemoBanner.jsx";
 import { BottomBar, ConsoleHeader, TabPages } from "./components/ConsoleShell.jsx";
 import { NotFound } from "./components/NotFound.jsx";
 import { Capabilities, useReadOnly } from "./capabilities.js";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { Link } from "./router.js";
-import { APP_HOME, DEMO_ROUTES, pageOf, tabOf } from "./routes.js";
+import { APP_HOME, DEMO_ROUTES, pageOf } from "./routes.js";
 import { configuredEngines, runStateLabel, startReadiness } from "./overview.js";
 
-// The run's state and its buttons, on the Runs tab (and on every demo page, read-only). Start opens the Start dialog (engine and hospitals first);
+// The run's state in one line, on every demo page (read-only: the demo has no buttons). The organiser's Start,
+// Pause and Stop live on the Runs tab (pages/Runs.jsx). Start opens the Start dialog (engine and hospitals first);
 // with nothing it could start, it is disabled and says why instead of failing after the click.
 function ControlStrip({ snapshot, connection, onStart }) {
   const readOnly = useReadOnly();
@@ -114,7 +116,7 @@ function DemoNav({ route }) {
 
 // The organiser console, under /app (main.jsx renders it only for a signed-in organiser); route is the page's path.
 // Its frame is the five tabs (components/ConsoleShell.jsx); a path that is no console page shows the not-found page.
-// Start, Pause and Stop live on the Runs tab; every page's header carries the run chip.
+// Start, Pause and Stop live on the Runs tab (pages/Runs.jsx); every page's header carries the run chip.
 // With demo, the pages that show the run under /demo (DEMO_ROUTES), read-only, fed by the demo hub's stream
 // (server/demo-hub.js): the animated topology is its home; no Network tab (its next steps and Remove are the
 // organiser's), no Start, no organiser pages.
@@ -125,7 +127,6 @@ export default function App({ route, username, onLogout, demo = false }) {
   // the page to show, by key: a demo path stands for the console page it replays
   const page = demo ? DEMO_ROUTES.find((r) => r.path === route)?.page : pageOf(route);
   const waiting = demo && !snapshot;
-  const onRuns = tabOf(route)?.key === "runs";
 
   return (
     <Capabilities.Provider value={{ readOnly: demo }}>
@@ -148,7 +149,7 @@ export default function App({ route, username, onLogout, demo = false }) {
       {demo && <DemoBanner loop={snapshot?.demo} connection={connection} />}
       {!demo && <TabPages route={route} />}
       {/* the demo shows nothing until its first frame: no placeholder engine or "0 of 0 hospitals" */}
-      {(demo ? !waiting : onRuns) && <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />}
+      {demo && !waiting && <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />}
       {!demo && <StartDialog open={starting} snapshot={snapshot} connection={connection} onClose={() => setStarting(false)} />}
       <main hidden={waiting} className={demo ? undefined : "console-main"}>
         {!demo && !page && <NotFound path={route} to={APP_HOME} label="Go to Network" />}
@@ -156,8 +157,9 @@ export default function App({ route, username, onLogout, demo = false }) {
           <Network snapshot={snapshot} connection={connection} username={username} onStart={start} />
         )}
         {demo && page === "topology" && <Topology snapshot={snapshot} />}
-        {page === "training" && <TrainingMonitor snapshot={snapshot} />}
-        {page === "communication" && <Communication snapshot={snapshot} />}
+        {!demo && page === "runs" && <Runs snapshot={snapshot} connection={connection} onStart={start} />}
+        {demo && page === "training" && <TrainingMonitor snapshot={snapshot} />}
+        {demo && page === "communication" && <Communication snapshot={snapshot} />}
         {page === "check-ins" && <CheckIns snapshot={snapshot} />}
         {page === "audit" && <AuditLog snapshot={snapshot} />}
         {!demo && page === "assessment" && <Assessment snapshot={snapshot} />}

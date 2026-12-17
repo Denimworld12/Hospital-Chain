@@ -1,45 +1,43 @@
-import { useEffect, useRef, useState } from "react";
-import { EngineChip, PillButton } from "./ui.jsx";
-import { configuredEngines, downHospitals, offerStartAnyway, onlineHospitals, startReadiness } from "../overview.js";
-import { memberStatus, snapshotTime, statusText } from "../memberStatus.js";
+import { useEffect, useState } from "react";
+import { Button, Checkbox, Dialog } from "../ui/index.js";
+import { configuredEngines, offerStartAnyway, onlineHospitals, startReadiness } from "../overview.js";
+import { listed, startAnywayWithout } from "../runs.js";
 import { control } from "../useSnapshot.js";
 
-// "Start a training run": what will run (the engine, the hospitals) before anything starts. The engine is the
-// one every hospital's config sets (`engine:` and `bits:` in config/*.yaml): a node cannot switch engines
-// mid-network, so the dialog shows the choice the network made instead of offering one it would refuse.
+// The Start dialog (design screen O2a). Two forms:
+//   - Start a run: what will run (the model the hospitals were set up with, the hospitals, the round limit), then
+//     Start run.
+//   - Start anyway: when a hospital is not online (the snapshot shows it, or the server's 409 said so with
+//     force_available), the dialog names who the run goes without and what that costs, asks for an explicit
+//     acknowledgement, and says the start is recorded under the organiser's name. Start anyway is never the
+//     primary button, and it stays disabled until the box is ticked.
+// The guard and the force path are the server's, unchanged (server/relay.js): only a press of Start anyway sends
+// { force: true }, and the node that takes it writes run_start_forced to its audit log.
 export default function StartDialog({ open, snapshot, connection, onClose }) {
-  const ref = useRef(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  // the server can refuse a start the snapshot did not yet show a reason for (a member went stale between pushes):
-  // its 409 says whether Start anyway may override it
+  const [understood, setUnderstood] = useState(false);
+  // the server can refuse a start the snapshot did not yet show a reason for (a member went quiet between pushes):
+  // its 409 says whether Start anyway may override it, and whom it named
   const [serverForceable, setServerForceable] = useState(false);
   const [serverStale, setServerStale] = useState([]);
 
   useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      setMessage("");
-      setServerForceable(false);
-      setServerStale([]);
-      dialog.showModal();
-    }
-    if (!open && dialog.open) dialog.close();
+    if (!open) return;
+    setMessage("");
+    setUnderstood(false);
+    setServerForceable(false);
+    setServerStale([]);
   }, [open]);
 
   const ready = startReadiness(snapshot, connection);
+  const anyway = offerStartAnyway(ready, serverForceable);
   const online = onlineHospitals(snapshot);
-  // what the online hospitals report now, not the last run's engine (the config may have changed since)
   const engines = configuredEngines(snapshot);
-  const down = downHospitals(snapshot);
-  const now = snapshotTime(snapshot);
-  // who Start anyway goes ahead without: the snapshot's hospitals not online, else the ones the server's 409 named
-  const missingList = (down.length ? down : serverStale).map((n) => n.display_name || n.node_id);
-  const missing = missingList.length ? missingList.join(", ") : "the hospitals that are not online";
-  const missingPronoun = missingList.length === 1 ? "it" : "them";
+  const without = startAnywayWithout(snapshot, serverStale);
+  const who = without.length ? listed(without.map((n) => n.display_name)) : "the hospitals that are not online";
+  const it = without.length === 1 ? "it" : "them";
 
-  // force: start although a chain member is not online (the server refuses that start otherwise, RV-U7)
   const start = async (force = false) => {
     setBusy(true);
     setMessage("");
@@ -48,70 +46,84 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
       const res = await control("start", force ? { force: true } : {});
       if (res.ok) onClose();
       else {
-        setMessage(res.detail || res.error || "The nodes refused the request.");
+        setMessage(res.detail || res.error || "The hospitals refused the request. Nothing was started.");
         setServerForceable(res.force_available === true);
         setServerStale(Array.isArray(res.stale) ? res.stale : []);
       }
     } catch {
-      setMessage("Could not reach the dashboard server.");
+      setMessage("Could not reach the hub. Nothing was started; try again in a moment.");
     } finally {
       setBusy(false);
     }
   };
 
+  if (anyway) {
+    return (
+      <Dialog open={open} onClose={onClose} alert data-testid="start-dialog" data-mode="anyway"
+        title={`Start without ${who}?`}
+        actions={<>
+          <Button variant="quiet" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={() => start(true)} disabled={!understood} busy={busy}
+            aria-describedby="start-anyway-record" data-testid="start-force">
+            {busy ? "Starting..." : "Start anyway"}
+          </Button>
+        </>}>
+        <ul className="start-dialog__without" data-testid="start-without">
+          {without.map((n) => (
+            <li key={n.node_id}>{n.display_name}{n.status ? `: ${n.status}` : ""}</li>
+          ))}
+        </ul>
+        <p data-testid="start-force-note">
+          A run started now waits for {it} at every round, and will most likely end without agreement. The other
+          hospitals spend that time training without {it}.
+        </p>
+        <Checkbox checked={understood} onChange={(e) => setUnderstood(e.target.checked)} data-testid="start-understand"
+          label={`I understand the run will most likely end without agreement, and that ${who} will not take part.`} />
+        <p className="start-dialog__record" id="start-anyway-record">
+          This start is recorded in the activity log with your name, the time, and which
+          {without.length === 1 ? " hospital was" : " hospitals were"} not online.
+        </p>
+        {message && <p className="start-dialog__message" role="status">{message}</p>}
+      </Dialog>
+    );
+  }
+
   return (
-    // Escape fires "cancel", which closes the dialog: keep React's state in step
-    <dialog ref={ref} className="start-dialog card" aria-labelledby="start-dialog-title" onCancel={onClose}
-      data-testid="start-dialog">
-      <h2 id="start-dialog-title" className="heading start-dialog__title">Start a training run</h2>
-      <section className="start-dialog__row">
-        <p className="eyebrow">Engine</p>
-        {engines.length === 1 && <EngineChip label={engines[0]} />}
-        {engines.length > 1 && (
-          <p className="start-dialog__who" data-testid="start-engines">Different engines: {engines.join(", ")}</p>
-        )}
-        {engines.length === 0 && <p className="start-dialog__who">No hospital is online to report one.</p>}
-        <p className="note">
-          Every hospital trains with the engine its config sets (<code>engine:</code> and <code>bits:</code> in
-          {" "}<code>config/*.yaml</code>). To compare another, change it on every node and restart them.
-        </p>
-      </section>
-      <section className="start-dialog__row">
-        <p className="eyebrow">Hospitals ({online.length} online)</p>
-        <p className="start-dialog__who" data-testid="start-hospitals">
-          {online.length ? online.map((n) => n.display_name || n.node_id).join(" - ") : "No hospital is online."}
-          {down.length > 0 && (
-            <span className="start-dialog__down">
-              {" "}(not online: {down.map((n) => `${n.display_name || n.node_id}, ${statusText(memberStatus(n, now))}`)
-                .join("; ")})
-            </span>
-          )}
-        </p>
-        <p className="note">
-          Each trains on its own patients and sends compressed updates to its neighbours only. The run stops at its
-          configured round limit, or earlier once the hospitals agree on one model.
-        </p>
-      </section>
-      {!ready.ok && <p className="start-dialog__reason" id="start-dialog-reason">{ready.reason}</p>}
-      {offerStartAnyway(ready, serverForceable) && (
-        <p className="note" data-testid="start-force-note">
-          Start anyway begins the run now, without {missing}. It waits for {missingPronoun} at every round and will
-          most likely end without agreement. It is recorded under your name in the activity log.
-        </p>
-      )}
-      {message && <p className="start-dialog__reason" role="status">{message}</p>}
-      <div className="start-dialog__actions">
-        <PillButton variant="secondary" onClick={onClose}>Cancel</PillButton>
-        {offerStartAnyway(ready, serverForceable) && (
-          <PillButton variant="secondary" onClick={() => start(true)} disabled={busy} data-testid="start-force">
-            Start anyway
-          </PillButton>
-        )}
-        <PillButton variant="primary" onClick={() => start()} disabled={busy || !ready.ok}
+    <Dialog open={open} onClose={onClose} data-testid="start-dialog" data-mode="start" title="Start a training run"
+      actions={<>
+        <Button variant="quiet" onClick={onClose}>Cancel</Button>
+        <Button variant="primary" onClick={() => start()} disabled={!ready.ok} busy={busy}
           aria-describedby={ready.ok ? undefined : "start-dialog-reason"} data-testid="start-confirm">
-          {busy ? "Starting..." : "Start training"}
-        </PillButton>
-      </div>
-    </dialog>
+          {busy ? "Starting..." : "Start run"}
+        </Button>
+      </>}>
+      <dl className="start-dialog__facts">
+        <div>
+          <dt>Model</dt>
+          <dd data-testid="start-engines">
+            {engines.length === 1 ? engines[0] : engines.length > 1 ? `Different engines: ${engines.join(", ")}`
+              : "No hospital is online to report one."}
+            <span className="start-dialog__note">
+              Every hospital trains the model it was set up with. Choosing the model for a run arrives in a later update.
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt>Hospitals</dt>
+          <dd data-testid="start-hospitals">
+            {online.length ? `${online.length} online: ${listed(online.map((n) => n.display_name || n.node_id))}`
+              : "No hospital is online."}
+          </dd>
+        </div>
+        <div>
+          <dt>Round limit</dt>
+          <dd>
+            Each hospital&apos;s configured limit. The run stops earlier once the hospitals agree on one model.
+          </dd>
+        </div>
+      </dl>
+      {!ready.ok && <p className="start-dialog__message" id="start-dialog-reason">{ready.reason}</p>}
+      {message && <p className="start-dialog__message" role="status">{message}</p>}
+    </Dialog>
   );
 }

@@ -33,10 +33,10 @@ export const APP_TABS = [
   },
   {
     key: "runs", label: "Runs", path: "/app/runs",
-    pages: [
-      { path: "/app/runs", page: "training", label: "Training monitor" },
-      { path: "/app/runs/communication", page: "communication", label: "Communication" },
-    ],
+    // one page: the next or live run, how the last one ended, and the history (pages/Runs.jsx). The old training
+    // monitor showed each hospital's curves, which the organiser does not see; it and the communication page stay
+    // in the demo only (DEMO_ROUTES)
+    pages: [{ path: "/app/runs", page: "runs", label: "Runs" }],
   },
   {
     key: "models", label: "Models", path: "/app/models",
@@ -72,7 +72,8 @@ export const MOVED = {
   "/app/network/nodes": "/app/network",
   "/app/join-codes": "/app/network/join-codes",
   "/app/training": "/app/runs",
-  "/app/communication": "/app/runs/communication",
+  "/app/communication": "/app/runs",
+  "/app/runs/communication": "/app/runs",
   "/app/assessment": "/app/models/assessment",
   "/app/audit": "/app/security",
 };
