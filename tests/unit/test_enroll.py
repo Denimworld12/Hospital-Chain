@@ -524,7 +524,7 @@ def test_a_hub_without_demo_data_hands_out_no_patient_rows(tmp_path, monkeypatch
         listing = hub.admin("GET", "/admin/join-codes").json()
         assert listing["demo_data"] is False and listing["slices"] == []
         r = hub.admin("POST", "/admin/join-codes", json={"data_slice": "hospital-a.csv"})
-        assert r.status_code == 400 and "brings its own" in r.json()["detail"]
+        assert r.status_code == 400 and "brings its own" in r.json()["detail"] and "demo_data" in r.json()["detail"]
         kit = tmp_path / "kit"
         (port,) = free_ports(1)
         assert enroll.main(["--hub", hub.hub, "--name", "Own Data", "--code", hub.code(), "--advertise", "127.0.0.1",
@@ -547,3 +547,16 @@ def test_a_hub_without_demo_data_hands_out_no_patient_rows(tmp_path, monkeypatch
         assert node.status()["patients"] == 294  # every row of its own export, read through the mapping
     finally:
         hub.stop()
+
+
+def test_slices_dir_without_demo_data_warns_at_config_load(caplog):
+    from directory.enroll import EnrollmentConfig
+    base = {"ca_cert": "a", "ca_key": "b", "observer_cert": "c", "node_template": "d", "slices_dir": "slices"}
+    with caplog.at_level("WARNING", logger="medchain.directory"):
+        EnrollmentConfig.from_yaml(dict(base))
+    assert "demo_data" in caplog.text and "NOT be handed out" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="medchain.directory"):
+        EnrollmentConfig.from_yaml({**base, "demo_data": True})
+        EnrollmentConfig.from_yaml({**base, "demo_data": False})
+    assert caplog.text == ""

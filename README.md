@@ -1508,6 +1508,10 @@ A real hub leaves `demo_data` out (or `false`): it holds and sends no patient ro
 the kit's `data/` folder starts empty, and the hospital puts its own export at
 `data/<node id>.csv`. The **JOIN CODES** page then offers no slice.
 
+Upgrade note: a hub upgraded from an earlier version whose config has `slices_dir` but
+no `demo_data` stops handing out slices (the directory logs a warning at startup). Add
+`demo_data: true` to keep the demo behaviour.
+
 The export must match the data schema (`python -m node.data schema` lists it: each
 column's unit, its usual clinical range, hard limits that catch a wrong unit, and
 the allowed codes). The schema's name and hash are part of the model spec, so the

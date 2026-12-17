@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import math
 import sys
@@ -105,8 +106,15 @@ class Mapping:
         unknown = sorted((set(raw.get("columns") or {}) | set(raw.get("values") or {})) - names)
         if unknown:
             raise ValueError(f"{path}: {unknown} are not schema columns (see `python -m node.data schema`)")
-        return cls({str(k): str(v) for k, v in (raw.get("columns") or {}).items()},
-                   {str(k): {str(a): str(b) for a, b in (v or {}).items()} for k, v in (raw.get("values") or {}).items()})
+        values = {}
+        for col, codes in (raw.get("values") or {}).items():
+            values[str(col)] = {}
+            for a, b in (codes or {}).items():
+                if a is None or isinstance(a, bool):
+                    raise ValueError(f"{path}: values for {col}: key {a!r} is not text (YAML reads unquoted "
+                                     "Yes/No/on/off as true/false): quote it, e.g. \"Yes\": 1")
+                values[str(col)][str(a)] = str(b)
+        return cls({str(k): str(v) for k, v in (raw.get("columns") or {}).items()}, values)
 
     def apply(self, row: dict) -> dict:
         out = {}
@@ -120,10 +128,14 @@ class Mapping:
 def read_rows(path: str | Path, mapping: Mapping | None = None) -> list[dict]:
     """The export's rows, in schema column names (comma- or semicolon-separated CSV)."""
     text = Path(path).read_text(encoding="utf-8-sig")
-    head = text.splitlines()[0] if text else ""
-    rows = list(csv.DictReader(text.splitlines(), delimiter=";" if head.count(";") > head.count(",") else ","))
+    if not text.strip():
+        raise ValueError(f"{path}: empty file")
+    head = text.splitlines()[0]
+    rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=";" if head.count(";") > head.count(",") else ","))
+    if not rows:
+        raise ValueError(f"{path}: no data rows")
     m = mapping or Mapping()
-    missing = [m.columns.get(c.name, c.name) for c in schema() if m.columns.get(c.name, c.name) not in (rows[0] if rows else {})]
+    missing = [m.columns.get(c.name, c.name) for c in schema() if m.columns.get(c.name, c.name) not in rows[0]]
     if missing:
         raise ValueError(f"{path}: no column {missing} (map yours to the schema with --mapping)")
     return [m.apply(r) for r in rows]

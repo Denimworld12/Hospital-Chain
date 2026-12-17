@@ -24,6 +24,7 @@ pins, signatures and chain placement are keyed on the id and its keys, never the
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import secrets
 import time
@@ -42,6 +43,8 @@ from node import pinning, security
 from node.config import engine_settings
 
 from .store import Store
+
+log = logging.getLogger("medchain.directory")
 
 # long enough for the first install's download (about 2 GB, which can take over half an hour) to finish before
 # the hospital enrolls; the code is still single use, and five wrong tries revoke it (Store.code_failure)
@@ -75,6 +78,9 @@ class EnrollmentConfig:
             missing.append("slices_dir (demo_data hands out slices from it)")
         if missing:
             raise ValueError(f"directory enrollment block: missing {missing}")
+        if raw.get("slices_dir") and "demo_data" not in raw:
+            log.warning("enrollment: slices in slices_dir will NOT be handed out because demo_data is off; hospitals "
+                        "must bring their own data. Set demo_data: true for the public-data demo.")
         cfg = cls(**{k: raw[k] for k in cls.__dataclass_fields__ if k in raw})
         return replace(cfg, demo_data=bool(cfg.demo_data))
 
@@ -122,7 +128,8 @@ class Enroller:
         if not 1 <= ttl <= MAX_TTL_MINUTES:
             raise EnrollmentError(400, f"a join code lasts 1 to {MAX_TTL_MINUTES} minutes")
         if data_slice and not self.cfg.demo_data:
-            raise EnrollmentError(400, "this hub hands out no data (demo_data is off): each hospital brings its own")
+            raise EnrollmentError(400, "this hub hands out no data: demo_data is off in the enrollment block (set demo_data: true for the "
+                                       "public-data demo); each hospital brings its own data")
         if data_slice and data_slice not in self.slices():
             raise EnrollmentError(400, f"no data slice {data_slice!r} on the hub (have {self.slices()})")
         expires_at = time.time() + 60 * ttl

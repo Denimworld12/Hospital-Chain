@@ -98,3 +98,28 @@ def test_schema_command_lists_every_column(capsys):
     assert data.main(["schema"]) == 0
     out = capsys.readouterr().out
     assert all(c.name in out for c in data.schema()) and "mg/dl" in out
+
+
+def test_an_unquoted_yes_no_mapping_is_rejected_and_the_quoted_one_maps(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("values:\n  fbs: {Yes: 1, No: 0}\n")
+    with pytest.raises(ValueError, match="quote"):
+        data.Mapping.load(bad)
+    good = tmp_path / "good.yaml"
+    good.write_text("values:\n  fbs: {\"Yes\": 1, \"No\": 0}\n  cp: {1: 1}\n")
+    m = data.Mapping.load(good)
+    row = {"fbs": "Yes", "cp": "1"}
+    assert m.apply(row)["fbs"] == "1" and m.apply({"fbs": "No"})["fbs"] == "0" and m.apply(row)["cp"] == "1"
+
+
+def test_empty_and_header_only_files_are_named_and_quoted_newlines_stay_one_row(tmp_path):
+    f = tmp_path / "e.csv"
+    f.write_text("")
+    with pytest.raises(ValueError, match="empty file"):
+        data.read_rows(f)
+    f.write_text(HEADER + "\n")
+    with pytest.raises(ValueError, match="no data rows"):
+        data.read_rows(f)
+    f.write_text('note,' + HEADER + '\n"two\nlines",54,1,4,140,239,0,0,160,0,1.2,1\n')
+    rows = data.read_rows(f)
+    assert len(rows) == 1 and rows[0]["age"] == "54"
