@@ -8,6 +8,7 @@ the one before it, so no hospital could notice. Now each document names its pred
 the run. These tests deliver two different epoch-5 documents to different hospitals.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import httpx
@@ -102,12 +103,16 @@ def test_two_different_epoch_5_documents_pause_the_run_with_membership_equivocat
     for doc in (honest, evil):
         doc.verify(key.public_key())
     assert honest.digest() != evil.digest()
-    # a and b are shown one history, c and d the other (same chain order, so each applies at once). The run is
-    # live, so a neighbour may already have learned a document from a peer's /update before the push reaches
-    # it: that is "stale" (it holds this very document), or a 409 alarm if it already holds the other one.
-    for node, doc in ((a, honest), (b, honest), (c, evil), (d, evil)):
-        resp = push(node, doc)
-        assert resp.status_code == 409 or resp.json()["status"] in ("applied", "stale")
+    # a and b are shown one history, c and d the other (same chain order, so each applies at once). The fork
+    # boundary (b honest, c evil) is pushed first and at once, so neither can learn the other's document from a
+    # live /update first; a and d may then already hold their side's document from b or c ("stale").
+    with ThreadPoolExecutor(2) as pool:
+        first = list(pool.map(lambda nd: push(*nd), ((b, honest), (c, evil))))
+    assert [r.json()["status"] for r in first] == ["applied", "applied"]
+    for node, doc in ((a, honest), (d, evil)):
+        assert push(node, doc).json()["status"] in ("applied", "stale")
+    for node, doc in ((a, honest), (b, honest), (c, evil), (d, evil)):  # each side holds its own history
+        assert node.runner.log_heads[5] == doc.digest(), node.cfg.node_id
 
     # b and c are neighbours, so whichever of them first sees the other's document raises the alarm: from the
     # signed X-MedChain-Log-Head on an /update, or when it fetches the neighbour's newer epoch-5 document
