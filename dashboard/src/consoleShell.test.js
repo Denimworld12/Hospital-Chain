@@ -87,7 +87,7 @@ describe("the console header", () => {
     const current = (route) => links(section(header(route), "console-tabs")).filter((t) => t.current);
     assert.deepEqual(current("/app/network"), [{ href: "/app/network", current: "page", tab: "network", text: "Network" }]);
     assert.deepEqual(current("/app/network/join-codes").map((t) => [t.tab, t.current]), [["network", "true"]]);
-    assert.deepEqual(current("/app/runs/communication").map((t) => [t.tab, t.current]), [["runs", "true"]]);
+    assert.deepEqual(current("/app/runs").map((t) => [t.tab, t.current]), [["runs", "page"]]);
     assert.deepEqual(current("/app/security").map((t) => [t.tab, t.current]), [["security", "page"]]);
     assert.deepEqual(current("/app/settings").map((t) => [t.tab, t.current]), [["settings", "page"]]);
     // a page that is not there: no tab is current

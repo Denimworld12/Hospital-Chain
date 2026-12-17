@@ -64,7 +64,9 @@ test("the Start anyway note names who the run goes without and what it costs, un
   const four = { ...snapshot, nodes: [...snapshot.nodes, row("x", "alive", 2)] }; // a, x online; b, c not
   const out = text(renderToStaticMarkup(createElement(StartDialog, { open: true, snapshot: four, connection: "live",
     onClose: () => {} })));
-  assert.match(out, /Start anyway begins the run now, without Hospital B, Hospital C\. It waits for them at every round and will most likely end without agreement\. It is recorded under your name in the activity log\./);
+  assert.match(out, /^Start without Hospital B and Hospital C\? Hospital B: Reconnecting \(8 s\) Hospital C: Offline since 09:00 \(3 h ago\) /);
+  assert.match(out, /A run started now waits for them at every round, and will most likely end without agreement\./);
+  assert.match(out, /This start is recorded in the activity log with your name, the time, and which hospitals were not online\./);
   assert.doesNotMatch(out, /\(consensus\)/);
 });
 

@@ -22,6 +22,7 @@ import { directoryAdmin } from "./admin.js";
 import { callNode } from "./control.js";
 import { CHAIN_MEMBERS_SQL, consensusModel, nodeStatus } from "./model.js";
 import { prepareStart, relayTo } from "./relay.js";
+import { listRuns } from "./runs.js";
 import { send, serveStatic as serveFile } from "./static.js";
 
 const PORT = Number(process.env.PORT || 8080);
@@ -211,6 +212,8 @@ const server = http.createServer(async (req, res) => {
     if (req.url.startsWith("/api/admin/")) return await adminRoute(req, res, new URL(req.url, "http://x"), user);
     if (req.url === "/api/snapshot" && req.method === "GET") return send(res, 200, await buildSnapshot(pool));
     if (req.url === "/api/model" && req.method === "GET") return send(res, 200, await modelCard());
+    // the recent runs and how each ended (server/runs.js): names, rounds and outcomes only, no hospital's metrics
+    if (req.url === "/api/runs" && req.method === "GET") return send(res, 200, await listRuns(pool));
     const m = req.url.match(/^\/api\/round\/(start|pause|resume|stop)$/);
     if (m && req.method === "POST") {
       const body = await readJson(req);

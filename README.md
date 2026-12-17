@@ -456,11 +456,11 @@ computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens on its **NETWORK** tab at `/app/network`. The organiser console has five tabs: **Network**
 (`/app/network`: the members, their status, the training order, open invites and Remove, with the join codes
-under it), **Runs** (`/app/runs`, the training monitor
-and communication, and where a run is started, paused or stopped), **Models**, **Security** (`/app/security`, the
+under it), **Runs** (`/app/runs`, where a run is started,
+followed, paused or stopped, and the run history), **Models**, **Security** (`/app/security`, the
 audit log and the signed check-ins) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
 bar at the bottom of the screen. Each page has its own address, so a reload or a bookmark comes back to it; an
-older address (`/app`, `/app/training`, `/app/nodes`, `/app/topology`, `/app/join-codes` and so on, or a bookmark from before
+older address (`/app`, `/app/training`, `/app/communication`, `/app/nodes`, `/app/topology`, `/app/join-codes` and so on, or a bookmark from before
 `/app`) is sent on to the page's new home, and an address that is no page shows a not-found page with the way
 back. The public pages (landing, sign-in and the two guides below) are only the UI's static
 files: they show no live data. Everything with data needs the admin's session: every
@@ -607,46 +607,48 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN
   recorded under your name), the training-order diagram, and the open invites with **CANCEL**. The banner lists
   what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
-- The five tabs are **NETWORK** (**MEMBERS**, **JOIN CODES**), **RUNS**
-  (**TRAINING MONITOR**, **COMMUNICATION**), **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
+- The five tabs are **NETWORK** (**MEMBERS**, **JOIN CODES**), **RUNS**,
+  **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
   **SECURITY** (**AUDIT LOG**, **SIGNED CHECK-INS**) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
-- **START A RUN** (in the bar under the navigation on **RUNS**, and on the Network tab's next step) opens
-  a dialog that shows the engine every hospital is configured with (`engine:` and `bits:` in
-  `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
-  node's config and restarting them) and the hospitals that will train, before anything starts.
-  The button is disabled while it could only fail, and says why next to it: with fewer than two
-  online hospitals in the chain ("A run needs at least 2 hospitals online; 1 is online now."),
-  while a hospital in the chain is not online (it reads "Reconnecting" for its first minute
-  without a heartbeat, then "Offline since 09:12 (3 h ago)": a run would wait for it at every
-  round, so wait for it, remove it from the network, or press the separate **START ANYWAY...**,
-  which the server records under your name),
-  while the hospitals report different engines, while a run is going, or while the dashboard
-  has no live connection. The engine shown is the one the online hospitals report now, not the
-  last run's, and with no run going the bar under the navigation shows it as "next run". While a run is going the button shows
-  `TRAINING: ROUND n OF 400`, **PAUSE** becomes active, and **STOP** ends the run on every
-  hospital (the way out of a run a dead neighbour keeps from finishing).
-- Use **NETWORK** and **TRAINING** to watch the run live. With
-  `engine: qgadmm`, watch the consensus panel ("disagreement between
-  neighbours") collapse and the **CONSENSUS REACHED** pill fire, the network
-  training loss fall, the communication counters fill with measured packet
-  sizes, and (on the demo's topology) envelopes fly along the chain on each `/update`.
-- **TRAINING MONITOR** opens with the **consensus model** card: the run and
-  round, the largest residual between neighbouring hospitals, the held-out
-  ROC-AUC and accuracy (each hospital scores its copy on its own held-out
-  patients; the card shows their patient-weighted mean) and, only once the run
-  has finished at consensus, the agreed model's largest weights. During a run
-  the card shows numbers only: the dashboard reads each node's `GET /model`
-  status and never a hospital's weights. Only when every hospital in the chain
-  (a quiet one too: no heartbeat filter, so an unreachable member keeps the
-  weights hidden until it answers or the organiser removes it: **Forget** on
-  the Join codes page, or the directory's `POST /admin/members/<id>/remove`,
-  which marks its row out of the chain; no hospital can mark another one out)
-  answers, is on
-  the run, reports `consensus` by its own state and stopped on the same round
-  does it release and read one hospital's copy of the agreed model
-  (`POST /model/release`, then `GET /model?weights=true`), keep it for that run,
-  and average nothing. If some hospitals have stopped while others still train
-  the card says the run is "mixed" and shows no model.
+- **RUNS** is where runs start and end. With no run going, its **Next run** card shows what a run
+  started now would use (the engine the online hospitals report, how many are online) and **START RUN**.
+  The button is disabled while it could only fail, and says why beside it: with fewer than two online
+  hospitals in the chain ("A run needs at least 2 hospitals online; 1 is online now.", with a way to
+  invite one), while a hospital in the chain is not online (it reads "Reconnecting" for its first minute
+  without a heartbeat, then "Offline since 09:12 (3 h ago)": a run would wait for it at every round),
+  while the hospitals report different engines, or while the dashboard has no live connection. For a
+  hospital that is not online the card offers two separate ways on: **REMOVE ON NETWORK...** and
+  **START ANYWAY...**. Start anyway opens a confirmation that names who the run goes without and what it
+  costs, needs an explicit "I understand" tick before its (never primary) button works, and says the
+  start is recorded in the activity log with your name, the time and which hospital was not online; the
+  server's guard and its forced-start audit entry are unchanged. **START A RUN** on the Network tab's next
+  step opens the same dialog.
+- While a run is going, **RUNS** shows its round of the round limit, how close the hospitals are to
+  agreeing (the per-edge residual chart, explained in words), each hospital's status only (Training,
+  Paused, Not answering, Offline since...; never a hospital's scores or curves), the bytes sent this
+  round, and **PAUSE** / **RESUME** and **STOP** (with a confirmation; it ends the run on every hospital).
+  When the run is waiting for a hospital that stopped answering, a card says for whom, since when and
+  until when it waits, with **REMOVE ... AND CONTINUE...** and **STOP RUN** on the card itself.
+- Once a run is over, **RUNS** says how it ended in plain words: agreed (at which round), finished all its
+  rounds, ended without agreement (its round limit, or a hospital that did not come back within the wait
+  limit), stopped (and whether it was waiting for someone), or failed, with what to try next; a forced
+  start and a hospital removed during the run are named too. Under it, the **consensus model** card shows
+  the run and round, the largest residual between neighbouring hospitals, the held-out ROC-AUC and
+  accuracy (each hospital scores its copy on its own held-out patients; the card shows their
+  patient-weighted mean) and, only once the run has finished at consensus, the agreed model's largest
+  weights. The dashboard reads each node's `GET /model` status and never a hospital's weights until every
+  hospital in the chain (a quiet one too: no heartbeat filter, so an unreachable member keeps the weights
+  hidden until it answers or the organiser removes it, with the directory's
+  `POST /admin/members/<id>/remove`, which marks its row out of the chain; no hospital can mark another
+  one out) answers, is on the run, reports `consensus` by its own state and stopped on the same round;
+  then it releases and reads one hospital's copy of the agreed model (`POST /model/release`, then
+  `GET /model?weights=true`), keeps it for that run, and averages nothing.
+- The **run history** on **RUNS** lists recent runs (`GET /api/runs`, from the `runs` table and the
+  hospitals' run events in the audit log: names, rounds and outcomes only) with result tags such as
+  "Agreed at round 212", "Ended without agreement", "Waited too long", "Stopped at round 120",
+  "Started without St Mary's" and "Went on without Northfield Clinic (removed)".
+- The per-hospital training monitor and the communication page are no longer in the organiser console
+  (each hospital's curves belong to that hospital); the read-only demo still shows them.
 - **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
 
 The Overview (the console's home before the Network tab replaced it) on a fresh hub, and during a run, and the
