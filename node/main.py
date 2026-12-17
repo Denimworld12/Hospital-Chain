@@ -316,7 +316,8 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         db.membership(node_id=cfg.node_id, epoch=m.epoch, chain=list(m.chain), neighbours=nbs, in_chain=runner.in_chain,
                       membership_round=None)
         db.audit(node_id=cfg.node_id, event="node_registered",
-                 detail={"engine": engine.label, "patients": trainer.n_patients, "neighbours": nbs,
+                 detail={"engine": engine.label, "patients": trainer.n_patients,
+                         "skipped_rows": trainer.n_skipped, "neighbours": nbs,
                          "directory": cfg.directory.url if cfg.directory else None, "tls": bool(cfg.tls),
                          "signed_updates": signing_key is not None})
         hb = asyncio.create_task(heartbeat_loop(runner))
@@ -448,6 +449,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             "engine": engine.label,
             "engine_name": cfg.engine,
             "patients": trainer.n_patients,
+            "skipped_rows": trainer.n_skipped,  # rows of the export the data schema could not use (a count only)
             "n_train": len(trainer.y_train),
             "n_test": len(trainer.y_test),
             "bits": getattr(engine, "bits", 64),
@@ -464,7 +466,8 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             "tls": bool(cfg.tls),
             "signed_updates": signing_key is not None,
             **({"group": engine.pos.group if r.in_chain else None, "d": engine.d, "model": engine.spec.architecture,
-                "model_spec": engine.spec_hash, "stop_at": r.stop_at,
+                "model_spec": engine.spec_hash, "model_spec_detail": engine.spec.describe(engine.n_features),
+                "stop_at": r.stop_at,
                 "converged_round": r.converged_round} if cfg.is_admm else {}),
             "neighbours": [{"id": n.id, "url": n.url, "last_send": r.neighbour_status.get(n.id)} for n in r.neighbours],
             "run_id": r.run_id,

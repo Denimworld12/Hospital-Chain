@@ -16,6 +16,7 @@ from chain_harness import (ROOT, DirectoryServer, NodeServer, RecordingDatabase,
                            wait_until)
 from node import control, enroll, wire
 from node.pinning import cert_file_pin
+from node.trainer import LocalTrainer
 
 ADMIN = "test-admin-token"
 CONTROL_KEY = "test-node-control-key"
@@ -545,8 +546,29 @@ def test_a_hub_without_demo_data_hands_out_no_patient_rows(tmp_path, monkeypatch
         hub.nodes.append(node)
         wait_until(lambda: node.status()["chain"] == ["hospital-a", node_id], 20, "both hospitals in the chain")
         assert node.status()["patients"] == 294  # every row of its own export, read through the mapping
+        assert node.status()["skipped_rows"] == 0
+        assert node.status()["model_spec_detail"]["schema"].startswith("uci-heart-v1:")
+        # an older client reads answer["data_slice"]["name"] and ["csv"] unconditionally: the field keeps that shape
+        answer = enroll.request_enrollment(hub.hub, "Old Client", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
+        assert answer["data_slice"] == {"name": "", "csv": ""} and enroll.slice_name(answer) is None
+        old_kit_csv = tmp_path / "old.csv"
+        old_kit_csv.write_text(answer["data_slice"]["csv"])  # what the older client writes
+        with pytest.raises(ValueError, match="empty file"):  # and its node then refuses it, naming the file
+            LocalTrainer(old_kit_csv, test_fraction=0.25, seed=7, learning_rate=0.005, local_epochs=2)
     finally:
         hub.stop()
+
+
+@pytest.mark.parametrize("value", ["false", "true", "no", "0", 0, 1, "off"])
+def test_demo_data_must_be_an_unquoted_boolean(value):
+    """The privacy switch fails closed: a quoted "false" must not read as on."""
+    from directory.enroll import EnrollmentConfig
+    base = {"ca_cert": "a", "ca_key": "b", "observer_cert": "c", "node_template": "d", "slices_dir": "slices"}
+    with pytest.raises(ValueError, match="demo_data must be true or false"):
+        EnrollmentConfig.from_yaml({**base, "demo_data": value})
+    assert EnrollmentConfig.from_yaml({**base, "demo_data": False}).demo_data is False
+    assert EnrollmentConfig.from_yaml({**base, "demo_data": True}).demo_data is True
+    assert EnrollmentConfig.from_yaml(dict(base)).demo_data is False
 
 
 def test_slices_dir_without_demo_data_warns_at_config_load(caplog):

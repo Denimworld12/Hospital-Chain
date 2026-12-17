@@ -275,6 +275,11 @@ def kit_env(answer: dict, hub_host: str, hub_port: int, advertise: str, port: in
     return "\n".join(lines) + "\n"
 
 
+def slice_name(answer: dict) -> str | None:
+    """The demo slice the hub handed out, or None: an empty name (or none at all) means no data from the hub."""
+    return (answer.get("data_slice") or {}).get("name") or None
+
+
 def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
     """The same layout as a scripts/provision.py kit, so deploy/node.yml runs it unchanged."""
     node_id = answer["node_id"]
@@ -289,11 +294,12 @@ def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
     _write(pki / "directory" / "tls.crt", answer["directory"]["tls_certificate"])
     _write(pki / "observer" / "tls.crt", answer["observer"]["tls_certificate"])
     _write(pki / "observer" / "token", answer["observer"]["token"] + "\n", private=True)
-    if answer.get("data_slice"):  # a public-data demo hub hands out a slice; a real hub sends no data
+    has_slice = slice_name(answer) is not None
+    if has_slice:  # a public-data demo hub hands out a slice; a real hub sends no data
         _write(out / "data" / f"{node_id}.csv", answer["data_slice"]["csv"])
     else:
         (out / "data").mkdir(parents=True, exist_ok=True)
-    data_note = ("The node trains on `data/{id}.csv`, which never leaves this computer." if answer.get("data_slice")
+    data_note = ("The node trains on `data/{id}.csv`, which never leaves this computer." if has_slice
                  else "Put this hospital's data export at `data/{id}.csv` (it never leaves this computer) and check it\n"
                       "first: `docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.data "
                       "validate /data/{id}.csv`\n(add `--mapping` if its columns or codes differ from the schema; "
@@ -378,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
             "tailscale_device": args.tailscale_device}
     write_kit(args.out, answer, keys, kit_env(answer, hub_host, hub_port, advertise, args.port, args.image_version,
                                               args.image, host))
-    data = (answer["data_slice"]["name"] if answer.get("data_slice")
+    data = (slice_name(answer) if slice_name(answer) is not None
             else f"none from the hub: put this hospital's export at {args.out / 'data' / (answer['node_id'] + '.csv')}")
     print(f"enrolled {answer['display_name']} as {answer['node_id']} (data: {data})")
     return 0

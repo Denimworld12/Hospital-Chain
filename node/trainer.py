@@ -75,10 +75,12 @@ class LocalTrainer:
     def __init__(self, data_path: str | Path, *, test_fraction: float, seed: int, learning_rate: float, local_epochs: int,
                  mapping: str | Path | None = None):
         """`mapping`: a YAML file mapping the export's columns and codes to the schema (node/data.py). Rows the
-        schema cannot use (a missing value, an unknown code, a value beyond a hard limit) are skipped."""
+        schema cannot use (a missing value, an unknown code, a value beyond a hard limit) are skipped; a file that
+        `python -m node.data validate` calls not usable raises data.DataNotUsable (counts only, no cell values)."""
         from . import data  # node/data.py builds on this module's feature definitions
 
-        rows, self.n_skipped = data.usable_rows(data.read_rows(data_path, data.Mapping.load(mapping)))
+        rows, report = data.training_rows(data_path, mapping)  # DataNotUsable: the same rule as `validate`
+        self.n_skipped = report.rows - report.usable
         if self.n_skipped:
             log.warning("%s: skipped %d rows the schema cannot use (run `python -m node.data validate` on it)",
                         data_path, self.n_skipped)

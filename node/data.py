@@ -19,12 +19,14 @@ hospital's own data steward, renames columns and recodes values:
     values:             # schema column: {export value: schema code}
       sex: {M: 1, F: 0}
 
-`validate` reads the export, applies the mapping and prints a report that stays on this
-computer: rows, rows the node cannot use (a missing or non-numeric value, a code the schema
-does not have, a value beyond a hard limit), values outside the usual clinical range, and the
-label balance. It exits 0 when the file is usable for training (at least MIN_ROWS usable rows
-with both labels), 1 when not, 2 when it cannot be read. The node itself trains on the usable
-rows only and logs how many it skipped.
+`validate` reads the export, applies the mapping and prints a report: rows, rows the node
+cannot use (a missing or non-numeric value, a code the schema does not have, a value beyond a
+hard limit), values outside the usual clinical range, and the label balance. It names columns,
+line numbers, reasons and counts, never a cell's value, so it can be pasted into a support
+ticket. It exits 0 when the file is usable for training (at least MIN_ROWS usable rows and
+MIN_PER_LABEL of each label), 1 when not, 2 when it cannot be read. The node applies the same
+check (`check`) at startup: it trains on the usable rows only, and does not start on a file
+`validate` calls not usable.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +48,8 @@ from .trainer import BINARY, CATEGORICAL, CONTINUOUS, TARGET
 
 SCHEMA_NAME = "uci-heart-v1"
 MIN_ROWS = 20
+MIN_PER_LABEL = 2  # the node holds out a stratified test split: it needs two rows of each label
+IMBALANCE_SHARE, IMBALANCE_ROWS = 0.10, 5  # a label rarer than this is flagged
 
 # unit and hard limits (beyond them a value is a unit or entry error) of each continuous column;
 # the clinical range it is scaled from is node/trainer.py CONTINUOUS
@@ -101,124 +106,217 @@ class Mapping:
     def load(cls, path: str | Path | None) -> "Mapping":
         if not path:
             return cls()
-        raw = yaml.safe_load(Path(path).read_text()) or {}
+        raw = yaml.safe_load(Path(path).read_text())
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict) or set(raw) - {"columns", "values"}:
+            raise ValueError(f"{path}: a mapping file holds only `columns:` and `values:` blocks")
+        cols, vals = raw.get("columns") or {}, raw.get("values") or {}
+        if not isinstance(cols, dict) or not isinstance(vals, dict):
+            raise ValueError(f"{path}: `columns:` and `values:` must each map schema columns to something")
         names = {c.name for c in schema()}
-        unknown = sorted((set(raw.get("columns") or {}) | set(raw.get("values") or {})) - names)
+        unknown = sorted(str(k) for k in (set(cols) | set(vals)) - names)
         if unknown:
             raise ValueError(f"{path}: {unknown} are not schema columns (see `python -m node.data schema`)")
+        columns = {}
+        for col, src in cols.items():
+            if not isinstance(src, (str, int)) or isinstance(src, bool):
+                raise ValueError(f"{path}: columns: {col} must name one column of the export (quote it if needed)")
+            columns[col] = str(src)
         values = {}
-        for col, codes in (raw.get("values") or {}).items():
-            values[str(col)] = {}
-            for a, b in (codes or {}).items():
-                if a is None or isinstance(a, bool):
-                    raise ValueError(f"{path}: values for {col}: key {a!r} is not text (YAML reads unquoted "
-                                     "Yes/No/on/off as true/false): quote it, e.g. \"Yes\": 1")
-                values[str(col)][str(a)] = str(b)
-        return cls({str(k): str(v) for k, v in (raw.get("columns") or {}).items()}, values)
+        for col, codes in vals.items():
+            if codes is None:
+                continue
+            if not isinstance(codes, dict):
+                raise ValueError(f"{path}: values: {col} must map export values to schema codes")
+            values[col] = {}
+            for a, b in codes.items():
+                for side in (a, b):
+                    if side is None or isinstance(side, bool) or not isinstance(side, (str, int, float)):
+                        raise ValueError(f"{path}: values: {col}: an entry is not plain text or a number (YAML "
+                                         "reads unquoted Yes/No/on/off/null as true/false/empty): quote it, "
+                                         "e.g. \"Yes\": 1")
+                values[col][str(a)] = str(b)
+        return cls(columns, values)
 
-    def apply(self, row: dict) -> dict:
+    def source(self, name: str) -> str:
+        return self.columns.get(name, name)
+
+    def apply(self, row: dict, decimal_comma: bool = False) -> dict:
         out = {}
         for c in schema():
-            v = row.get(self.columns.get(c.name, c.name))
+            v = row.get(c.name)
             v = "" if v is None else str(v).strip()
-            out[c.name] = self.values.get(c.name, {}).get(v, v)
+            v = self.values.get(c.name, {}).get(v, v)
+            if decimal_comma and re.fullmatch(r"[+-]?\d+,\d+", v):
+                v = v.replace(",", ".")
+            out[c.name] = v
         return out
 
 
+def _key(name: str) -> str:
+    return name.strip().casefold()
+
+
 def read_rows(path: str | Path, mapping: Mapping | None = None) -> list[dict]:
-    """The export's rows, in schema column names (comma- or semicolon-separated CSV)."""
-    text = Path(path).read_text(encoding="utf-8-sig")
+    """The export's rows, in schema column names. Comma-, semicolon- or tab-separated (a semicolon file may use
+    decimal commas), UTF-8 or Windows-1252; header names are matched ignoring case and surrounding spaces.
+    Error messages name files, columns and counts only, never a cell's value."""
+    raw = Path(path).read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252")
     if not text.strip():
         raise ValueError(f"{path}: empty file")
     head = text.splitlines()[0]
-    rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=";" if head.count(";") > head.count(",") else ","))
+    delim = max((",", ";", "\t"), key=head.count)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delim)
+    header = next(reader)
+    keys = [_key(h) for h in header]
+    dupes = sorted({h for h in keys if keys.count(h) > 1 and h})
+    if dupes:
+        raise ValueError(f"{path}: the header has the column(s) {dupes} more than once")
+    m = mapping or Mapping()
+    where = {}
+    missing = []
+    for c in schema():
+        k = _key(m.source(c.name))
+        if k in keys:
+            where[c.name] = keys.index(k)
+        else:
+            missing.append(m.source(c.name))
+    if missing:
+        raise ValueError(f"{path}: no column {missing} (map yours to the schema with --mapping; "
+                         "`python -m node.data schema` lists the schema's columns)")
+    rows = [r for r in reader if any(cell.strip() for cell in r)]
     if not rows:
         raise ValueError(f"{path}: no data rows")
-    m = mapping or Mapping()
-    missing = [m.columns.get(c.name, c.name) for c in schema() if m.columns.get(c.name, c.name) not in rows[0]]
-    if missing:
-        raise ValueError(f"{path}: no column {missing} (map yours to the schema with --mapping)")
-    return [m.apply(r) for r in rows]
+    return [m.apply({n: (r[i] if i < len(r) else "") for n, i in where.items()}, decimal_comma=delim == ";")
+            for r in rows]
 
 
 # -- checking -----------------------------------------------------------------------------------
 
 
-def row_problems(row: dict) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
-    """(errors that make the row unusable, warnings) for one row in schema names: (column, kind, detail)."""
+def row_problems(row: dict) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """(errors that make the row unusable, warnings) for one row in schema names, as (column, reason). Reasons are
+    fixed phrases built from the schema, never from the cell's value: reports leave the computer in tickets."""
     errors, warnings = [], []
     for c in schema():
         v = row.get(c.name, "")
         if v in ("", "?", "NA", "NaN", "nan", "null"):
-            errors.append((c.name, "missing", "no value"))
+            errors.append((c.name, "missing"))
             continue
         try:
             x = float(v)
         except ValueError:
             x = math.nan
         if not math.isfinite(x):
-            errors.append((c.name, "not a number", repr(v)))
+            errors.append((c.name, "not a number"))
         elif c.codes is not None and (x != int(x) or int(x) not in c.codes):
-            errors.append((c.name, "unknown code", f"{v} is not one of {list(c.codes)}"))
-        elif c.limits and not c.limits[0] <= x <= c.limits[1]:
-            errors.append((c.name, "beyond limits", f"{v} is beyond {c.limits[0]:g}..{c.limits[1]:g} {c.unit} "
-                                                    "(wrong unit?)"))
-        elif c.range and not c.range[0] <= x <= c.range[1]:
-            warnings.append((c.name, "outside usual range",
-                             f"{v} is outside the usual {c.range[0]:g}..{c.range[1]:g} {c.unit}"))
+            errors.append((c.name, f"code not in {list(c.codes)}"))
+        elif c.limits and x < c.limits[0]:
+            errors.append((c.name, f"below hard limit {c.limits[0]:g} {c.unit} (wrong unit?)"))
+        elif c.limits and x > c.limits[1]:
+            errors.append((c.name, f"above hard limit {c.limits[1]:g} {c.unit} (wrong unit?)"))
+        elif c.range and x < c.range[0]:
+            warnings.append((c.name, f"below usual {c.range[0]:g} {c.unit}"))
+        elif c.range and x > c.range[1]:
+            warnings.append((c.name, f"above usual {c.range[1]:g} {c.unit}"))
     return errors, warnings
-
-
-def usable_rows(rows: list[dict]) -> tuple[list[dict], int]:
-    """The rows the node can train on, and how many it skips."""
-    keep = [r for r in rows if not row_problems(r)[0]]
-    return keep, len(rows) - len(keep)
 
 
 @dataclass
 class Report:
     rows: int = 0
     usable: int = 0
-    errors: dict[str, int] = field(default_factory=dict)  # "column: kind" -> rows
+    errors: dict[str, int] = field(default_factory=dict)  # "column: reason" -> rows
     warnings: dict[str, int] = field(default_factory=dict)
-    examples: dict[str, str] = field(default_factory=dict)  # "column: kind" -> its first occurrence
+    examples: dict[str, int] = field(default_factory=dict)  # "column: reason" -> line of its first occurrence
     labels: dict[str, int] = field(default_factory=dict)  # among usable rows
 
     @property
     def ok(self) -> bool:
-        return self.usable >= MIN_ROWS and all(self.labels.get(k, 0) > 0 for k in ("0", "1"))
+        """The one rule for "can this node train": validate's exit code and the node's startup both use it."""
+        return self.usable >= MIN_ROWS and all(self.labels.get(k, 0) >= MIN_PER_LABEL for k in ("0", "1"))
+
+    @property
+    def imbalanced(self) -> bool:
+        total = sum(self.labels.values())
+        return bool(total) and min(self.labels.get(k, 0) for k in ("0", "1")) < max(IMBALANCE_ROWS,
+                                                                                    IMBALANCE_SHARE * total)
+
+    def problem(self) -> str:
+        """Why the node cannot train on it, in counts only (empty when it can)."""
+        if self.ok:
+            return ""
+        return (f"{self.usable} usable rows (labels 0: {self.labels.get('0', 0)}, 1: {self.labels.get('1', 0)}); "
+                f"the node needs at least {MIN_ROWS} usable rows and {MIN_PER_LABEL} of each label")
 
     def text(self) -> str:
         out = [f"schema {schema_id()}", f"{self.rows} rows, {self.usable} usable for training"]
         for title, d in (("rows the node will skip", self.errors), ("values to check", self.warnings)):
             if d:
                 out.append(f"{title}:")
-                out += [f"  {n:>6}  {k}  (first: {self.examples[k]})" for k, n in sorted(d.items(), key=lambda kv: -kv[1])]
+                out += [f"  {n:>6}  {k}  (first on line {self.examples[k]})"
+                        for k, n in sorted(d.items(), key=lambda kv: -kv[1])]
+        if any(k.startswith(f"{TARGET}: code") for k in self.errors):
+            out.append(f"hint: a UCI-style 0-4 severity label maps to the schema's 0/1 with a mapping such as "
+                       f"`values: {{{TARGET}: {{\"2\": 1, \"3\": 1, \"4\": 1}}}}`")
+        if any(k.endswith(": not a number") for k in self.errors):
+            out.append("hint: text in a numeric column usually means a column is mapped to the wrong export column")
         total = sum(self.labels.values())
         if total:
             out.append("labels among usable rows: " + ", ".join(
                 f"{k} = {n} ({n / total:.0%})" for k, n in sorted(self.labels.items())))
-        out.append("usable for training" if self.ok else
-                   f"NOT usable: needs at least {MIN_ROWS} usable rows and both labels")
-        out.append("(this report stays on this computer)")
+        if self.imbalanced:
+            out.append(f"warning: one label is rare (under {IMBALANCE_SHARE:.0%} or {IMBALANCE_ROWS} rows): this "
+                       "site's own model will mostly predict the common label")
+        out.append("usable for training" if self.ok else f"NOT usable: {self.problem()}")
+        out.append("(this report names columns, line numbers and counts, never a cell's value)")
         return "\n".join(out)
 
 
-def validate(path: str | Path, mapping: Mapping | None = None) -> Report:
-    rows = read_rows(path, mapping)
+def check(rows: list[dict]) -> tuple[Report, list[dict]]:
+    """The report on rows in schema names, and the rows the node trains on: validate and LocalTrainer both use it."""
     rep = Report(rows=len(rows))
+    keep = []
     for line, row in enumerate(rows, start=2):  # line 1 is the header
         errors, warnings = row_problems(row)
         for d, items in ((rep.errors, errors), (rep.warnings, warnings)):
-            for col, kind, detail in items:
-                key = f"{col}: {kind}"
+            for col, reason in items:
+                key = f"{col}: {reason}"
                 d[key] = d.get(key, 0) + 1
-                rep.examples.setdefault(key, f"line {line}, {detail}")
+                rep.examples.setdefault(key, line)
         if not errors:
-            rep.usable += 1
+            keep.append(row)
             label = str(int(float(row[TARGET])))
             rep.labels[label] = rep.labels.get(label, 0) + 1
-    return rep
+    rep.usable = len(keep)
+    return rep, keep
+
+
+def usable_rows(rows: list[dict]) -> tuple[list[dict], int]:
+    """The rows the node can train on, and how many it skips."""
+    _, keep = check(rows)
+    return keep, len(rows) - len(keep)
+
+
+def validate(path: str | Path, mapping: Mapping | None = None) -> Report:
+    return check(read_rows(path, mapping))[0]
+
+
+class DataNotUsable(ValueError):
+    """The node's data fails the same check `validate` applies: the node does not start on it."""
+
+
+def training_rows(path: str | Path, mapping: str | Path | None = None) -> tuple[list[dict], Report]:
+    """The rows a node trains on, or DataNotUsable naming only counts."""
+    rep, keep = check(read_rows(path, Mapping.load(mapping)))
+    if not rep.ok:
+        raise DataNotUsable(f"{path}: {rep.problem()}. Run `python -m node.data validate` on it")
+    return keep, rep
 
 
 # -- command line -------------------------------------------------------------------------------
