@@ -24,7 +24,7 @@ export default function Hero({ engine = null, hospitals = null, children }) {
           {hospitals === 1
             ? "One hospital trains the heart-disease model so far, and more hospitals can join while it does."
             : `${count} hospitals train one heart-disease model together, and hospitals can join or leave while they do.`}{" "}
-          Patient records never leave the building: only model updates travel between neighbouring nodes.
+          Training moves no patient rows: neighbouring nodes exchange model updates, not records.
         </p>
         {engine && <p className="tag">Engine: {engine}</p>}
         {children}

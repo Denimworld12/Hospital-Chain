@@ -8,6 +8,23 @@
   padding: var(--spacing-12) var(--spacing-24);
 }
 
+/* Burnt orange on cream is 2.8:1, too faint for 13px button text (WCAG AA needs 4.5:1). On this page the
+   outlined button uses the same orange darkened to 70% (about 5.3:1 on cream, 5.6:1 on white). */
+.landing .pill--secondary {
+  color: color-mix(in srgb, var(--color-burnt-orange) 70%, var(--color-ink-black));
+  border-color: color-mix(in srgb, var(--color-burnt-orange) 70%, var(--color-ink-black));
+}
+
+/* a way in whose page is not built yet: a label, not a link */
+.landing__soon {
+  align-self: center;
+  padding: var(--spacing-8) var(--spacing-16);
+}
+
+.landing__way .landing__soon {
+  align-self: flex-start;
+}
+
 .landing__link {
   font-family: var(--font-label);
   font-size: var(--mc-button-text);
@@ -168,6 +185,17 @@
   }
 
   .landing__illo {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  /* keep the top bar to one row: the page's own links cover the nav, Sign in stays */
+  .landing__nav .nav__item {
+    display: none;
+  }
+
+  .landing .hero__accent {
     display: none;
   }
 }

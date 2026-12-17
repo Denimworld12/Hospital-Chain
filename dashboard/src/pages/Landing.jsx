@@ -10,8 +10,12 @@ import "./Landing.css";
 
 const pillClass = { primary: "pill pill--primary", secondary: "pill pill--secondary", link: "landing__link" };
 
+// A way in. One whose page is not built yet (no address) is a plain label, never a link that goes nowhere.
 function ActionLink({ id, className }) {
   const a = action(id);
+  if (!a.to) {
+    return <span className="tag landing__soon" data-action={a.id}>{a.label}</span>;
+  }
   return (
     <Link className={className || pillClass[a.variant]} to={a.to} data-action={a.id}>
       {a.label}
@@ -19,8 +23,8 @@ function ActionLink({ id, className }) {
   );
 }
 
-// The public front page at "/": what MedChain is, and the four ways in (how it works, the demo, joining
-// as a hospital, signing in). It needs no session and calls no API: it shows no live data and has no
+// The public front page at "/": what MedChain is, and the four ways in (joining as a hospital, how it
+// works, the demo, signing in). It needs no session and calls no API: it shows no live data and has no
 // form, so it works for anyone who opens the hub's address. Its words live in landing.js.
 export default function Landing() {
   return (
@@ -39,7 +43,7 @@ export default function Landing() {
           </nav>
         </div>
       </header>
-      <main data-testid="landing">
+      <main className="landing" data-testid="landing">
         <Hero>
           <div className="hero__actions">
             {ACTIONS.filter((a) => a.id !== "signin").map((a) => <ActionLink key={a.id} id={a.id} />)}
@@ -68,7 +72,7 @@ export default function Landing() {
           </div>
         </section>
 
-        <section className="section landing__proof" aria-label="What the network guarantees">
+        <section className="section landing__proof" aria-label="What we measured and how it is built">
           <div className="page landing__proof-grid">
             {PROOF.map((p) => (
               <div key={p.label} className="landing__fact">
@@ -83,14 +87,14 @@ export default function Landing() {
         <section className="section section--white" aria-labelledby="landing-ways">
           <Illustration src={hospital} rotate={5} className="landing__illo landing__illo--hospital" />
           <div className="page">
-            <SectionHeading eyebrow="Three ways in" title={<span id="landing-ways">Where do you start?</span>} />
+            <SectionHeading eyebrow="Pick your path" title={<span id="landing-ways">Where do you start?</span>} />
             <div className="landing__ways">
               {WAYS_IN.map((w) => (
                 <article key={w.id} className="card landing__way">
                   <Eyebrow>{w.eyebrow}</Eyebrow>
                   <h3 className="landing__way-title">{w.title}</h3>
                   <p>{w.body}</p>
-                  <ActionLink id={w.id} className={w.id === "demo" ? "pill pill--primary" : "pill pill--secondary"} />
+                  <ActionLink id={w.id} className={w.id === "join" ? "pill pill--primary" : "pill pill--secondary"} />
                 </article>
               ))}
             </div>
@@ -100,9 +104,10 @@ export default function Landing() {
       <footer className="footer">
         <div className="page">
           <p className="landing__footnote">
-            Patient records never leave a hospital: only model updates travel, between neighbouring hospitals.
-            Hospitals join with the one-time code their organiser sends them, typed into the installer on their
-            own computer, never into this site.
+            Training moves no patient rows: signed model updates travel between neighbouring hospitals, and the
+            organiser&apos;s dashboard sees training metrics, not records. In this research network the hub hands each
+            hospital its slice of the public UCI data once, when it enrols. Hospitals join with the one-time code
+            their organiser sends them, typed into the installer on their own computer, never into this site.
           </p>
         </div>
       </footer>

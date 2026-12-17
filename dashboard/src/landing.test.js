@@ -1,83 +1,95 @@
-// node --test: the public landing page (src/landing.js, pages/Landing.jsx): its four ways in, its honest
-// limits, numbers that match the measured results, and that it stays a static page.
+// node --test: the public landing page (src/landing.js, pages/Landing.jsx), rendered: its four ways in
+// (every link opens a real page), its honest copy, numbers that match the measured results, its heading
+// structure, and that neither it nor anything it imports talks to the server.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import {
-  ACTIONS, DEMO, HONEST_LIMITS, HOW_IT_WORKS, JOIN, LARGE_MODEL_RATIO, NAV, PAYLOAD_RATIO, PROOF, STEPS, WAYS_IN, action,
-} from "./landing.js";
-import { SIGN_IN } from "./routes.js";
+import { ACTIONS, HOW_IT_WORKS, JOIN, LARGE_MODEL_RATIO, PAYLOAD_RATIO } from "./landing.js";
+import { SIGN_IN, resolve } from "./routes.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const src = fileURLToPath(new URL(".", import.meta.url));
 const vite = await createServer({ root, configFile: `${root}/vite.config.js`, server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { createElement } = await import("react");
 const { default: Landing } = await vite.ssrLoadModule("/src/pages/Landing.jsx");
+// every module of the UI's own code that rendering the landing page loaded (its whole import graph)
+const loaded = [...vite.moduleGraph.idToModuleMap.keys()].filter((id) => id.startsWith(src) && /\.jsx?$/.test(id));
 const html = renderToStaticMarkup(createElement(Landing));
 const text = html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 const hrefs = [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]);
+const count = (re) => [...html.matchAll(re)].length;
 test.after(() => vite.close());
 const summary = JSON.parse(readFileSync(new URL("../../experiments/out/summary.json", import.meta.url), "utf8"));
 
-test("the landing page offers four ways in: the demo, joining as a hospital, how it works, sign in", () => {
-  assert.deepEqual(ACTIONS.map((a) => [a.label, a.to]), [
-    ["View the demo", DEMO],
-    ["Join as a hospital", JOIN],
-    ["How it works", HOW_IT_WORKS],
-    ["Sign in", SIGN_IN],
-  ]);
-  assert.deepEqual([DEMO, JOIN, HOW_IT_WORKS, SIGN_IN], ["/demo", "/join", "/how-it-works", "/signin"]);
-  // the demo is the one filled button; none of them leaves the site
-  assert.deepEqual(ACTIONS.filter((a) => a.variant === "primary").map((a) => a.id), ["demo"]);
-  for (const a of [...ACTIONS, ...NAV]) assert.match(a.to, /^\/[a-z-]*$/, a.label);
-  for (const w of WAYS_IN) assert.ok(action(w.id), w.id);
+test("every link on the landing page opens a real page of the site", () => {
+  assert.ok(hrefs.length >= 8, String(hrefs.length));
+  for (const h of hrefs) {
+    assert.match(h, /^\/[a-z-]*$/, `${h} stays on the site`);
+    const route = resolve(h);
+    assert.ok(route.kind && !route.redirect, `${h} resolves to a page, not a redirect`);
+  }
+  for (const to of [JOIN, HOW_IT_WORKS, SIGN_IN]) assert.ok(hrefs.includes(to), to);
 });
 
-test("the four steps say what travels and what stays home", () => {
-  assert.equal(STEPS.length, 4);
-  const text = STEPS.map((s) => s.body).join(" ");
-  assert.match(text, /own patients/);
-  assert.match(text, /signed, compressed model updates/);
-  assert.match(text, /only to the hospital's neighbours/);
-  assert.match(text, /one-time code/);
-  assert.match(text, /leave/);
+test("the four ways in: join as a hospital (first), how it works, the demo (coming soon, not a link), sign in", () => {
+  assert.deepEqual(ACTIONS.map((a) => a.label), ["Join as a hospital", "How it works", "Demo coming soon", "Sign in"]);
+  assert.match(html, /<a [^>]*class="pill pill--primary"[^>]*href="\/join"[^>]*>Join as a hospital<\/a>/);
+  // the demo is not built: it shows as text, and nothing links to it
+  assert.ok(count(/>Demo coming soon</g) >= 2, "hero and card both say the demo is coming");
+  assert.doesNotMatch(html, /<a [^>]*>Demo coming soon/);
+  assert.ok(!hrefs.some((h) => h.includes("demo")), "no link to the unbuilt demo");
+  assert.doesNotMatch(text, /View the demo/i);
+});
+
+test("the copy claims no more privacy than the system gives", () => {
+  for (const overclaim of [/patient records sent/i, /never leave/i, /no central server sees/i, /only model updates travel/i,
+    /guarantee/i, /blockchain(?<!not a blockchain)/i]) {
+    assert.doesNotMatch(text, overclaim, String(overclaim));
+  }
+  assert.doesNotMatch(html, /guarantee/i);
+  // what is true: training moves no rows, the hub hands out the public demo slices, the dashboard sees metrics
+  assert.match(text, /Training sends no patient rows/);
+  assert.match(text, /hub hands each hospital its slice of the public UCI data once, when it enrols/);
+  assert.match(text, /sees training metrics such as loss, accuracy and patient counts, never rows/);
+  assert.match(text, /no central server trains the model/);
 });
 
 test("the honest-limits line says research, public data, not clinical, not a blockchain", () => {
-  assert.match(HONEST_LIMITS, /research network/i);
-  assert.match(HONEST_LIMITS, /public UCI/);
-  assert.match(HONEST_LIMITS, /Not a clinical product/);
-  assert.match(HONEST_LIMITS, /not a blockchain/);
   assert.match(html, /data-testid="honest-limits"/);
-  assert.ok(text.includes("Not a clinical product."), "the rendered page shows the honest limits");
-  // "blockchain" appears only to say MedChain is not one
-  assert.equal([...text.matchAll(/blockchain/gi)].length, 1);
-  assert.match(text, /not a blockchain/);
+  assert.match(text, /A research network on public UCI heart-disease data\. Not a clinical product\./);
+  assert.match(text, /"Chain" means the training topology, not a blockchain\./);
+  assert.equal(count(/blockchain/gi), 1);
 });
 
-test("the proof strip's compression numbers are the measured ones", () => {
+test("the proof strip's compression numbers are the measured ones, and say which is arithmetic", () => {
   const ratios = summary.payload_ratio_vs_32bit;
   assert.equal(Number(ratios.measured_d16_b2.toFixed(1)), PAYLOAD_RATIO);
   const largest = Math.max(...ratios.by_bits["2"].map((r) => r.ratio));
   assert.ok(largest < LARGE_MODEL_RATIO && Math.round(largest) === LARGE_MODEL_RATIO, String(largest));
-  assert.match(PROOF[0].figure, new RegExp(`^${PAYLOAD_RATIO}`));
-  assert.ok(PROOF[0].body.includes(`${LARGE_MODEL_RATIO}×`));
+  assert.ok(text.includes(`${PAYLOAD_RATIO}×`), "the measured ratio is shown");
+  assert.match(text, /today's model size \(2-bit Q-GADMM, measured\); packet arithmetic puts it near 16× for much larger models/);
 });
 
-test("the rendered landing page is static and links to the four ways in", () => {
+test("the page has one h1, a heading per section, and a heading per step and per path", () => {
+  assert.equal(count(/<h1[ >]/g), 1);
+  assert.equal(count(/<h2[ >]/g), 2);
+  assert.equal(count(/<h3[ >]/g), 4 + 3);
+  assert.equal(count(/<li class="card landing__step"/g), 4);
+});
+
+test("the landing page is static: no form, and nothing it loads calls /api or opens a WebSocket", () => {
   assert.doesNotMatch(html, /<(form|input|textarea|select|button|script)\b/);
-  for (const to of [DEMO, JOIN, HOW_IT_WORKS, SIGN_IN]) assert.ok(hrefs.includes(to), to);
-  for (const h of hrefs) assert.match(h, /^\//, "no link leaves the site");
-  for (const label of ["View the demo", "Join as a hospital", "How it works", "Sign in"]) assert.ok(text.includes(label), label);
-  // the join code goes into the installer on the hospital's computer, and the page says so
   assert.match(text, /never into this site/);
-});
-
-test("the rendered page carries the four steps and the proof strip", () => {
-  for (const phrase of ["own patients", "signed, compressed model updates", "one-time code", "5.3×", "TLS", "16×"]) {
-    assert.ok(text.includes(phrase), phrase);
+  // server rendering runs no effects, so check the code itself: every module of the page's import graph
+  assert.ok(loaded.some((id) => id.endsWith("/pages/Landing.jsx")) && loaded.length >= 4, loaded.join(" "));
+  for (const id of loaded) {
+    const code = readFileSync(id, "utf8");
+    for (const banned of [/\bfetch\s*\(/, /WebSocket/, /XMLHttpRequest/, /EventSource/, /sendBeacon/, /useSnapshot/, /useAuth/, /["'`]\/(api|ws)\b/]) {
+      assert.doesNotMatch(code, banned, `${id.slice(src.length)}: ${banned}`);
+    }
   }
 });
