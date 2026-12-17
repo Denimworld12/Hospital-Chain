@@ -694,7 +694,11 @@ round 86 with 17 degraded.
 
 - It never sees model weights and never runs or influences training. Members'
   public `GET /status` (run id, round, agreed stop) is all it reads, to pick the
-  round boundary for a change.
+  round boundary for a change. Those answers are untrusted: malformed or
+  out-of-range ones are ignored and the departing hospital is not asked, so a
+  hospital cannot block its own removal. With three or fewer hospitals only two
+  reports remain, so a colluding member can still stall another hospital's
+  removal; a bound the directory observes itself is follow-up work.
 - Its storage is its own SQLite file (the `directory-data` volume): every
   membership document it issued, and a log of registrations, joins, leaves and
   failed authentications. It is separate from the Postgres the dashboard reads,

@@ -141,7 +141,11 @@ def boundary(reports: Iterable, margin_rounds: int) -> tuple[str | None, int | N
     Every answer is untrusted: one that is not a well-formed active run (a run id, and a current round within its
     total rounds) is ignored. The run is the one most members report; its length is the median member's total,
     and the round is the upper median of the rounds within that length, so a minority that lies cannot move
-    the boundary out of reach, nor (when a removal leaves only two reports) pull it into the past. (None, None) when no member reports an active run."""
+    the boundary out of reach, nor (when a removal leaves only two reports) pull it into the past. (None, None) when no member reports an active run.
+
+    Known limit: with three or fewer hospitals a removal leaves two reports, and a colluding member can still push
+    another hospital's removal past the run's end. A bound independent of member claims (rounds the directory
+    observes itself) is follow-up work, together with k-of-n run control."""
     runs = []
     for s in reports:
         if not isinstance(s, dict) or s.get("run_state") not in ACTIVE:
