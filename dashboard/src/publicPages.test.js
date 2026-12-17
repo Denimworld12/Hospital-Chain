@@ -1,48 +1,69 @@
-// node --test: the public guide pages (pages/HowItWorks.jsx, pages/JoinGuide.jsx and their frame) are static.
-// They read their source, since a public page must never reach the hub's data or take a join code: no session,
-// no /api call, no WebSocket, no form. The join code goes only into the installer on the hospital's computer.
+// node --test: the public guide pages (/how-it-works, /join) are static. They are rendered for real through
+// Vite's SSR loader (the project's own JSX transform and aliases), with the network APIs trapped, because a public
+// page must never reach the hub's data or take a join code: no session, no API call, no WebSocket, no form.
+// The join code goes only into the installer on the hospital's computer.
 
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
 
-const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
-const PAGES = {
-  "pages/HowItWorks.jsx": read("./pages/HowItWorks.jsx"),
-  "pages/JoinGuide.jsx": read("./pages/JoinGuide.jsx"),
-  "components/PublicPage.jsx": read("./components/PublicPage.jsx"),
-};
+let server;
+const render = {};
 
-test("a public guide page calls no API, opens no WebSocket and asks for no session", () => {
-  for (const [name, src] of Object.entries(PAGES)) {
-    for (const banned of ["fetch(", "/api", "WebSocket", "/ws", "useAuth", "useSnapshot", "auth.js", "useSnapshot.js"]) {
-      assert.ok(!src.includes(banned), `${name} uses ${banned}`);
+before(async () => {
+  server = await createServer({
+    configFile: new URL("../vite.config.js", import.meta.url).pathname,
+    server: { middlewareMode: true },
+    appType: "custom",
+    logLevel: "silent",
+  });
+  const calls = [];
+  const trap = (name) => () => { calls.push(name); throw new Error(`${name} called by a public page`); };
+  const saved = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
+  for (const [key, mod] of [["howItWorks", "/src/pages/HowItWorks.jsx"], ["join", "/src/pages/JoinGuide.jsx"]]) {
+    const Page = (await server.ssrLoadModule(mod)).default;
+    globalThis.fetch = trap("fetch");
+    globalThis.WebSocket = trap("WebSocket");
+    try {
+      render[key] = renderToStaticMarkup(createElement(Page));
+    } finally {
+      Object.assign(globalThis, saved);
     }
   }
+  render.calls = calls;
 });
 
-test("a public guide page has no form or input, so it can never take a join code", () => {
-  for (const [name, src] of Object.entries(PAGES)) {
-    for (const banned of ["<form", "<input", "<textarea", "onSubmit", "useState"]) {
-      assert.ok(!src.includes(banned), `${name} has ${banned}`);
-    }
+after(() => server?.close());
+
+const PAGES = ["howItWorks", "join"];
+
+test("a public guide page renders without calling fetch or opening a WebSocket", () => {
+  assert.deepEqual(render.calls, []);
+  for (const p of PAGES) assert.ok(render[p].length > 500, `${p} rendered`);
+});
+
+test("a public guide page has no form, input, textarea or select, so it can never take a join code", () => {
+  for (const p of PAGES) {
+    assert.doesNotMatch(render[p], /<(form|input|textarea|select)[\s>]/i, p);
   }
 });
 
 test("the join guide says the code goes only into the installer, never into a web page", () => {
-  const src = PAGES["pages/JoinGuide.jsx"];
-  assert.match(src, /only into the installer on your own computer/);
-  assert.match(src, /never asks for\s+it/);
-  // the four steps of the quick start, in order
-  const titles = [...src.matchAll(/guide__step-title">([^<]+)</g)].map((m) => m[1]);
-  assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Docker and Tailscale", "Run the installer", "You&apos;re in"]);
+  const text = render.join.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /only into the installer on your own computer/);
+  assert.match(text, /never asks for it/);
 });
 
-test("How it works shows both figures from docs/figures", () => {
-  const src = PAGES["pages/HowItWorks.jsx"];
-  assert.match(src, /@figures\/system-architecture\.svg/);
-  assert.match(src, /@figures\/qgadmm-round-flow\.svg/);
+test("the join guide lists the four quick-start steps in order", () => {
+  const titles = [...render.join.matchAll(/guide__step-title">([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Docker and Tailscale", "Run the installer", "You&#x27;re in"]);
+});
+
+test("How it works shows both figures", () => {
+  const imgs = [...render.howItWorks.matchAll(/<img[^>]*src="([^"]+)"/g)].map((m) => m[1]);
   for (const f of ["system-architecture.svg", "qgadmm-round-flow.svg"]) {
-    assert.ok(fs.existsSync(new URL(`../../docs/figures/${f}`, import.meta.url)), f);
+    assert.ok(imgs.some((s) => s.includes(f)), f);
   }
 });
