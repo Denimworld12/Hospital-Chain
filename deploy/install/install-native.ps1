@@ -10,7 +10,10 @@
 # this laptop's Tailscale address itself; downloads this release's self-contained node for Windows
 # (packaging/bundle/: it brings its own Python), checks it against the release's SHA256SUMS, enrolls with it, and
 # starts the hospital in the background, with a shortcut in your Startup folder so it starts again when you sign
-# in. No administrator rights are needed. Your keys are made on this laptop and stay here.
+# in. Installing needs no administrator rights (the first time the hospital listens, Windows Defender Firewall may
+# ask to allow it, and on a standard account allowing it needs an administrator's password). Windows has no
+# restart after a crash: a stopped hospital starts again at the next sign-in, or when you run this again. Your keys
+# are made on this laptop and stay here.
 #
 # Safe to run again: an enrolled laptop is not enrolled twice; it refreshes this laptop's address and facts,
 # installs this release's node if it has not yet, and (re)starts the hospital. It never prints a secret.
@@ -233,9 +236,10 @@ public static class MedChainAcceptAnyCert {
     $createdDir = -not (Test-Path $Dir)
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     $archive = "medchain-node-$Version-$Target.zip"
-    $programs = Join-Path $Dir "program"
+    $programs = Join-Path $Dir "p"
     $program = [IO.Path]::Combine($programs, $Version, "medchain-node")
     $bundle = $env:MEDCHAIN_BUNDLE
+    $oldReleases = @()
     if ($bundle -and (Test-Path $bundle -PathType Container)) {
         if (-not (Test-Path (Join-Path $bundle "medchain-node.cmd"))) {
             Problem "$bundle is not a MedChain program folder (it has no medchain-node.cmd)." "Set `$env:MEDCHAIN_BUNDLE to the unpacked folder, or to the downloaded $archive."
@@ -246,8 +250,14 @@ public static class MedChainAcceptAnyCert {
     } elseif (-not $bundle -and (Test-Path (Join-Path $program "medchain-node.cmd")) -and (Test-Path ([IO.Path]::Combine($program, "app", "BUNDLE.json")))) {
         Ok "The MedChain program $Version is already on this laptop"
     } else {
+        if (-not $bundle) {
+            if ($Releases -notmatch '^https://') {
+                Problem "MEDCHAIN_RELEASES is $Releases: the MedChain program is downloaded only over https." "Set `$env:MEDCHAIN_RELEASES to an https:// address, or remove it."
+                return
+            }
+        }
         New-Item -ItemType Directory -Force -Path $programs | Out-Null
-        $work = Join-Path $programs (".download." + [Guid]::NewGuid().ToString("N"))
+        $work = Join-Path $programs (".d" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
         New-Item -ItemType Directory -Force -Path $work | Out-Null
         try {
             $zip = Join-Path $work "bundle.zip"
@@ -291,6 +301,18 @@ public static class MedChainAcceptAnyCert {
             } else {
                 Say "  (no SHA256SUMS beside $bundle`: it is not checked)"
             }
+            # Windows PowerShell 5.1 cannot write a path over 259 characters unless Windows long paths are on: the longest
+            # file in the archive, under this folder, must fit (the work folder and the final one are the longer prefix)
+            $longPaths = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -ErrorAction SilentlyContinue).LongPathsEnabled
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archiveFile = [IO.Compression.ZipFile]::OpenRead($zip)
+            try { $longest = ($archiveFile.Entries | ForEach-Object { $_.FullName.Length } | Measure-Object -Maximum).Maximum }
+            finally { $archiveFile.Dispose() }
+            $prefix = [math]::Max(([IO.Path]::Combine($work, "unpacked")).Length, ([IO.Path]::Combine($programs, $Version)).Length)
+            if ($longPaths -ne 1 -and ($prefix + 1 + $longest) -gt 259) {
+                Problem "$Dir is too long a folder: Windows would not accept the longest file name inside the MedChain program ($($prefix + 1 + $longest) characters, and Windows allows 259)." "Set `$env:MEDCHAIN_DIR to a shorter folder, for example C:\MedChain, then run the same command again."
+                return
+            }
             $unpacked = Join-Path $work "unpacked"
             try {
                 Expand-Archive -Path $zip -DestinationPath $unpacked -Force
@@ -302,14 +324,17 @@ public static class MedChainAcceptAnyCert {
                 Problem "The download is not a MedChain program (it has no medchain-node.cmd)." "Ask the organiser; do not use this download."
                 return
             }
-            # a running hospital holds its program's files open: stop it before this release replaces any other one
-            Get-ChildItem -Directory $programs | Where-Object { $_.Name -ne $Version -and -not $_.Name.StartsWith(".") } | ForEach-Object {
-                $old = [IO.Path]::Combine($_.FullName, "medchain-node", "medchain-node.cmd")
-                if (Test-Path $old) { & $old stop --kit $Dir *> $null }
-                Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue
+            $newCmd = [IO.Path]::Combine($unpacked, "medchain-node", "medchain-node.cmd")
+            & $newCmd version *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Problem "The MedChain program does not run on this laptop." "Send the organiser what this prints: & `"$newCmd`" version . Meanwhile the Docker installer (install.ps1) works." "Nothing has been changed on this laptop; the hospital's previous program is still in place."
+                return
             }
+            # the releases already here stay until this one is running (step 10); one that fails puts the hospital back on one of them
+            $oldReleases = @(Get-ChildItem -Directory $programs | Where-Object { $_.Name -ne $Version -and -not $_.Name.StartsWith(".") } | ForEach-Object { $_.FullName })
             $versionDir = Join-Path $programs $Version
             if (Test-Path $versionDir) {
+                # a running hospital holds its program's files open: stop it before this release replaces its own copy
                 $same = Join-Path $program "medchain-node.cmd"
                 if (Test-Path $same) { & $same stop --kit $Dir *> $null }
                 Remove-Item -Recurse -Force $versionDir
@@ -338,8 +363,8 @@ public static class MedChainAcceptAnyCert {
     # ---- 8. Enroll (once), or refresh an enrolled laptop's settings -----------------------------------
     if ($rerun) {
         $keep = Get-Content $envFile | Where-Object { $_ -notmatch '^(NODE_PORT|ADVERTISE_ADDR|MEDCHAIN_HOST_NAME|MEDCHAIN_HOST_OS|MEDCHAIN_HOST_BOOTED_AT|MEDCHAIN_TAILSCALE_DEVICE)=' }
-        $nodePort = if ($env:MEDCHAIN_PORT) { $Port } else {
-            (Select-String -Path $envFile -Pattern '^NODE_PORT=(\d+)$' | Select-Object -First 1).Matches[0].Groups[1].Value }
+        $portLine = Select-String -Path $envFile -Pattern '^NODE_PORT=(\d+)$' | Select-Object -First 1
+        $nodePort = if ($env:MEDCHAIN_PORT) { $Port } elseif ($portLine) { $portLine.Matches[0].Groups[1].Value } else { 8000 }
         $Port = $nodePort
         $lines = @($keep) + @("NODE_PORT=$nodePort", "ADVERTISE_ADDR=${tsIp}:$nodePort", "MEDCHAIN_HOST_NAME=$env:MEDCHAIN_HOST_NAME",
             "MEDCHAIN_HOST_OS=$env:MEDCHAIN_HOST_OS", "MEDCHAIN_HOST_BOOTED_AT=$env:MEDCHAIN_HOST_BOOTED_AT",
@@ -385,42 +410,62 @@ public static class MedChainAcceptAnyCert {
     $logs = Join-Path $Dir "logs"
     New-Item -ItemType Directory -Force -Path $logs | Out-Null
     $log = Join-Path $logs "node.log"
-    & $node stop --kit $Dir *> $null
-    # pythonw: the bundle's Python without a console window (what medchain-node.cmd runs, minus the window); all
-    # it says goes to the log
-    $kitArgs = "start --kit `"$Dir`" --log `"$log`""
-    $pythonw = [IO.Path]::Combine($program, "runtime", "pythonw.exe")
-    if (Test-Path $pythonw) { $startExe = $pythonw; $startArgs = "-I -m node.native $kitArgs" }
-    else { $startExe = $node; $startArgs = $kitArgs }
-    # no window (Windows PowerShell 5.1 runs only on Windows; PowerShell 7 elsewhere has no window styles)
-    $hidden = @{}
-    if ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) { $hidden = @{ WindowStyle = "Hidden" } }
-    try {
-        Start-Process -FilePath $startExe -ArgumentList $startArgs -WorkingDirectory $Dir @hidden | Out-Null
-    } catch {
-        Problem "Windows could not start the hospital ($($_.Exception.Message))." "Run the same command again. If it says this again, send the organiser this message." "This laptop is enrolled; its keys are in $Dir."
-        return
+    # a hospital this laptop ran with the Docker installer holds the same keys and port: it stops before this one starts
+    $dockerExe = Get-Command docker -ErrorAction SilentlyContinue
+    $nodeYml = [IO.Path]::Combine($Dir, "deploy", "node.yml")
+    if ($dockerExe -and (Test-Path $nodeYml)) {
+        $inDocker = @(& docker compose --project-directory $Dir -f $nodeYml ps -q 2>$null | Where-Object { "$_".Trim() })
+        if ($inDocker.Count -gt 0) {
+            Say "This laptop runs the hospital in Docker: stopping that one, so the native program replaces it..."
+            & docker compose --project-directory $Dir -f $nodeYml down *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Problem "The hospital's Docker container could not be stopped." "Run: docker compose --project-directory `"$Dir`" -f `"$nodeYml`" down , then run the same command again." "This laptop is enrolled; its keys are in $Dir."
+                return
+            }
+        }
     }
     $service = if ($env:MEDCHAIN_SERVICE) { $env:MEDCHAIN_SERVICE } else { "auto" }
     $startupDir = [Environment]::GetFolderPath("Startup")  # empty where there is none (not Windows)
     $startup = if ($startupDir) { Join-Path $startupDir $ShortcutName } else { $null }
-    $where = "It does not start by itself when you sign in: run the same command again then."
-    if ($service -ne "none" -and $startup) {
-        # started again when you sign in: a shortcut in your own Startup folder (no administrator rights, no service)
+    function Start-Hospital($prog) {
+        $cmd = Join-Path $prog "medchain-node.cmd"
+        & $cmd stop --kit $Dir *> $null
+        # pythonw: the bundle's Python without a console window (what medchain-node.cmd runs, minus the window); all
+        # it says goes to the log
+        $kitArgs = "start --kit `"$Dir`" --log `"$log`""
+        $pythonw = [IO.Path]::Combine($prog, "runtime", "pythonw.exe")
+        if (Test-Path $pythonw) { $startExe = $pythonw; $startArgs = "-I -m node.native $kitArgs" }
+        else { $startExe = $cmd; $startArgs = $kitArgs }
+        # no window (Windows PowerShell 5.1 runs only on Windows; PowerShell 7 elsewhere has no window styles)
+        $hidden = @{}
+        if ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) { $hidden = @{ WindowStyle = "Hidden" } }
         try {
-            $shell = New-Object -ComObject WScript.Shell
-            $link = $shell.CreateShortcut($startup)
-            $link.TargetPath = $startExe
-            $link.Arguments = $startArgs
-            $link.WorkingDirectory = $Dir
-            $link.WindowStyle = 7  # minimised (pythonw has no window anyway)
-            $link.Description = "MedChain hospital node ($Dir)"
-            $link.Save()
-            $where = "It starts by itself when you sign in."
+            Start-Process -FilePath $startExe -ArgumentList $startArgs -WorkingDirectory $Dir @hidden | Out-Null
         } catch {
-            Say "  (could not add it to your Startup folder: run the same command again after a restart)"
+            Problem "Windows could not start the hospital ($($_.Exception.Message))." "Run the same command again. If it says this again, send the organiser this message." "This laptop is enrolled; its keys are in $Dir."
+            return $null
         }
+        $where = "It does not start by itself when you sign in: run the same command again then."
+        if ($service -ne "none" -and $startup) {
+            # started again when you sign in: a shortcut in your own Startup folder (no administrator rights, no service)
+            try {
+                $shell = New-Object -ComObject WScript.Shell
+                $link = $shell.CreateShortcut($startup)
+                $link.TargetPath = $startExe
+                $link.Arguments = $startArgs
+                $link.WorkingDirectory = $Dir
+                $link.WindowStyle = 7  # minimised (pythonw has no window anyway)
+                $link.Description = "MedChain hospital node ($Dir)"
+                $link.Save()
+                $where = "It starts by itself when you sign in (a crash is not restarted until then)."
+            } catch {
+                Say "  (could not add it to your Startup folder: run the same command again after a restart)"
+            }
+        }
+        return $where
     }
+    $where = Start-Hospital $program
+    if (-not $where) { return }
 
     # ---- 10. Did the hub let it in? -------------------------------------------------------------------
     $tries = if ($env:MEDCHAIN_REGISTER_TRIES) { [int]$env:MEDCHAIN_REGISTER_TRIES } else { 20 }
@@ -447,6 +492,18 @@ public static class MedChainAcceptAnyCert {
             Say ""
             Say "  The hospital's last 20 log lines:"
             & $node logs --kit $Dir -n 20 2>&1 | ForEach-Object { Say "    $_" }
+            $previous = $oldReleases | Where-Object {
+                $c = Join-Path $_ "medchain-node\medchain-node.cmd"
+                if (-not (Test-Path $c)) { $false } else { & $c version *> $null; $LASTEXITCODE -eq 0 }
+            } | Select-Object -First 1
+            if ($previous) {
+                $previousProgram = Join-Path $previous "medchain-node"
+                & $node stop --kit $Dir *> $null
+                Remove-Item -Recurse -Force (Split-Path $program -Parent) -ErrorAction SilentlyContinue
+                [void](Start-Hospital $previousProgram)
+                Problem "The new MedChain program ($Version) started, then stopped: the hospital is back on its previous program ($(Split-Path $previous -Leaf))." "Send the log lines above to the organiser. Running the same command again tries $Version again." "This laptop is enrolled; its keys are in $Dir."
+                return
+            }
             Problem "The hospital started, then stopped: its program is not running (its last log lines are just above)." "Send those lines to the organiser. Running the same command again (no new join code needed) fixes a one-off hiccup." "This laptop is enrolled; its keys are in $Dir."
             return
         }
@@ -462,7 +519,8 @@ public static class MedChainAcceptAnyCert {
         Write-Host "Done. This laptop is running hospital $id." -ForegroundColor Green
         Say "  - The organiser sees this laptop's name and live numbers on the dashboard's Nodes page within a minute."
     }
-    Say "  - If Windows asks whether Python may use the network, tick 'Private networks' and Allow."
+    foreach ($old in $oldReleases) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
+    Say "  - The first time it runs, Windows Defender Firewall may ask whether Python may use the network: tick 'Private networks' and Allow. On a standard account that needs an administrator's password; without it the hub and the other hospitals cannot reach this laptop."
     Say "  - Keep the laptop plugged in and awake, with Tailscale running. $where"
     Say "  - Your hospital's files and keys are in $Dir (don't share that folder)."
     Say ""

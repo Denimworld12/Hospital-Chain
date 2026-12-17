@@ -10,7 +10,8 @@ the directory is the bundle's own `directory` package (run by the bundle's Pytho
 bundle's scripts/pki.py, and the hospital is enrolled and started with `medchain-node enroll` and
 `medchain-node start`. It also checks that the bundle's Python loads no shared library from outside the
 bundle or the operating system (a library from Homebrew or a system Python would not be on a hospital's
-computer).
+computer). On Windows the Visual C++ runtime (msvcp140, vcruntime140, vcomp140) must be the bundle's own copy,
+not the operating system's: a clean PC may not have it.
 
 With --source it runs the same steps with this checkout's `python -m node.native` (the unit tests do).
 """
@@ -20,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -28,7 +30,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[2]
 ADMIN = "smoke-admin-token"
@@ -37,6 +39,28 @@ CODE_TIMEOUT = 120  # seconds for the node to come up and be placed (a cold firs
 # where an operating system's own shared libraries live: anything else loaded must be inside the bundle
 SYSTEM_LIBS = ("/usr/lib/", "/System/", "/lib/", "/lib64/", "/usr/lib64/", "/usr/libexec/", "/Library/Apple/",
                "/private/var/db/", "/usr/share/")
+
+
+VC_RUNTIME = re.compile(r"^(msvcp140|vcruntime140|vcomp140|concrt140)", re.I)
+
+
+def foreign_paths(paths: list[str], bundle: str, windows: bool = False, windir: str = r"C:\Windows") -> list[str]:
+    """The loaded libraries that are neither in the bundle nor the operating system's. On Windows the Visual C++
+    runtime counts as foreign unless it is in the bundle, even from the Windows folder."""
+    if windows:
+        root, system = PureWindowsPath(bundle), PureWindowsPath(windir)
+        out = []
+        for p in paths:
+            path = PureWindowsPath(p.removeprefix("\\\\?\\"))
+            if path.is_relative_to(root):
+                continue
+            if path.is_relative_to(system) and not VC_RUNTIME.match(path.name):
+                continue
+            out.append(p)
+        return out
+    roots = (str(Path(bundle).resolve()), bundle)
+    return [p for p in paths if not p.startswith(roots) and not p.startswith(SYSTEM_LIBS)
+            and not p.endswith("/python3")]
 
 
 def free_port() -> int:
@@ -85,7 +109,7 @@ def tail(log: Path | None, lines: int = 40) -> str:
 
 def foreign_libraries(python: list[str], bundle: Path) -> list[str]:
     """Shared libraries the bundle's Python loads, for the node's heavy imports, from neither the bundle nor the
-    operating system. Linux reads /proc/self/maps, macOS asks dyld; Windows has no cheap equivalent (skipped)."""
+    operating system. Linux reads /proc/self/maps, macOS asks dyld, Windows asks psapi for the process's modules."""
     probe = r"""
 import json, sys, ctypes
 import torch, xgboost, onnxruntime, sklearn.ensemble, numpy, cryptography.hazmat.bindings._rust, node.main, directory.app
@@ -101,14 +125,33 @@ elif sys.platform == "darwin":
     dyld._dyld_get_image_name.restype = ctypes.c_char_p
     for i in range(dyld._dyld_image_count()):
         paths.add(dyld._dyld_get_image_name(i).decode())
+elif sys.platform == "win32":
+    import os
+    from ctypes import wintypes
+    kernel, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    psapi.EnumProcessModulesEx.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.HMODULE), wintypes.DWORD,
+                                           ctypes.POINTER(wintypes.DWORD), wintypes.DWORD]
+    psapi.GetModuleFileNameExW.argtypes = [wintypes.HANDLE, wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    proc = kernel.GetCurrentProcess()
+    modules = (wintypes.HMODULE * 4096)()
+    needed = wintypes.DWORD()
+    if not psapi.EnumProcessModulesEx(proc, modules, ctypes.sizeof(modules), ctypes.byref(needed), 3):
+        raise SystemExit("EnumProcessModulesEx failed")
+    for i in range(needed.value // ctypes.sizeof(wintypes.HMODULE)):
+        buf = ctypes.create_unicode_buffer(1024)
+        if psapi.GetModuleFileNameExW(proc, modules[i], buf, 1024):
+            paths.add(os.path.realpath(buf.value))
 print(json.dumps(sorted(paths)))
 """
     out = subprocess.run([*python, "-c", probe], capture_output=True, text=True, timeout=300)
     if out.returncode != 0:
         raise SystemExit(f"the bundle's libraries do not load:\n{out.stdout}\n{out.stderr}")
-    roots = (str(bundle.resolve()), str(bundle))
-    return [p for p in json.loads(out.stdout.strip().splitlines()[-1])
-            if not p.startswith(roots) and not p.startswith(SYSTEM_LIBS) and not p.endswith("/python3")]
+    loaded = json.loads(out.stdout.strip().splitlines()[-1])
+    if os.name == "nt":
+        return foreign_paths(loaded, os.path.realpath(bundle), windows=True,
+                             windir=os.path.realpath(os.environ.get("SystemRoot", r"C:\Windows")))
+    return foreign_paths(loaded, str(bundle))
 
 
 def main(argv: list[str] | None = None) -> int:

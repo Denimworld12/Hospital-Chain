@@ -43,17 +43,24 @@ or newer (Apple Silicon) or 13 or newer (Intel), or Linux with glibc 2.28 or new
 
 4. It checks Tailscale, the hub and disk space, and asks for your hospital's name and
    the join code, as in the Docker way below. Then:
-   - it downloads MedChain for your system (about 250 MB) and checks it against the
+   - it downloads MedChain for your system (250 to 400 MB depending on the system) and checks it against the
      release's checksums;
    - it enrolls, making your keys on your laptop;
    - it starts your hospital in the background;
    - it says "Done" once the hub has placed it.
 
-   No administrator password is needed.
+   Installing needs no administrator password. On Windows, the first time it runs, Defender
+   Firewall may ask whether to allow it: tick **Private networks**. On a standard account that
+   needs an administrator's password, and without it the hub and the other hospitals cannot
+   reach your laptop. On a Mac with its firewall on, a similar prompt may appear for `python3`.
 5. Your hospital starts again by itself when you log in. On a Mac it runs as a launchd
    agent, on Linux as a systemd user service, and on Windows from a shortcut in your
    Startup folder. Run the same command again after an update, or to check on it: it
-   keeps your keys.
+   keeps your keys. A new release replaces the old one only once it is running (if it
+   starts and then stops, you are put back on the old one). macOS and Linux restart a
+   crashed hospital; Windows does not until you next sign in. If this laptop ran the
+   hospital with the Docker way below, this command stops that container first; to go back
+   to Docker, run the Docker command again.
 
 At the end it prints three commands with their full paths: **Watch it**
 (`medchain-node logs --kit ~/MedChain -f`), **Leave** (`medchain-node leave --kit

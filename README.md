@@ -123,8 +123,8 @@ command fetches everything it needs. The same steps are on the dashboard's publi
    It checks Tailscale, the hub and disk space (and Docker, for the Docker installer), then
    starts the hospital.
 4. Type the hospital's name, then paste the join code.
-5. Wait until it says `Done`: a few minutes the first time (the native download is about
-   250 MB; the Docker image about 2 GB). There is
+5. Wait until it says `Done`: a few minutes the first time (the native download is 250 to
+   400 MB depending on the system; the Docker image about 2 GB). There is
    nothing else to set up. If it ends with `Started, but not connected yet` instead (exit
    code 2), the hospital runs but the hub has not placed it: send the organiser the line
    after `The hospital says:`.
@@ -1398,14 +1398,16 @@ on the computer.
 | System | Release file | Download | Unpacked |
 | --- | --- | ---: | ---: |
 | macOS 14+, Apple Silicon | `medchain-node-<release>-macos-arm64.tar.gz` | 258 MB | 766 MB |
-| macOS 13+, Intel | `medchain-node-<release>-macos-x64.tar.gz` | CI measures | |
-| Windows 10/11, x64 | `medchain-node-<release>-windows-x64.zip` | CI measures | |
-| Linux (glibc 2.28+), x64 | `medchain-node-<release>-linux-x64.tar.gz`, `medchain-node_<version>_amd64.deb` | CI measures | |
-| Linux (glibc 2.28+), arm64 | `medchain-node-<release>-linux-arm64.tar.gz`, `medchain-node_<version>_arm64.deb` | CI measures | |
+| macOS 13+, Intel | `medchain-node-<release>-macos-x64.tar.gz` | measured by CI | |
+| Windows 10/11, x64 | `medchain-node-<release>-windows-x64.zip` | 351 MB | 873 MB |
+| Linux (glibc 2.28+), x64 | `medchain-node-<release>-linux-x64.tar.gz` (`.deb` 274 MB) | 385 MB | 1187 MB |
+| Linux (glibc 2.28+), arm64 | `medchain-node-<release>-linux-arm64.tar.gz` (`.deb` 222 MB) | 320 MB | 968 MB |
 
 The macOS arm64 figures are from a local build (torch alone is 260 MB unpacked,
-onnxruntime 75 MB and scipy 67 MB); each workflow run writes every bundle's sizes to its
-summary. Compare the 2 GB node image. Intel Macs get torch 2.2.2, numpy 1.26.4 and
+onnxruntime 75 MB and scipy 67 MB); the Windows and Linux figures are from the CI build of
+pull request 49, before `onnxruntime/tools` was pruned from the bundles (each is a little
+smaller now); the macOS Intel figure is measured by CI. Each workflow run writes every
+bundle's sizes to its summary. Compare the 2 GB node image. Intel Macs get torch 2.2.2, numpy 1.26.4 and
 onnxruntime 1.23.2, the last versions with Intel macOS wheels; the unit tests pass on those
 versions too.
 
@@ -1422,7 +1424,13 @@ alternative. Each one:
 1. checks Tailscale, the hub, disk space and the join code;
 2. downloads the release's bundle for this computer and `SHA256SUMS`, and refuses a
    download that does not match;
-3. unpacks it into `~/MedChain/program/<release>/`;
+3. unpacks it into `~/MedChain/program/<release>/` (on Windows `%USERPROFILE%\MedChain\p\<release>\`, a short path
+   because Windows refuses long ones: it refuses with a message to set a shorter `MEDCHAIN_DIR` when
+   even that is too long and Windows long paths are off). It runs the new program's `version` first and keeps the
+   previous release until the new one is running; if the new one starts and then stops, it puts the hospital
+   back on the previous one and says so. A hospital this computer ran with the Docker installer is stopped
+   (`docker compose down` on its kit) before the native one starts, so the two never share a port and keys;
+   switching back to Docker is running `install.sh` again;
 4. enrolls with `medchain-node enroll`;
 5. starts the node in the background, so it starts again when you log in:
    - macOS: a launchd agent, `~/Library/LaunchAgents/org.medchain.node.plist`;
@@ -1432,7 +1440,12 @@ alternative. Each one:
 6. waits for the hub to place it, with the same exit codes (0 placed, 1 failed, 2 started
    but not connected).
 
-No administrator rights are needed on any of them. A re-run keeps the keys and does not
+Installing needs no administrator rights on any of them. On Windows, the first time the
+node listens, Windows Defender Firewall may ask whether to allow it; on a standard account
+allowing it needs an administrator's password, and without it the hub and the other
+hospitals cannot reach the computer. On a Mac with its firewall on, the first start may ask
+whether `python3` may accept incoming connections, and macOS 13 and later shows a
+"Background Items Added" notice for the launchd agent. A re-run keeps the keys and does not
 download a release that is already there. `MEDCHAIN_BUNDLE` points the installer at a
 bundle archive downloaded by hand (with `SHA256SUMS` beside it), or at an unpacked
 bundle folder, such as `/opt/medchain-node` from the `.deb`.
@@ -1463,7 +1476,23 @@ in a browser and run it by hand:
   **Run anyway**.
 
 On Windows, the first start may also ask whether Python may use the network: tick
-**Private networks** and Allow.
+**Private networks** and Allow (a standard account needs an administrator for this).
+
+**Restarts.** launchd and systemd restart a node that crashes. Windows has no such
+supervisor: a crashed node stays down until the next sign-in (or until you run the
+installer again).
+
+**Uninstall.** There is no uninstall command yet. Stop the node (the command above), then
+remove, for your system:
+- macOS: `launchctl bootout gui/$(id -u)/org.medchain.node`, then delete
+  `~/Library/LaunchAgents/org.medchain.node.plist`;
+- Linux: `systemctl --user disable --now medchain-node.service`, then delete
+  `~/.config/systemd/user/medchain-node.service`; for the `.deb`, `sudo apt remove medchain-node`;
+- Windows: delete `MedChain hospital.lnk` from your Startup folder
+  (`shell:startup` in the Run box);
+- then the program: `~/MedChain/program` (Windows: `%USERPROFILE%\MedChain\p`).
+That keeps your hospital's keys and data in `~/MedChain`. Delete that folder as well to
+forget the hospital for good (ask the organiser to remove it from the network first).
 
 **No telemetry and no auto-update.** The node talks only to the hub and the hospitals of
 its network, as in Docker. A new release is installed by running the installer again.
@@ -1476,7 +1505,12 @@ The workflow builds all five bundles, each on its own system, then smoke-tests e
 on a fresh runner with no Python set up (`packaging/bundle/smoke_bundle.py`). The smoke
 test:
 - unpacks the bundle and runs it with only its own Python;
-- fails if it loads a shared library from outside itself or the OS;
+- fails if it loads a shared library from outside itself or the OS. What "the OS" means
+  differs: on Linux anything under `/usr/lib` and `/lib`; on macOS the system folders;
+  on Windows the Windows folder, except that the Visual C++ runtime (`msvcp140`,
+  `vcruntime140`, `vcomp140`) must be the bundle's own copy (the build copies it from the
+  runner next to `python.exe`), and the Windows smoke runs with only the Windows folders
+  on `PATH`;
 - starts a local hub from the bundle and makes a join code;
 - runs `medchain-node enroll` and `start`;
 - requires `/health` (with the bundle's version) and the hub's placement;
@@ -1486,6 +1520,19 @@ It runs on release tags, on a manual run, and on pull requests that touch the pa
 **It publishes nothing by default**: the bundles and `SHA256SUMS` are the run's artifacts.
 Uploading them to an existing GitHub release needs a manual run with
 **upload_to_release** ticked.
+
+**What is proven, per system** (update this when a run changes it):
+
+| System | Built by CI | Smoke-tested by CI | Not proven |
+| --- | --- | --- | --- |
+| macOS arm64 | yes (runner `macos-15`) | yes | Gatekeeper, firewall and login-item prompts on a real Mac |
+| macOS Intel | yes (xgboost 3.0.5 against scikit-learn's libomp, checked at build time) | yes | the same, on an Intel Mac |
+| Windows x64 | yes | yes, with the foreign-DLL check and a minimal `PATH` | a clean PC without the VC++ redistributable and a standard-user account (firewall prompt) |
+| Linux x64, arm64 | yes | yes, including the `.deb` | distributions other than the runner's Ubuntu |
+
+Each system's smoke leg runs on its own target's bundle, so one broken target does not hide
+the others. Publishing also checks that the version looks like `v1.2.3`, that the run is
+the commit of that tag, and that both native installers default to that release.
 
 The build job has a clearly marked signing stub. It runs only when signing secrets exist,
 and it fails until real signing is written, so a run never ships bundles that look signed

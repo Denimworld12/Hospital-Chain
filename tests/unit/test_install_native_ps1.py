@@ -64,7 +64,7 @@ def test_an_unattended_install_unpacks_enrolls_and_starts_it(tmp_path, hub):
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     assert "The download matches the release's checksum" in out
-    program = tmp_path / "MedChain" / "program" / fake_bundle.VERSION / "medchain-node"
+    program = tmp_path / "MedChain" / "p" / fake_bundle.VERSION / "medchain-node"
     assert (program / "app" / "BUNDLE.json").is_file()
     enroll = next(a for a in argvs if a[0] == "enroll")
     assert enroll[enroll.index("--kit") + 1] == kit(tmp_path)
@@ -175,3 +175,93 @@ def test_on_windows_it_starts_again_at_sign_in_from_the_startup_folder(tmp_path,
     finally:
         if os.path.exists(link):
             os.remove(link)
+
+
+def installed_release(tmp_path, name="v0.0.1"):
+    return fake_bundle.write_tree(tmp_path / "MedChain" / "p" / name, bash=ps1.BASH if sys.platform == "win32" else None,
+                                  windows=True)
+
+
+def test_a_new_program_that_does_not_run_leaves_the_previous_one_in_place(tmp_path, hub):
+    old = installed_release(tmp_path)
+    r, argvs = run_installer(tmp_path, hub, VERSION_EXIT="1", **UNATTENDED)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1, out
+    assert "does not run on this laptop" in out and "previous program is still in place" in out
+    assert (old / "medchain-node.cmd").is_file()
+    assert "enroll" not in verbs(argvs) and not (tmp_path / "MedChain" / "p" / fake_bundle.VERSION).exists()
+
+
+def test_a_new_program_that_stops_puts_the_hospital_back_on_the_previous_one(tmp_path, hub):
+    old = installed_release(tmp_path)
+    r, argvs = run_installer(tmp_path, hub, REGISTER_EXIT="1", NODE_RUNNING="0", **UNATTENDED)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1, out
+    assert "back on its previous program (v0.0.1)" in out
+    assert (old / "medchain-node.cmd").is_file(), "the previous program is kept"
+    assert not (tmp_path / "MedChain" / "p" / fake_bundle.VERSION).exists(), "the failed one is removed"
+    assert len(wait_for_starts(tmp_path, 2)) == 2, "it was started again, on the previous program"
+
+
+def test_a_new_program_that_runs_replaces_the_previous_one_only_after_it_is_running(tmp_path, hub):
+    old = installed_release(tmp_path)
+    r, _ = run_installer(tmp_path, hub, **UNATTENDED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not old.parent.exists()
+
+
+def test_a_hospital_left_running_in_docker_is_stopped_before_the_native_one_starts(tmp_path, hub):
+    kit = tmp_path / "MedChain"
+    (kit / "deploy").mkdir(parents=True)
+    (kit / "deploy" / "node.yml").write_text("services: {}\n")
+    r, argvs = run_installer(tmp_path, hub, **UNATTENDED)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "runs the hospital in Docker: stopping that one" in out
+    assert any(a[:1] == ["compose"] and "down" in a for a in argvs)
+
+
+def test_an_http_release_address_is_refused(tmp_path, hub):
+    r, argvs = run_installer(tmp_path, hub, bundle=None, MEDCHAIN_RELEASES="http://releases.invalid", **UNATTENDED)
+    assert r.returncode == 1 and "only over https" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert argvs == []
+
+
+def long_paths_enabled():
+    if sys.platform != "win32":
+        return False
+    out = subprocess.run(["reg", "query", r"HKLM\SYSTEM\CurrentControlSet\Control\FileSystem", "/v",
+                          "LongPathsEnabled"], capture_output=True, text=True).stdout
+    return out.split()[-1:] == ["0x1"]
+
+
+@pytest.mark.skipif(long_paths_enabled(), reason="Windows long paths are on here, so no folder is too long")
+def test_a_folder_too_long_for_windows_paths_is_refused_before_anything_is_unpacked(tmp_path, hub):
+    long_dir = tmp_path / ("a" * 60) / ("b" * 60)
+    r, argvs = run_installer(tmp_path, hub, MEDCHAIN_DIR=str(long_dir), **UNATTENDED)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1 and "too long a folder" in out and "shorter folder" in out, out
+    assert argvs == [] and not list((long_dir / "p").glob("*")), "nothing is unpacked"
+
+
+def wait_for_starts(tmp_path, count, timeout=10.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        starts = [a for a in fake_bundle.calls(tmp_path / "calls.log") if a[0] == "start"]
+        if len(starts) >= count:
+            return starts
+        time.sleep(0.2)
+    return [a for a in fake_bundle.calls(tmp_path / "calls.log") if a[0] == "start"]
+
+
+def test_a_rerun_whose_env_has_no_port_falls_back_to_8000(tmp_path, hub):
+    kit = tmp_path / "MedChain"
+    (kit / "pki" / "st-marys-3f9a").mkdir(parents=True)
+    (kit / "pki" / "st-marys-3f9a" / "tls.crt").write_text("cert")
+    (kit / ".env").write_text("NODE_ID=st-marys-3f9a\n")
+    r, _ = run_installer(tmp_path, hub)
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = dict(line.split("=", 1) for line in (kit / ".env").read_text().splitlines())
+    assert env["NODE_PORT"] == "8000" and env["ADVERTISE_ADDR"].endswith(":8000")

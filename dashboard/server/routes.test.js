@@ -23,26 +23,31 @@ const freePort = () => new Promise((resolve, reject) => {
   }).on("error", reject);
 });
 
-before(async () => {
-  dist = fs.mkdtempSync(path.join(os.tmpdir(), "medchain-dist-"));
-  fs.writeFileSync(path.join(dist, "index.html"), INDEX);
-  fs.mkdirSync(path.join(dist, "assets"));
-  fs.writeFileSync(path.join(dist, "assets", "app.js"), "console.log(1)");
+async function startServer(extraEnv = {}) {
   const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, [fileURLToPath(new URL("./index.js", import.meta.url))], {
-    env: { ...process.env, PORT: String(port), DASHBOARD_DIST: dist, DATABASE_URL: "postgres://nobody@127.0.0.1:1/none" },
+  const url = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [fileURLToPath(new URL("./index.js", import.meta.url))], {
+    env: { ...process.env, PORT: String(port), DASHBOARD_DIST: dist, DATABASE_URL: "postgres://nobody@127.0.0.1:1/none", ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"],
   });
   for (let i = 0; i < 100; i++) {
     try {
-      if ((await fetch(`${base}/healthz`)).ok) return;
+      if ((await fetch(`${url}/healthz`)).ok) return { child, url };
     } catch {
       /* not listening yet */
     }
     await new Promise((r) => setTimeout(r, 50));
   }
+  child.kill();
   throw new Error("the dashboard server did not start");
+}
+
+before(async () => {
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), "medchain-dist-"));
+  fs.writeFileSync(path.join(dist, "index.html"), INDEX);
+  fs.mkdirSync(path.join(dist, "assets"));
+  fs.writeFileSync(path.join(dist, "assets", "app.js"), "console.log(1)");
+  ({ child: server, url: base } = await startServer());
 });
 
 after(() => {
@@ -97,4 +102,23 @@ test("without a session the snapshot WebSocket is refused", async () => {
     socket.on("error", reject);
   });
   assert.equal(status, "HTTP/1.1 401 Unauthorized");
+});
+
+test("the public guide may ask whether the hub's release has native downloads: off unless NATIVE_BUNDLES says so, with no session", async () => {
+  const off = await fetch(`${base}/api/install-info`);
+  assert.equal(off.status, 200);
+  assert.deepEqual(await off.json(), { native: false, version: "v1.1.0" });
+  for (const [value, native] of [["1", true], ["true", true], ["0", false], ["no", false]]) {
+    const { child, url } = await startServer({ NATIVE_BUNDLES: value, INSTALLER_VERSION: "v1.2.0" });
+    try {
+      assert.deepEqual(await (await fetch(`${url}/api/install-info`)).json(), { native, version: "v1.2.0" }, value);
+    } finally {
+      child.kill();
+    }
+  }
+});
+
+test("the install info says nothing else and takes no writes", async () => {
+  const post = await fetch(`${base}/api/install-info`, { method: "POST", headers: { Referer: `${base}/join` } });
+  assert.equal(post.status, 401, "anything but the GET still needs a session");
 });

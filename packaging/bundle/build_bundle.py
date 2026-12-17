@@ -57,9 +57,10 @@ TARGETS: dict[str, dict] = {
     "macos-x64": {
         "triple": "x86_64-apple-darwin", "os": "macos", "arch": "x64", "archive": "tar.gz", "macos": "13.0",
         # Intel Macs: torch stopped publishing x86_64 macOS wheels after 2.2.2 (which needs numpy < 2), and
-        # onnxruntime after 1.23.2. xgboost 3 needs a newer OpenMP runtime (___kmpc_dispatch_deinit) than the
-        # libomp in scikit-learn's Intel wheel, which fix_macos_openmp points it at; 2.1.4 loads against it.
-        "overrides": {"torch": "2.2.2", "numpy": "1.26.4", "onnxruntime": "1.23.2", "xgboost": "2.1.4"},
+        # onnxruntime after 1.23.2. xgboost 3.1 and later need a newer OpenMP runtime (___kmpc_dispatch_deinit) than
+        # the libomp in scikit-learn's Intel wheel, which fix_macos_openmp points it at; 3.0.5 needs none it lacks
+        # (check_macos_openmp proves that at build time).
+        "overrides": {"torch": "2.2.2", "numpy": "1.26.4", "onnxruntime": "1.23.2", "xgboost": "3.0.5"},
         "runtime": ("cpython-3.12.16%2B20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
                     "c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995"),
     },
@@ -87,6 +88,15 @@ APP_FILES = ["node", "directory", "scripts/pki.py", "scripts/preflight.py", "dep
 PRUNE_DIRS = {"__pycache__", "tests", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "include"}
 PRUNE_TOP = ["share", "include", "lib/tcl8.6", "lib/tk8.6", "lib/itcl4.2.4", "lib/thread2.8.10", "tcl"]
 KEEP_TESTS = {"numpy/_core/tests", "numpy/testing"}  # importable modules numpy loads at runtime (keep them)
+# wheel folders no node imports: onnxruntime's model-conversion tools hold the bundle's longest paths
+PRUNE_SITE = ["onnxruntime/tools"]
+# the longest path inside a bundle, relative to its folder: Windows refuses paths over 259 characters, and the
+# installer (install-native.ps1) unpacks under the hospital's own folder
+MAX_BUNDLE_PATH = 150
+# the Visual C++ runtime the wheels' DLLs link to, copied from the Windows runner next to python.exe: a clean
+# Windows PC may not have the redistributable (Microsoft allows redistributing these files)
+VC_RUNTIME = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcomp140.dll", "vcruntime140.dll",
+              "vcruntime140_1.dll"]
 
 
 def archive_name(target: str, version: str) -> str:
@@ -196,6 +206,8 @@ def prune(runtime: Path, target: str) -> None:
             if path.name == "include" and not path.is_relative_to(site):
                 continue  # the stdlib has no such package; only wheels' C headers go
             shutil.rmtree(path, ignore_errors=True)
+    for rel in PRUNE_SITE:
+        shutil.rmtree(site / rel, ignore_errors=True)
     # static libraries and debug symbols nothing loads at run time
     for pattern in ("*.a", "*.lib", "*.pdb"):
         for f in site.rglob(pattern):
@@ -264,6 +276,42 @@ def fix_macos_openmp(site: Path) -> None:
             args += ["-delete_rpath", rpath]
     run("install_name_tool", *args, "-add_rpath", "@loader_path/../../sklearn/.dylibs", lib)
     run("codesign", "--force", "--sign", "-", lib)
+
+
+def check_macos_openmp(site: Path) -> None:
+    """Every OpenMP symbol libxgboost imports must be exported by the libomp it now points at: otherwise it fails
+    to load on a hospital's Mac (the macos-x64 build once did, with xgboost 3.4.1), so fail here, before training."""
+    lib = site / "xgboost" / "lib" / "libxgboost.dylib"
+    omp = site / "sklearn" / ".dylibs" / "libomp.dylib"
+
+    def symbols(*args: str) -> set[str]:
+        out = subprocess.run(["nm", *args], capture_output=True, text=True, check=True).stdout.split()
+        return {w for w in out if w.lstrip("_").startswith(("kmpc_", "omp_"))}
+
+    missing = symbols("-u", str(lib)) - symbols("-gU", str(omp))
+    if missing:
+        raise SystemExit(f"{lib.name} needs OpenMP symbols that {omp} does not export: {', '.join(sorted(missing))}. "
+                         "Pin an xgboost release built against an older OpenMP for this target.")
+
+
+def copy_vc_runtime(runtime: Path) -> None:
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    copied = []
+    for name in VC_RUNTIME:
+        if (system / name).is_file():
+            shutil.copy2(system / name, runtime / name)
+            copied.append(name)
+    for needed in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll"):
+        if needed not in copied:
+            raise SystemExit(f"{needed} is not in {system}: the Windows bundle needs the Visual C++ runtime to ship it")
+
+
+def check_path_lengths(bundle: Path) -> None:
+    longest = max(bundle.rglob("*"), key=lambda p: len(p.relative_to(bundle.parent).as_posix()))
+    length = len(longest.relative_to(bundle.parent).as_posix())
+    if length > MAX_BUNDLE_PATH:
+        raise SystemExit(f"{longest.relative_to(bundle)} is {length} characters inside the bundle; the limit is "
+                         f"{MAX_BUNDLE_PATH} (Windows refuses paths over 259 characters). Prune it.")
 
 
 def write_launcher(bundle: Path, target: str) -> None:
@@ -361,6 +409,9 @@ def build(target: str, version: str, out_dir: Path, cache: Path, deb: bool, inst
         run(py, "-I", "-m", "pip", "uninstall", "--yes", "pip", env=pip_env)
         if t["os"] == "macos":
             fix_macos_openmp(site)
+            check_macos_openmp(site)
+        if t["os"] == "windows":
+            copy_vc_runtime(runtime)
 
         app = bundle / "app"
         copy_app(app)
@@ -381,6 +432,7 @@ def build(target: str, version: str, out_dir: Path, cache: Path, deb: bool, inst
         shutil.copy2(ROOT / "LICENSE", bundle / "LICENSE")
         # byte-compiled once here: an installed bundle may sit in a folder its user cannot write to (/opt)
         run(py, "-I", "-m", "compileall", "-q", "-j", "0", runtime, app)
+        check_path_lengths(bundle)
         sizes["unpacked_mb"] = round(tree_size(bundle) / 2**20, 1)
 
         artifacts = []

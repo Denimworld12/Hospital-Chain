@@ -48,13 +48,42 @@ permissions:
   contents: read
 
 jobs:
+  # a bundle is published only as the release it says it is: a well-formed version, built from that release's tag,
+  # whose installers download that same release
+  check:
+    name: check the version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the version, its tag and the installers agree
+        env:
+          EVENT: ${{ github.event_name }}
+          UPLOAD: ${{ github.event.inputs.upload_to_release }}
+        shell: bash
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          if [ "$EVENT" = workflow_dispatch ]; then
+            [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the version '$VERSION' must look like v1.2.3"
+          fi
+          if [ "$UPLOAD" = true ]; then
+            tag_commit=$(git rev-parse "refs/tags/$VERSION^{commit}" 2>/dev/null) || fail "there is no tag $VERSION: create the release and its tag first"
+            [ "$tag_commit" = "$GITHUB_SHA" ] || fail "tag $VERSION is commit $tag_commit but this run built $GITHUB_SHA: run the workflow from the tag"
+            sh_version=$(sed -n 's/^INSTALLER_VERSION=//p' deploy/install/install-native.sh)
+            ps1_version=$(sed -n 's/^ *\$InstallerVersion = "\(.*\)"$/\1/p' deploy/install/install-native.ps1)
+            [ "$sh_version" = "${VERSION#v}" ] || fail "install-native.sh installs $sh_version by default, not ${VERSION#v}"
+            [ "$ps1_version" = "${VERSION#v}" ] || fail "install-native.ps1 installs $ps1_version by default, not ${VERSION#v}"
+          fi
+
   build:
     name: build ${{ matrix.target }}
+    needs: check
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: macos-arm64, os: macos, runner: macos-14 }
+          - { target: macos-arm64, os: macos, runner: macos-15 }
           - { target: macos-x64, os: macos, runner: macos-15-intel }
           - { target: windows-x64, os: windows, runner: windows-2022 }
           - { target: linux-x64, os: linux, runner: ubuntu-24.04 }
@@ -105,12 +134,14 @@ jobs:
 
   smoke:
     name: smoke ${{ matrix.target }} (clean runner, its own Python only)
+    # each leg runs on its own target's bundle: a target that failed to build fails only its own leg
     needs: build
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: macos-arm64, os: macos, runner: macos-14 }
+          - { target: macos-arm64, os: macos, runner: macos-15 }
           - { target: macos-x64, os: macos, runner: macos-15-intel }
           - { target: windows-x64, os: windows, runner: windows-2022 }
           - { target: linux-x64, os: linux, runner: ubuntu-24.04 }
@@ -130,6 +161,8 @@ jobs:
         run: |
           Expand-Archive -Path "dist/medchain-node-$env:VERSION-${{ matrix.target }}.zip" -DestinationPath "$env:RUNNER_TEMP/b"
           $bundle = Join-Path $env:RUNNER_TEMP "b/medchain-node"
+          # only the operating system's folders: the bundle must not lean on anything else on the runner's PATH
+          $env:PATH = "C:\Windows\System32;C:\Windows"
           & "$bundle/runtime/python.exe" -I packaging/bundle/smoke_bundle.py --bundle $bundle
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: unpack and smoke-test (macOS, Linux)

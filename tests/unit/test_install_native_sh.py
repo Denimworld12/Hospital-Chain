@@ -11,8 +11,9 @@ import textwrap
 
 import fake_bundle
 import pytest
+from pathlib import Path
 
-from chain_harness import ROOT
+ROOT = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
@@ -34,7 +35,7 @@ STUBS = {
           case "$a" in http*) url=$a ;; esac
           prev=$a
         done
-        echo "curl $url" >>"$STUB_LOG.curl"
+        echo "curl $*" >>"$STUB_LOG.curl"
         case "$url" in
           */health) if [ -n "${HUB_HEALTH:-}" ]; then echo "$HUB_HEALTH"; else echo '{"service": "directory"}'; fi; exit 0 ;;
         esac
@@ -74,6 +75,13 @@ STUBS = {
         esac
         exit 0""",
     "sleep": "exit 0",
+    # a node the Docker installer left running for this kit: `compose ps -q` names its container until `down`
+    "docker": """\
+        echo "docker $*" >>"$STUB_LOG.docker"
+        case "$*" in
+          *"ps -q"*) [ "${DOCKER_RUNNING:-0}" = 1 ] && echo abc123; exit 0 ;;
+        esac
+        exit 0""",
 }
 
 
@@ -286,6 +294,73 @@ def test_another_release_replaces_the_old_program(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert not old.parent.exists()
     assert (tmp_path / "MedChain" / "program" / fake_bundle.VERSION / "medchain-node" / "medchain-node").is_file()
+
+
+def installed_release(tmp_path, name="v0.0.1"):
+    return fake_bundle.write_tree(tmp_path / "MedChain" / "program" / name)
+
+
+def test_a_new_program_that_does_not_run_leaves_the_previous_one_in_place(tmp_path):
+    old = installed_release(tmp_path)
+    r, argvs = run_installer(tmp_path, VERSION_EXIT="1", **UNATTENDED)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "does not run on this computer" in r.stderr and "previous program is still in place" in r.stderr
+    assert (old / "medchain-node").is_file()
+    assert "enroll" not in verbs(argvs) and not (tmp_path / "MedChain" / "program" / fake_bundle.VERSION).exists()
+
+
+def test_a_new_program_that_stops_puts_the_hospital_back_on_the_previous_one(tmp_path):
+    old = installed_release(tmp_path)
+    r, argvs = run_installer(tmp_path, REGISTER_EXIT="1", NODE_RUNNING="0", **UNATTENDED)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "back on its previous program (v0.0.1)" in r.stderr
+    assert (old / "medchain-node").is_file(), "the previous program is kept"
+    assert not (tmp_path / "MedChain" / "program" / fake_bundle.VERSION).exists(), "the failed one is removed"
+    unit = (tmp_path / ".config" / "systemd" / "user" / "medchain-node.service").read_text()
+    assert f'ExecStart="{old}/medchain-node"' in unit, "the service points at the previous program again"
+    assert read(tmp_path / "calls.log.services").count("restart medchain-node.service") == 2
+
+
+def test_a_new_program_that_runs_replaces_the_previous_one_only_after_it_is_running(tmp_path):
+    old = installed_release(tmp_path)
+    r, _ = run_installer(tmp_path, **UNATTENDED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not old.parent.exists()
+
+
+def test_a_hospital_left_running_in_docker_is_stopped_before_the_native_one_starts(tmp_path):
+    kit = tmp_path / "MedChain"
+    (kit / "deploy").mkdir(parents=True)
+    (kit / "deploy" / "node.yml").write_text("services: {}\n")
+    r, argvs = run_installer(tmp_path, DOCKER_RUNNING="1", **UNATTENDED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "runs the hospital in Docker: stopping that one" in r.stdout
+    docker = read(tmp_path / "calls.log.docker")
+    assert f"compose --project-directory {kit} -f {kit}/deploy/node.yml down" in docker
+    assert docker.index("ps -q") < docker.index("down")
+
+
+def test_no_docker_command_runs_when_no_docker_hospital_is_running(tmp_path):
+    kit = tmp_path / "MedChain"
+    (kit / "deploy").mkdir(parents=True)
+    (kit / "deploy" / "node.yml").write_text("services: {}\n")
+    r, _ = run_installer(tmp_path, **UNATTENDED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert " down" not in read(tmp_path / "calls.log.docker")
+
+
+def test_the_release_is_fetched_over_https_only(tmp_path):
+    r, argvs = run_installer(tmp_path, bundle="release", **UNATTENDED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    for line in read(tmp_path / "calls.log.curl").splitlines():
+        if "releases.invalid" in line:
+            assert "--proto =https" in line and "--proto-redir =https" in line
+
+
+def test_an_http_release_address_is_refused(tmp_path):
+    r, argvs = run_installer(tmp_path, bundle="release", MEDCHAIN_RELEASES="http://releases.invalid", **UNATTENDED)
+    assert r.returncode == 1 and "only over https" in r.stderr, r.stdout + r.stderr
+    assert "releases.invalid" not in read(tmp_path / "calls.log.curl") and argvs == []
 
 
 def test_without_a_service_manager_it_runs_in_the_background_and_says_it_will_not_restart(tmp_path):

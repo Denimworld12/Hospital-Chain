@@ -177,6 +177,7 @@ fi
 ARCHIVE="medchain-node-$VERSION-$TARGET.tar.gz"
 PROGRAM="$DIR/program/$VERSION/medchain-node"
 BUNDLE=${MEDCHAIN_BUNDLE:-}
+OLD_RELEASES=""
 if [ -n "$BUNDLE" ] && [ -d "$BUNDLE" ]; then
   [ -x "$BUNDLE/medchain-node" ] || problem "$BUNDLE is not a MedChain program folder (it has no medchain-node)." \
                                             "Set MEDCHAIN_BUNDLE to the unpacked folder (the .deb installs it at /opt/medchain-node), or to the downloaded $ARCHIVE."
@@ -195,11 +196,15 @@ else
     ARCHIVE=$(basename "$BUNDLE")
     [ -f "$SUMS" ] && cp "$SUMS" "$WORK/SHA256SUMS"
   else
+    case "$RELEASES" in
+      https://*) ;;
+      *) problem "MEDCHAIN_RELEASES is $RELEASES: the MedChain program is downloaded only over https." "Set it to an https:// address, or unset it." ;;
+    esac
     printf '\nDownloading the MedChain program (%s, %s)...\n' "$VERSION" "$TARGET"
-    curl -fL --retry 3 --progress-bar -o "$WORK/bundle.tar.gz" "$RELEASES/$VERSION/$ARCHIVE" </dev/null ||
+    curl --proto '=https' --proto-redir '=https' -fL --retry 3 --progress-bar -o "$WORK/bundle.tar.gz" "$RELEASES/$VERSION/$ARCHIVE" </dev/null ||
       problem "Could not download the MedChain program ($RELEASES/$VERSION/$ARCHIVE)." \
               "Check the internet connection. If the address is not found, release $VERSION has no MedChain program for this computer: ask the organiser, or use the Docker installer (install.sh)."
-    curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$RELEASES/$VERSION/SHA256SUMS" </dev/null ||
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$RELEASES/$VERSION/SHA256SUMS" </dev/null ||
       problem "Could not download the release's checksums ($RELEASES/$VERSION/SHA256SUMS)." \
               "Check the internet connection, then run the same command again."
   fi
@@ -217,9 +222,14 @@ else
   mkdir -p "$WORK/unpacked" && tar -xzf "$WORK/bundle.tar.gz" -C "$WORK/unpacked" </dev/null &&
     [ -x "$WORK/unpacked/medchain-node/medchain-node" ] ||
     problem "The MedChain program could not be unpacked." "Check the free space in $DIR, then run the same command again."
-  # this release replaces any other one (the hospital is restarted on it below)
+  "$WORK/unpacked/medchain-node/medchain-node" version </dev/null >/dev/null 2>&1 ||
+    problem "The MedChain program does not run on this computer." \
+            "Send the organiser the output of: \"$WORK/unpacked/medchain-node/medchain-node\" version . Meanwhile the Docker installer (install.sh) works." \
+            "Nothing has been changed on this computer; the hospital's previous program is still in place."
+  # the releases already here stay until this one is running (see step 10); one that fails puts the hospital back on one of them
   for old in "$DIR"/program/*/; do
-    [ "${old%/}" = "$DIR/program/$VERSION" ] || rm -rf "${old%/}"
+    [ -d "$old" ] && [ "${old%/}" != "$DIR/program/$VERSION" ] && OLD_RELEASES="$OLD_RELEASES${old%/}
+"
   done
   rm -rf "$DIR/program/$VERSION" && mkdir -p "$DIR/program/$VERSION" &&
     mv "$WORK/unpacked/medchain-node" "$PROGRAM" ||
@@ -290,6 +300,15 @@ else
 fi
 
 # ---- 9. Start (or restart) the hospital, in the background ---------------------------------------
+# a hospital this computer ran with the Docker installer holds the same keys and port: it stops before this one starts
+if command -v docker >/dev/null 2>&1 && [ -f "$DIR/deploy/node.yml" ] &&
+   [ -n "$(docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" ps -q 2>/dev/null </dev/null)" ]; then
+  printf 'This computer runs the hospital in Docker: stopping that one, so the native program replaces it...\n'
+  docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" down </dev/null >/dev/null 2>&1 ||
+    problem "The hospital's Docker container could not be stopped." \
+            "Run: docker compose --project-directory \"$DIR\" -f \"$DIR/deploy/node.yml\" down , then run the same command again." \
+            "This computer is enrolled; its keys are in $DIR."
+fi
 # the node checks in with the hub only when it starts: a running one is restarted, so step 10 sees the hub's answer of now
 SERVICE=${MEDCHAIN_SERVICE:-auto}
 if [ "$SERVICE" = auto ]; then
@@ -306,6 +325,7 @@ starts() { local n; n=$(grep -c 'starting hospital' "$LOG" 2>/dev/null); printf 
 STARTS_BEFORE=$(starts)
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 printf '\n'
+start_hospital() {
 case "$SERVICE" in
   launchd)
     PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -374,6 +394,8 @@ UNIT
     ;;
   *) problem "MEDCHAIN_SERVICE is '$SERVICE'." "Set it to auto, launchd, systemd or none (or unset it)." ;;
 esac
+}
+start_hospital
 
 # ---- 10. Did the hub let it in? -------------------------------------------------------------------
 printf 'Waiting for the hub to place this hospital (up to %ss)...\n' "$((REGISTER_TRIES * 3))"
@@ -403,6 +425,20 @@ if [ -z "$registered" ]; then
   if ! "$NODE" running --kit "$DIR" </dev/null >/dev/null 2>&1 || [ $(($(starts) - STARTS_BEFORE)) -gt 1 ]; then
     printf "\n  The hospital's last 20 log lines:\n" >&2
     "$NODE" logs --kit "$DIR" -n 20 </dev/null 2>&1 | sed 's/^/    /' >&2
+    PREVIOUS=""
+    while IFS= read -r old; do
+      [ -n "$old" ] && [ -x "$old/medchain-node/medchain-node" ] && "$old/medchain-node/medchain-node" version </dev/null >/dev/null 2>&1 && { PREVIOUS=$old; break; }
+    done <<<"$OLD_RELEASES"
+    if [ -n "$PREVIOUS" ]; then
+      "$NODE" stop --kit "$DIR" </dev/null >/dev/null 2>&1
+      rm -rf "$DIR/program/$VERSION"
+      PROGRAM="$PREVIOUS/medchain-node"
+      NODE="$PROGRAM/medchain-node"
+      start_hospital
+      problem "The new MedChain program ($VERSION) started, then stopped: the hospital is back on its previous program ($(basename "$PREVIOUS"))." \
+        "Send the log lines above to the organiser. Running the same command again tries $VERSION again." \
+        "This computer is enrolled; its keys are in $DIR."
+    fi
     problem "The hospital started, then stopped: its program is not running, or keeps stopping (its last log lines are just above)." \
       "Send those lines to the organiser. Running the same command again (no new join code needed) fixes a one-off hiccup." \
       "This computer is enrolled; its keys are in $DIR."
@@ -415,6 +451,8 @@ else
   printf '\nDone. This computer is running hospital %s.\n' "$NODE_ID"
   printf "  - The organiser sees this computer's name and live numbers on the dashboard's Nodes page within a minute.\n"
 fi
+# this release is running (placed, or at least not crashing): the releases it replaced can go
+while IFS= read -r old; do [ -n "$old" ] && rm -rf "$old"; done <<<"$OLD_RELEASES"
 printf '  - Keep it plugged in and awake, with Tailscale running. %s\n' "$WHERE"
 printf "  - Your hospital's files and keys are in %s (don't share that folder).\n\n" "$DIR"
 printf '  Watch it:  "%s" logs --kit "%s" -f\n  Leave:     "%s" leave --kit "%s"\n  Stop:      %s\n' \

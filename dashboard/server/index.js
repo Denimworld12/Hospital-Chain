@@ -196,6 +196,9 @@ const server = http.createServer(async (req, res) => {
     }
     const login = req.url.match(/^\/api\/auth\/(me|setup|login|logout)$/);
     if (login) return await authRoute(req, res, login[1]);
+    if (req.url === "/api/install-info" && req.method === "GET") {
+      return send(res, 200, { native: NATIVE_BUNDLES, version: INSTALLER_VERSION });
+    }
     if (!req.url.startsWith("/api/")) return serveStatic(req, res);
     const user = await auth.user(req);
     if (!user) return send(res, 401, { detail: "Log in first." });
