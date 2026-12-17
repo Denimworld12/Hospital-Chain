@@ -84,7 +84,7 @@ from .engines import build_engine, build_runner
 from .membership import Membership, parse_log_head
 from .runner import Runner, new_run_id
 from .trainer import FEATURE_NAMES, LocalTrainer
-from .writer import DbWriter, ObserverSink
+from .writer import DbWriter, ObserverSink, token_not_accepted_yet
 
 log = logging.getLogger("medchain.node")
 
@@ -221,13 +221,16 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
 
     async def proof_loop(runner: Runner, prover: proof.Prover) -> None:
         """Signed facts about this machine, for the dashboard (node/proof.py). Never waited for by training."""
+        started = time.monotonic()
         while True:
             await asyncio.sleep(PROOF_INTERVAL_S)  # the first one after registration has had a moment
             try:
                 body, headers = prover.message(await proof.neighbour_rtts(runner.client, runner.neighbours))
                 resp = await runner.client.post(f"{cfg.observer.url}/proof", content=body,
                                                 headers={**headers, "Authorization": f"Bearer {cfg.observer.token}"})
-                if resp.status_code != 200:
+                if token_not_accepted_yet(resp.status_code, started):  # the hub is still learning our token
+                    log.debug("proof-of-origin message not accepted yet: %s %s", resp.status_code, resp.text[:200])
+                elif resp.status_code != 200:
                     log.warning("observer refused my proof-of-origin message: %s %s", resp.status_code, resp.text[:200])
             except httpx.HTTPError as exc:
                 log.debug("proof-of-origin message not delivered: %s", exc)
