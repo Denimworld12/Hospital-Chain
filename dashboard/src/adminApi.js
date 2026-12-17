@@ -28,3 +28,7 @@ export const cancelInvite = (codeId) => call("POST", `/join-codes/${encodeURICom
 // Take a hospital out of the network on its behalf (its computer is off or gone): its neighbours bridge, and the
 // directory records the removal under the signed-in organiser's name (directory/app.py member_removed).
 export const removeMember = (nodeId) => call("POST", `/members/${encodeURIComponent(nodeId)}/remove`, {});
+
+// Let a removed kit hospital back in: the directory stops refusing it, and its node (which keeps retrying) rejoins
+// the training order at its next registration (directory/app.py readmit_member).
+export const readmitMember = (nodeId) => call("POST", `/members/${encodeURIComponent(nodeId)}/readmit`, {});

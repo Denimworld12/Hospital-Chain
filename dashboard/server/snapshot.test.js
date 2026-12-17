@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commFrom, consensusFrom, currentTopology, hospitalsByRound, missingFromRun, networkLossFrom, proofsFrom,
+import { commFrom, consensusFrom, currentTopology, hospitalsByRound, hospitalsFrom, missingFromRun, networkLossFrom, proofsFrom,
   runState, settleConsensus, waitingFrom } from "./snapshot.js";
 import { W, chainLinks, chainMembers, layout } from "../src/topologyLayout.js";
 
@@ -299,4 +299,27 @@ test("R15: the run's wait comes from each hospital's own latest wait event, whil
   assert.equal(waitingFrom(rows, null, nodes), null);
   // paused by the organiser while waiting: still waiting
   assert.deepEqual(waitingFrom(rows, run, nodes.map((n) => ({ ...n, run_state: "paused" })))?.for, ["hospital-b"]);
+});
+
+test("hospitals on record: a chain member with no node row yet is named by the directory, and removals are marked", async () => {
+  const { chainHospitals } = await import("../src/overview.js");
+  const hospitals = hospitalsFrom([
+    { node_id: "hospital-a", display_name: "Hospital A", enrolled: false, removed_at: null },
+    { node_id: "leeds-test-hospital-0c92", display_name: "Leeds Test Hospital", enrolled: true, removed_at: null },
+    { node_id: "hospital-b", display_name: "Hospital B", enrolled: false, removed_at: new Date(), removed_by: "arao",
+      readmittable: true },
+    { node_id: "gone-1234", display_name: "Gone", enrolled: false, removed_at: new Date(), removed_by: null,
+      readmittable: false },
+  ]);
+  assert.deepEqual(hospitals.map((h) => [h.node_id, h.removed, h.removed_by, h.readmittable]), [
+    ["hospital-a", false, null, false], ["leeds-test-hospital-0c92", false, null, false],
+    ["hospital-b", true, "arao", true], ["gone-1234", true, null, false],
+  ]);
+  // the hospital registered with the directory but never reached the observer: only the chain lists it
+  const nodes = [{ node_id: "hospital-a", display_name: "Hospital A", status: "alive", in_chain: true,
+    chain: ["hospital-a", "leeds-test-hospital-0c92"], epoch: 2 }];
+  const snapshot = { nodes, topology: currentTopology(nodes), hospitals };
+  assert.deepEqual(chainHospitals(snapshot).map((n) => n.display_name), ["Hospital A", "Leeds Test Hospital"]);
+  assert.deepEqual(chainHospitals({ ...snapshot, hospitals: [] }).map((n) => n.display_name),
+    ["Hospital A", "leeds-test-hospital-0c92"], "no record: its id, as before");
 });

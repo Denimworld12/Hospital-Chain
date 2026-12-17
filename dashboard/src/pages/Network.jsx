@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { SectionHeading } from "../components/ui.jsx";
 import { Banner, Button, Card, Dialog, EmptyState, Skeleton, Status, Tile } from "../ui/index.js";
 import { Link } from "../router.js";
-import { cancelInvite, listInvites, removeMember } from "../adminApi.js";
+import { cancelInvite, listInvites, readmitMember, removeMember } from "../adminApi.js";
 import { nextAction } from "../overview.js";
 import { snapshotTime } from "../memberStatus.js";
-import { attentionBanner, expiresText, memberRows, networkTiles, openInvites, removeConsequences, staleNote,
-  trainingOrder } from "../network.js";
+import { attentionBanner, expiresText, memberRows, networkTiles, openInvites, readmitConsequences, removalDoneNotice,
+  removeConsequences, staleNote, trainingOrder } from "../network.js";
 
 // The Network tab's home (/app/network): who is in, who is online, who is ready, and the open invites. It replaces
 // the Overview, Topology and Nodes pages: the attention banner and the next step (with the run's waiting card and
@@ -69,10 +69,10 @@ function AttentionBanner({ banner, onRemove }) {
 
 const OFFLINE_REASON = "Needs the live connection to your hub. This works again once it reconnects.";
 
-function MembersTable({ rows, removing, onRemove, live }) {
+function MembersTable({ rows, removing, onRemove, onReadmit, live }) {
   return (
     <div className="members-wrap">
-      {!live && <p className="members__note" data-testid="members-offline">Remove is off. {OFFLINE_REASON}</p>}
+      {!live && <p className="members__note" data-testid="members-offline">Remove and Re-admit are off. {OFFLINE_REASON}</p>}
       <table className="members" data-testid="members">
         <thead>
           <tr>
@@ -94,8 +94,9 @@ function MembersTable({ rows, removing, onRemove, live }) {
                 <Status tone={r.status.tone} label={r.status.label} detail={r.status.detail || r.heard} />
               </td>
               <td data-label="Patient data">
-                {r.patients != null && r.patients > 0 ? `${r.patients.toLocaleString("en-US")} patients usable`
-                  : <span className="members__note">Not reported yet</span>}
+                {!r.inChain ? <span className="members__note">Not counted</span>
+                  : r.patients != null && r.patients > 0 ? `${r.patients.toLocaleString("en-US")} patients usable`
+                    : <span className="members__note">Not reported yet</span>}
               </td>
               <td data-label="Training order">
                 {r.position ? `${r.position} of ${r.of}` : <span className="members__note">Not in the order</span>}
@@ -105,6 +106,12 @@ function MembersTable({ rows, removing, onRemove, live }) {
                   <Button variant="quiet" size="sm" busy={removing.has(r.node_id)} disabled={!live}
                     onClick={() => onRemove({ node_id: r.node_id, name: r.name })} data-testid={`remove-${r.node_id}`}>
                     {removing.has(r.node_id) ? "Removing..." : "Remove..."}
+                  </Button>
+                )}
+                {r.readmittable && (
+                  <Button variant="quiet" size="sm" disabled={!live}
+                    onClick={() => onReadmit({ node_id: r.node_id, name: r.name })} data-testid={`readmit-${r.node_id}`}>
+                    Re-admit...
                   </Button>
                 )}
               </td>
@@ -208,6 +215,31 @@ function RemoveDialog({ target, snapshot, username, busy, error, onConfirm, onCl
   );
 }
 
+// Re-admit a removed kit hospital: what happens, said before the click; the directory stops turning it away.
+function ReadmitDialog({ target, snapshot, username, busy, error, onConfirm, onClose }) {
+  const what = target ? readmitConsequences(snapshot, target.node_id, username) : null;
+  const name = target?.name || what?.name || "";
+  return (
+    <Dialog open={!!target} onClose={busy ? undefined : onClose} dismissible={!busy}
+      title={`Re-admit ${name} to the network?`} data-testid="readmit-dialog"
+      actions={(
+        <>
+          <Button variant="quiet" onClick={onClose} disabled={busy} data-autofocus>Cancel</Button>
+          <Button busy={busy} onClick={onConfirm} data-testid="readmit-confirm">
+            {busy ? "Re-admitting..." : `Re-admit ${name}`}
+          </Button>
+        </>
+      )}>
+      {what && (
+        <ul className="remove-dialog__lines">
+          {what.lines.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      )}
+      {error && <p className="network__error" role="alert">{error}</p>}
+    </Dialog>
+  );
+}
+
 export default function Network({ snapshot, connection, username, onStart }) {
   const [listing, setListing] = useState(null);
   const [listFailed, setListFailed] = useState(false);
@@ -216,9 +248,13 @@ export default function Network({ snapshot, connection, username, onStart }) {
   const [target, setTarget] = useState(null);
   const [busy, setBusy] = useState(false);
   const [removeError, setRemoveError] = useState("");
-  // members whose removal was accepted, by id, with their name, until they are out of the training order
+  // members whose removal was accepted, by id, with { name, after } (removeConsequences), until they are out of the
+  // training order
   const [removing, setRemoving] = useState(() => new Map());
   const [notice, setNotice] = useState("");
+  const [readmitTarget, setReadmitTarget] = useState(null);
+  const [readmitBusy, setReadmitBusy] = useState(false);
+  const [readmitError, setReadmitError] = useState("");
 
   const load = useCallback(async () => {
     const out = await listInvites();
@@ -243,9 +279,7 @@ export default function Network({ snapshot, connection, username, onStart }) {
     const done = [...removing].filter(([id]) => !rows.some((r) => r.node_id === id && r.inChain));
     if (!done.length) return;
     setRemoving(new Map([...removing].filter(([id]) => !done.some(([d]) => d === id))));
-    const one = done.length === 1;
-    setNotice(`${done.map(([, n]) => n).join(" and ")} ${one ? "is" : "are"} out of the network; `
-      + `${one ? "its" : "their"} neighbours now exchange updates with each other.`);
+    setNotice(removalDoneNotice(done.map(([, d]) => d)));
   }, [rows, removing]);
 
   if (!snapshot) {
@@ -273,16 +307,34 @@ export default function Network({ snapshot, connection, username, onStart }) {
   const confirmRemove = async () => {
     setBusy(true);
     setRemoveError("");
+    const { after } = removeConsequences(snapshot, target.node_id, username);
     const out = await removeMember(target.node_id);
     setBusy(false);
     if (!out.ok) {
       setRemoveError(out.detail || "The hub couldn't remove it. Nothing was changed.");
       return;
     }
-    setRemoving((cur) => new Map(cur).set(target.node_id, target.name));
+    setRemoving((cur) => new Map(cur).set(target.node_id, { name: target.name, after }));
     setNotice(`${target.name} is being taken out of the network. Its neighbours connect to each other; this page `
       + "updates once they have.");
     setTarget(null);
+  };
+  const openReadmit = (member) => {
+    setReadmitError("");
+    setReadmitTarget(member);
+  };
+  const confirmReadmit = async () => {
+    setReadmitBusy(true);
+    setReadmitError("");
+    const out = await readmitMember(readmitTarget.node_id);
+    setReadmitBusy(false);
+    if (!out.ok) {
+      setReadmitError(out.detail || "The hub couldn't re-admit it. Nothing was changed.");
+      return;
+    }
+    setNotice(`${readmitTarget.name} is re-admitted. It rejoins the training order the next time its computer `
+      + "connects to the hub.");
+    setReadmitTarget(null);
   };
   const cancel = async (codeId) => {
     setInviteError("");
@@ -324,7 +376,7 @@ export default function Network({ snapshot, connection, username, onStart }) {
           ) : (
             <Card title="Members" titleAs="h3" lead="Every hospital in this network, in training order."
               className="network__members">
-              <MembersTable rows={rows} removing={removing} onRemove={openRemove} live={live} />
+              <MembersTable rows={rows} removing={removing} onRemove={openRemove} onReadmit={openReadmit} live={live} />
             </Card>
           )}
           {order.members.length > 0 && <TrainingOrder order={order} />}
@@ -333,6 +385,8 @@ export default function Network({ snapshot, connection, username, onStart }) {
       </div>
       <RemoveDialog target={target} snapshot={snapshot} username={username} busy={busy} error={removeError}
         onConfirm={confirmRemove} onClose={() => setTarget(null)} />
+      <ReadmitDialog target={readmitTarget} snapshot={snapshot} username={username} busy={readmitBusy}
+        error={readmitError} onConfirm={confirmReadmit} onClose={() => setReadmitTarget(null)} />
     </section>
   );
 }
