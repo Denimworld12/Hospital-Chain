@@ -298,6 +298,57 @@ a.pill {
   background: var(--color-mint-sage);
 }
 
+.live--demo::before {
+  background: var(--color-honey-gold);
+}
+
+/* the read-only demo's banner (/demo): a recording, said before anything else */
+.demo-banner {
+  background: var(--color-honey-gold);
+  color: var(--color-ink-black);
+  border-bottom: var(--mc-hairline);
+}
+
+.demo-banner__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-16);
+  flex-wrap: wrap;
+  padding-top: var(--spacing-12);
+  padding-bottom: var(--spacing-12);
+}
+
+.demo-banner__text {
+  margin: 0;
+  font-size: var(--text-body-sm);
+  max-width: 62ch;
+}
+
+.demo-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-12);
+  flex-wrap: wrap;
+}
+
+/* orange on gold reads poorly: the banner's outlined pills are ink, and its focus ring indigo */
+.demo-banner .pill--secondary {
+  color: var(--color-ink-black);
+  border-color: var(--color-ink-black);
+}
+
+.demo-banner .pill:focus-visible {
+  outline-color: var(--color-deep-indigo);
+}
+
+.demo-banner__clock {
+  font-family: var(--font-label);
+  font-size: var(--text-caption);
+  letter-spacing: var(--mc-nav-tracking);
+  font-variant-numeric: tabular-nums;
+}
+
 .footer {
   border-top: var(--mc-hairline);
   padding: var(--spacing-24) 0 var(--spacing-40);

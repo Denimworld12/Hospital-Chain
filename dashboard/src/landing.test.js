@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { ACTIONS, LARGE_MODEL_RATIO, PAYLOAD_RATIO } from "./landing.js";
-import { HOW_IT_WORKS, JOIN, SIGN_IN, resolve } from "./routes.js";
+import { DEMO, HOW_IT_WORKS, JOIN, SIGN_IN, resolve } from "./routes.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({ root, configFile: `${root}/vite.config.js`, server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
@@ -29,17 +29,16 @@ test("every link on the landing page opens a real page of the site", () => {
     const route = resolve(h);
     assert.ok(route.kind && !route.redirect, `${h} resolves to a page, not a redirect`);
   }
-  for (const to of [JOIN, HOW_IT_WORKS, SIGN_IN]) assert.ok(hrefs.includes(to), to);
+  for (const to of [JOIN, HOW_IT_WORKS, DEMO, SIGN_IN]) assert.ok(hrefs.includes(to), to);
 });
 
-test("the four ways in: join as a hospital (first), how it works, the demo (coming soon, not a link), sign in", () => {
-  assert.deepEqual(ACTIONS.map((a) => a.label), ["Join as a hospital", "How it works", "Demo coming soon", "Sign in"]);
+test("the four ways in: join as a hospital (first), how it works, the demo, sign in", () => {
+  assert.deepEqual(ACTIONS.map((a) => a.label), ["Join as a hospital", "How it works", "View the demo", "Sign in"]);
   assert.match(html, /<a [^>]*class="pill pill--primary"[^>]*href="\/join"[^>]*>Join as a hospital<\/a>/);
-  // the demo is not built: it shows as text, and nothing links to it
-  assert.ok(count(/>Demo coming soon</g) >= 2, "hero and card both say the demo is coming");
-  assert.doesNotMatch(html, /<a [^>]*>Demo coming soon/);
-  assert.ok(!hrefs.some((h) => h.includes("demo")), "no link to the unbuilt demo");
-  assert.doesNotMatch(text, /View the demo/i);
+  // the demo is a link now, in the hero and on its card, to the read-only demo's page
+  assert.ok(count(/<a [^>]*href="\/demo"[^>]*>View the demo<\/a>/g) >= 2, "hero and card both link to the demo");
+  assert.deepEqual(resolve(DEMO), { kind: "demo", path: DEMO });
+  assert.doesNotMatch(text, /coming soon|not built yet/i);
 });
 
 test("the copy claims no more privacy than the system gives", () => {

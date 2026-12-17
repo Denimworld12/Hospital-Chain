@@ -51,7 +51,7 @@ after(() => {
 });
 
 test("every page of the UI, public or under /app, loads index.html without a session", async () => {
-  for (const page of ["/", "/how-it-works", "/join", "/signin", "/app", "/app/nodes", "/app/join-codes", "/app/nope", "/anything"]) {
+  for (const page of ["/", "/how-it-works", "/join", "/signin", "/demo", "/demo/training", "/app", "/app/nodes", "/app/join-codes", "/app/nope", "/anything"]) {
     const res = await fetch(`${base}${page}`);
     assert.equal(res.status, 200, page);
     assert.equal(await res.text(), INDEX, page);
@@ -68,6 +68,21 @@ test("without a session every /api route is refused, whatever page the browser i
     const res = await fetch(`${base}${route}`, { method, headers: { Referer: `${base}/app/nodes` } });
     assert.equal(res.status, 401, `${method} ${route}`);
   }
+});
+
+const upgrade = (wsPath) => new Promise((resolve, reject) => {
+  const socket = net.connect(Number(new URL(base).port), "127.0.0.1", () => {
+    socket.write(`GET ${wsPath} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n`
+      + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+  });
+  let data = "";
+  socket.on("data", (d) => (data += d));
+  socket.on("end", () => resolve(data.split("\r\n")[0]));
+  socket.on("error", reject);
+});
+
+test("a real hub has no public demo stream: only a demo hub (server/demo-hub.js) serves /demo/ws", async () => {
+  assert.equal(await upgrade("/demo/ws"), "HTTP/1.1 401 Unauthorized");
 });
 
 test("without a session the snapshot WebSocket is refused", async () => {

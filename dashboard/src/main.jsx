@@ -14,13 +14,15 @@ import Login from "./pages/Login.jsx";
 import { useAuth } from "./auth.js";
 import { PUBLIC_VIEWS } from "./publicViews.js";
 import { Redirect, navigate, useLocation } from "./router.js";
-import { resolve, safeNext, signInFor } from "./routes.js";
+import { DEMO, resolve, safeNext, signInFor } from "./routes.js";
 
 // The signed-in part: the sign-in page and everything under /app. Only these ask the server who is
 // signed in; nothing of the dashboard (not even the snapshot stream) runs until the organiser has.
 function Private({ page, path, search }) {
   const auth = useAuth();
   if (auth.status === "loading") return null;
+  // a demo hub has no accounts: its way in is the demo
+  if (auth.status === "demo-hub") return <Redirect to={DEMO} />;
   if (page === "signin") {
     const next = safeNext(new URLSearchParams(search).get("next"));
     // signed in (already, or just now): on to the page that sent the browser here
@@ -36,13 +38,15 @@ function Private({ page, path, search }) {
   return <App route={path} username={auth.username} onLogout={logout} />;
 }
 
-// Public pages are plain pages: no session, no /api call, no WebSocket.
+// Public pages are plain pages: no session, no /api call, no WebSocket. The demo is the dashboard itself,
+// read-only, on the public stream only a demo hub serves (server/demo-hub.js).
 function Router() {
   const { pathname, search, hash } = useLocation();
   const route = resolve(pathname, hash);
   if (route.redirect) return <Redirect to={route.redirect} />;
   const View = PUBLIC_VIEWS[route.kind];
   if (View) return <View />;
+  if (route.kind === "demo") return <App route={route.path} demo />;
   return <Private page={route.kind} path={route.path} search={search} />;
 }
 

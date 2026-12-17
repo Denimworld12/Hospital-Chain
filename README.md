@@ -402,8 +402,8 @@ what MedChain does in four steps, the measured numbers (each 2-bit Q-GADMM updat
 smaller than 32-bit at today's model size, `experiments/out/summary.json`; the near-16x for
 much larger models is packet arithmetic), an honest-limits line (a research network on public
 UCI data, not a clinical product, not a blockchain) and four ways in: **JOIN AS A HOSPITAL**
-(`/join`), **HOW IT WORKS** (`/how-it-works`), the recorded demo (shown as "Demo coming soon",
-not a link, until it is built) and **SIGN IN**. Its copy claims only what the network does:
+(`/join`), **HOW IT WORKS** (`/how-it-works`), **VIEW THE DEMO** (`/demo`,
+below: it runs on a demo hub) and **SIGN IN**. Its copy claims only what the network does:
 training never sends a patient row anywhere, the hub also gets training numbers, proofs and
 (when it asks) model weights, and in this research network the hub hands each hospital its
 slice of the public UCI data once, at enrolment. The
@@ -419,7 +419,68 @@ files: they show no live data. Everything with data needs the admin's session: e
 (`dashboard/server/auth.js`), and a signed-out visit to an `/app` page goes to the
 sign-in page first and back to that page after.
 
-![The public landing page at the hub's address: MedChain, collaborative training network, with JOIN AS A HOSPITAL, HOW IT WORKS, DEMO COMING SOON, SIGN IN and the honest-limits line](docs/screenshots/landing.png)
+![The public landing page at the hub's address: MedChain, collaborative training network, with JOIN AS A HOSPITAL, HOW IT WORKS, VIEW THE DEMO, SIGN IN and the honest-limits line](docs/screenshots/landing.png)
+
+**The read-only demo** (`/demo`) is for anyone without an account, and it runs on a
+**demo hub**: a separate, always-on, public hub with no real network behind it. It shows
+the dashboard's own pages (topology, training monitor, communication, nodes, audit log)
+fed by a simulated network: a recording of a real run on public data, played on a loop
+(three hospitals train with Q-GADMM b=2, Hospital D joins at round 20, the four reach
+consensus at round 127; 47 seconds, then the finished run holds for 12 before it starts
+over). A banner says it is recorded and nothing is live. Every control is hidden (no
+Start, Pause, Stop or Remove), and there is no join-code, risk-assessment or sign-in page.
+A regular hub keeps the rule above: it never serves the demo's stream, so its `/demo` page
+only says the demo runs on a demo hub.
+
+![The demo hub: the DEMO: RECORDED, NOTHING IS LIVE banner, the loop's clock, ABOUT MEDCHAIN, and the topology of four hospitals mid-run with no training controls](docs/screenshots/demo.png)
+
+#### The demo hub
+
+One command, from the repository root, starts one:
+
+```sh
+make demo-hub        # = docker compose --project-directory . -f deploy/demo-hub.yml up -d --build --wait
+```
+
+then open <http://localhost:8080/demo>. It is one container of the dashboard image
+running `dashboard/server/demo-hub.js`: no Postgres, directory, hospital nodes, accounts
+or secrets. Its only WebSocket is the public `/demo/ws`, which carries nothing but the
+recording (`dashboard/server/demo-recording.json`, made public when it was recorded: no
+node addresses, no proofs' host facts, no audit details; `publicSnapshot` in
+`dashboard/server/replay.js`). Every `/api` route answers 403 except `/api/auth/me`, which
+says it is a demo hub (the UI then sends `/signin` and `/app` to `/demo`). No patient data
+is anywhere in it.
+
+Ops notes, for whoever puts one on the internet (this repository deploys nothing itself):
+
+- **Exposure.** It listens on loopback unless `DEMO_HUB_BIND` says otherwise. Put it behind
+  a TLS reverse proxy that passes WebSocket upgrades on `/demo/ws`, or set
+  `DEMO_HUB_BIND=0.0.0.0` only on a host whose firewall admits just that proxy.
+  `DEMO_HUB_PORT` moves the published port.
+- **Hardening.** The container runs with a read-only filesystem, no Linux capabilities,
+  `no-new-privileges`, 256 MB of memory, half a CPU and 64 processes at most
+  (`deploy/demo-hub.yml`). It needs no volume and keeps no state: a restart just starts the
+  loop again. `GET /healthz` is its health check.
+- **Load and cost.** Each viewer gets one snapshot a second (about 80 KB on average, up to
+  120 KB at the end of the run: the same full snapshot a real hub sends), which is about
+  290 MB per viewer-hour, uncompressed. `DEMO_MAX_CLIENTS` (200) caps viewers at once, which
+  caps the outbound rate at about 16 MB/s; a later viewer is refused until a place frees up.
+  `SNAPSHOT_INTERVAL_MS` (1000) sends snapshots less often to cut that. The CPU and memory
+  are small, so bandwidth sets the price: the smallest VPS plans (one vCPU, 512 MB to 1 GB)
+  are enough, and the included egress decides how many viewer-hours a month it serves
+  (1 TB is about 3,400 viewer-hours).
+- **Updates.** The recording ships in the image, so rebuilding the image (and re-running
+  `make demo-hub`) is how a new recording goes live.
+
+To record the network again from a running stack (it presses Start, starts `hospital-d`
+once the run reaches round 5, and writes the frames into `dashboard/server/demo-recording.json`
+when the run is over):
+
+```sh
+docker compose up -d --build --wait                          # A - B - C, MEDCHAIN_ADMIN_PASSWORD set
+(cd dashboard && node scripts/record-demo.js)                # same MEDCHAIN_ADMIN_PASSWORD; options at the top of the script
+docker compose --profile join rm -sf hospital-d              # put the stack back to three hospitals
+```
 
 Two more public pages explain MedChain to anyone, with no account: **How it works**
 (`/how-it-works`: the four steps, the [architecture and round-flow figures](#how-it-fits-together),
@@ -1754,7 +1815,8 @@ docs/screenshots/    models/        scripts/       Makefile
   on the files changed since the branch point with main only. CI does the same
   for each change. There is no repo-wide reformatting. `make hub`, `make node` and
   `make node-native` run the multi-laptop deployment in `deploy/`
-  ([`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md)).
+  ([`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md)). `make demo-hub` runs the public,
+  read-only demo hub (`deploy/demo-hub.yml`, see [The demo hub](#the-demo-hub)).
 - `observer/` is the telemetry ingest service (`python -m observer`, same image).
 - `directory/` is the membership directory (`python -m directory`, same image as
   the nodes). `scripts/pki.py` issues the CA, certificates, signing keys and
@@ -1810,7 +1872,10 @@ endpoints, the address overrides, the provisioning kits and three nodes as
 separate OS processes on the host's network address, checked by
 `scripts/verify_multihost.py`. `dashboard/server/snapshot.test.js` covers the
 dashboard's topology, consensus, network loss and communication numbers across a
-join and a leave, and `model.test.js` the consensus model card. `tests/integration` runs against whichever engine the configs
+join and a leave, and `model.test.js` the consensus model card. `replay.test.js` and `demo-hub.test.js` cover the
+demo hub: the recording's patches round-trip, its frames drop host facts, the shipped one is a real run
+with a join and consensus, the loop restarts cleanly, and the hub streams it publicly while it refuses
+every control. `tests/integration` runs against whichever engine the configs
 select, including a live join then leave checked on the dashboard; CI
 (`.github/workflows/ci.yml`) runs it for `qgadmm`, `gadmm_fp` and `gossip`, plus
 the unit and dashboard tests, the dashboard build, the docker build and headless

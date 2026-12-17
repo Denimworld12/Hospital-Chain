@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { notAuthorized } from "../auth.js";
+import { useReadOnly } from "../capabilities.js";
 import { Eyebrow, Pill } from "./ui.jsx";
 import { runStateLabel } from "../overview.js";
 
@@ -8,11 +9,15 @@ const num = (v, digits = 3) => (v == null ? "-" : Number(v).toFixed(digits));
 
 // The model the hospitals trained together (each node's GET /model, averaged by server/model.js): the run and
 // round it comes from, how far apart the hospitals' copies still are, and its score on their held-out patients.
-export default function ConsensusModel({ runId }) {
-  const [card, setCard] = useState(null);
+// In the read-only demo the card is the one recorded with the snapshot (`recorded`): it calls no /api.
+export default function ConsensusModel({ runId, recorded = null }) {
+  const readOnly = useReadOnly();
+  const [fetched, setCard] = useState(null);
   const [error, setError] = useState("");
+  const card = readOnly ? recorded : fetched;
 
   useEffect(() => {
+    if (readOnly) return undefined;
     let live = true;
     const load = async () => {
       try {
@@ -34,7 +39,7 @@ export default function ConsensusModel({ runId }) {
       live = false;
       clearInterval(t);
     };
-  }, [runId]);
+  }, [runId, readOnly]);
 
   const top = card?.available
     ? card.features.map((f, i) => ({ f, w: card.weights[i] })).filter((x) => x.f !== "intercept")

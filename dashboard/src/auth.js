@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 // The admin's session (server/auth.js): "loading", "no-account" (DASHBOARD_ADMIN_PASSWORD was never
-// set), "login" or "in".
+// set), "login", "in", or "demo-hub" (server/demo-hub.js: no accounts at all).
 // Any request that comes back 401 fires UNAUTHORIZED, and the gate shows the login screen again.
 export const UNAUTHORIZED = "medchain:unauthorized";
 
@@ -27,7 +27,8 @@ export function useAuth() {
     try {
       const res = await fetch("/api/auth/me");
       const me = await res.json();
-      setState({ status: me.authenticated ? "in" : me.account_exists ? "login" : "no-account", username: me.username, error: "" });
+      const status = me.authenticated ? "in" : me.demo_hub ? "demo-hub" : me.account_exists ? "login" : "no-account";
+      setState({ status, username: me.username, error: "" });
     } catch {
       setState((s) => ({ ...s, status: s.status === "loading" ? "login" : s.status, error: "Could not reach the dashboard server." }));
     }

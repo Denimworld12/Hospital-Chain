@@ -9,8 +9,10 @@ export function subscribeUpdates(fn) {
   return () => updateListeners.delete(fn);
 }
 
-// Live snapshot from the observer server's WebSocket, with automatic reconnect.
-export function useSnapshot() {
+// Live snapshot from the observer server's WebSocket, with automatic reconnect. With { demo }, the demo hub's
+// public stream instead (server/demo-hub.js: a recorded network on a loop); a real hub refuses it, so on one the
+// demo page keeps reconnecting and says it is unavailable.
+export function useSnapshot({ demo = false } = {}) {
   const [snapshot, setSnapshot] = useState(null);
   const [connection, setConnection] = useState("connecting");
   const retry = useRef(0);
@@ -19,11 +21,13 @@ export function useSnapshot() {
     let ws;
     let timer;
     let closed = false;
+    let opened = false;
     const connect = () => {
       const proto = window.location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${window.location.host}/ws`);
+      ws = new WebSocket(`${proto}://${window.location.host}${demo ? "/demo/ws" : "/ws"}`);
       ws.onopen = () => {
         retry.current = 0;
+        opened = true;
         setConnection("live");
       };
       ws.onmessage = (ev) => {
@@ -37,9 +41,10 @@ export function useSnapshot() {
       };
       ws.onclose = () => {
         if (closed) return;
-        setConnection("reconnecting");
-        // a refused upgrade looks like any close: ask whether the session ended
-        fetch("/api/auth/me").then((r) => r.json()).then((me) => {
+        // a demo stream this hub never served: it is not a demo hub
+        setConnection(demo && !opened ? "unavailable" : "reconnecting");
+        // a refused upgrade looks like any close: ask whether the session ended (the demo has none)
+        if (!demo) fetch("/api/auth/me").then((r) => r.json()).then((me) => {
           if (!me.authenticated) window.dispatchEvent(new Event(UNAUTHORIZED));
         }).catch(() => {});
         const delay = Math.min(5000, 500 * 2 ** retry.current++);
@@ -53,7 +58,7 @@ export function useSnapshot() {
       clearTimeout(timer);
       ws?.close();
     };
-  }, []);
+  }, [demo]);
 
   return { snapshot, connection };
 }

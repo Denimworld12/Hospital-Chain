@@ -1,5 +1,6 @@
 # MedChain shortcuts. `make up` is exactly the single-machine command from the README.
 # `make hub`, `make node` and `make node-native` run the multi-laptop deployment (docs/MULTI_LAPTOP.md).
+# `make demo-hub` runs the public, read-only demo hub (deploy/demo-hub.yml).
 
 # what `make lint` compares against: the branch point with main (override: make lint BASE=<ref>)
 BASE ?= $(shell git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main)
@@ -18,7 +19,7 @@ HUB_ENV ?= kits/directory/hub.env
 NATIVE_PYTHON ?= $(shell command -v python3.12 || command -v python3.13 || command -v python3)
 NATIVE_VENV ?= .venv-node
 
-.PHONY: up hub node node-native check-kit lint
+.PHONY: up hub demo-hub node node-native check-kit lint
 
 up:
 	docker compose up -d --build --wait
@@ -27,6 +28,10 @@ up:
 hub:
 	@test -f "$(HUB_ENV)" || { echo "no $(HUB_ENV): run scripts/provision.py first, or copy deploy/hub.env.example there and fill it in"; exit 2; }
 	docker compose --project-directory . --env-file "$(HUB_ENV)" -f deploy/hub.yml up -d --wait
+
+# the public, read-only demo hub: the UI and a recorded network on a loop, nothing live (deploy/demo-hub.yml)
+demo-hub:
+	docker compose --project-directory . -f deploy/demo-hub.yml up -d --build --wait
 
 # one hospital node in Docker, from its kit (the same as `docker compose --project-directory . -f deploy/node.yml up` inside the kit)
 node: check-kit

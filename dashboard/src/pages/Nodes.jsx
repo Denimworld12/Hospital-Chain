@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { PillButton, SectionHeading } from "../components/ui.jsx";
 import { notAuthorized } from "../auth.js";
+import { useReadOnly } from "../capabilities.js";
 
 // Proof of origin: what each hospital's own machine says about itself, in messages signed with the
 // key that signs its training updates and checked by the observer against the key the directory has
@@ -50,6 +51,8 @@ async function removeMember(id) {
 
 export default function Nodes({ snapshot }) {
   const [message, setMessage] = useState("");
+  // the read-only demo: no Remove, and no host facts (its recording has none: server/replay.js publicSnapshot)
+  const readOnly = useReadOnly();
   const chain = snapshot?.topology?.chain || [];
   const names = Object.fromEntries((snapshot?.nodes || []).map((n) => [n.node_id, n.display_name]));
   // every hospital the dashboard knows, with its newest proof (or none: a node that never sent one is listed too)
@@ -86,10 +89,14 @@ export default function Nodes({ snapshot }) {
               <tr>
                 <th>Hospital</th>
                 <th>Signature</th>
-                <th>Computer</th>
-                <th>Operating system</th>
-                <th className="num">Uptime</th>
-                <th>Tailscale device</th>
+                {!readOnly && (
+                  <>
+                    <th>Computer</th>
+                    <th>Operating system</th>
+                    <th className="num">Uptime</th>
+                    <th>Tailscale device</th>
+                  </>
+                )}
                 <th>Round trip to neighbours</th>
                 <th className="num">Data rows</th>
                 <th>Last signed message</th>
@@ -112,10 +119,14 @@ export default function Nodes({ snapshot }) {
                       {p.key_fingerprint && <div className="checksum">key {p.key_fingerprint}</div>}
                       {p.rejection && <div className="bad">{p.rejection}</div>}
                     </td>
-                    <td title={host.source || ""}>{host.hostname || "-"}</td>
-                    <td>{host.os || "-"}</td>
-                    <td className="num">{duration(host.uptime_s)}</td>
-                    <td>{host.tailscale_device || "-"}</td>
+                    {!readOnly && (
+                      <>
+                        <td title={host.source || ""}>{host.hostname || "-"}</td>
+                        <td>{host.os || "-"}</td>
+                        <td className="num">{duration(host.uptime_s)}</td>
+                        <td>{host.tailscale_device || "-"}</td>
+                      </>
+                    )}
                     <td>
                       <Rtts rtts={m.neighbours_rtt_ms} names={names} />
                     </td>
@@ -129,7 +140,9 @@ export default function Nodes({ snapshot }) {
                       )}
                     </td>
                     <td>
-                      {chain.includes(p.node_id) ? (
+                      {chain.includes(p.node_id) && readOnly ? (
+                        "in the chain"
+                      ) : chain.includes(p.node_id) ? (
                         <PillButton variant="secondary" onClick={() => remove(p.node_id)}>Remove</PillButton>
                       ) : (
                         "not in the chain"
@@ -140,7 +153,7 @@ export default function Nodes({ snapshot }) {
               })}
               {proofs.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="journal__empty">
+                  <td colSpan={readOnly ? 6 : 10} className="journal__empty">
                     No signed status message yet. A node sends its first one about 10 seconds after it starts.
                   </td>
                 </tr>
