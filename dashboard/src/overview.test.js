@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attention, keyNumbers, nextAction, onlineHospitals, startReadiness } from "./overview.js";
+import { attention, configuredEngines, keyNumbers, nextAction, onlineHospitals, startReadiness } from "./overview.js";
 
 const node = (id, extra = {}) => ({
   node_id: `hospital-${id}`, display_name: `Hospital ${id.toUpperCase()}`, status: "alive", in_chain: true,
@@ -99,5 +99,47 @@ test("the key numbers: hospitals online, network loss, bytes this round, proofs 
   });
   assert.deepEqual(Object.fromEntries(keyNumbers(s).map((k) => [k.key, k.value])),
     { online: "2 / 3", loss: "0.481", bytes: "1,234", proofs: "1 / 2" });
+  // with no run going, the byte count is the last round's
+  assert.equal(keyNumbers(s).find((k) => k.key === "bytes").label, "Bytes, last round");
   assert.deepEqual(keyNumbers(null).map((k) => k.value), ["0 / 0", "-", "0", "0 / 0"]);
+});
+
+test("the engine for the next run is what the online hospitals are configured with, not the last run's", () => {
+  // run 1 used gossip; every node was then switched to Q-GADMM and restarted
+  const s = snap({
+    nodes: [node("a", { engine: "Q-GADMM (b=2)" }), node("b", { engine: "Q-GADMM (b=2)" })],
+    run: { run_id: "r-1", state: "completed", total_rounds: 20, engine: "naive gossip baseline", missing: [] },
+    engine: "naive gossip baseline",
+  });
+  assert.deepEqual(configuredEngines(s), ["Q-GADMM (b=2)"]);
+  assert.equal(startReadiness(s).ok, true);
+});
+
+test("hospitals on different engines cannot start a run, and Start says why", () => {
+  const s = snap({ nodes: [node("a", { engine: "Q-GADMM (b=2)" }), node("b", { engine: "GADMM full precision" })] });
+  assert.deepEqual(configuredEngines(s), ["Q-GADMM (b=2)", "GADMM full precision"]);
+  const ready = startReadiness(s);
+  assert.equal(ready.ok, false);
+  assert.match(ready.reason, /different engines \(Q-GADMM \(b=2\), GADMM full precision\)/);
+  assert.equal(nextAction(s).disabled, true);
+  assert.doesNotMatch(nextAction(s).body, /ready to train/);
+});
+
+test("a hospital down in the middle of the chain: two are online, but a run would stall, so wait", () => {
+  const s = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 300 }), node("c")] });
+  assert.equal(onlineHospitals(s).length, 2);
+  const ready = startReadiness(s);
+  assert.equal(ready.ok, false);
+  assert.match(ready.reason, /^Hospital B is down: a run would stall at its neighbours/);
+  const next = nextAction(s);
+  assert.equal(next.kind, "wait");
+  assert.doesNotMatch(next.body, /ready to train/);
+  assert.match(next.body, /Hospital B is down/);
+});
+
+test("a chain hospital that never sent a heartbeat has not reported yet (no made-up 0 s)", () => {
+  const s = snap({ nodes: [node("a"), node("b")], chain: ["hospital-a", "hospital-b", "hospital-x"] });
+  assert.deepEqual(attention(s).map((i) => i.text), ["hospital-x has not reported yet."]);
+  const silent = snap({ nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: null })] });
+  assert.deepEqual(attention(silent).map((i) => i.text), ["Hospital B has not reported yet."]);
 });

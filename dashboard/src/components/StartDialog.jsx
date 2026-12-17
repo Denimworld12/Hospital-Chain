@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { EngineChip, PillButton } from "./ui.jsx";
-import { onlineHospitals, startReadiness } from "../overview.js";
+import { configuredEngines, downHospitals, onlineHospitals, startReadiness } from "../overview.js";
 import { control } from "../useSnapshot.js";
 
 // "Start a training run": what will run (the engine, the hospitals) before anything starts. The engine is the
@@ -23,7 +23,9 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
 
   const ready = startReadiness(snapshot, connection);
   const online = onlineHospitals(snapshot);
-  const engine = snapshot?.engine || "naive gossip baseline";
+  // what the online hospitals report now, not the last run's engine (the config may have changed since)
+  const engines = configuredEngines(snapshot);
+  const down = downHospitals(snapshot);
 
   const start = async () => {
     setBusy(true);
@@ -47,7 +49,11 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
       <h2 id="start-dialog-title" className="heading start-dialog__title">Start a training run</h2>
       <section className="start-dialog__row">
         <p className="eyebrow">Engine</p>
-        <EngineChip label={engine} />
+        {engines.length === 1 && <EngineChip label={engines[0]} />}
+        {engines.length > 1 && (
+          <p className="start-dialog__who" data-testid="start-engines">Different engines: {engines.join(", ")}</p>
+        )}
+        {engines.length === 0 && <p className="start-dialog__who">No hospital is online to report one.</p>}
         <p className="note">
           Every hospital trains with the engine its config sets (<code>engine:</code> and <code>bits:</code> in
           {" "}<code>config/*.yaml</code>). To compare another, change it on every node and restart them.
@@ -57,6 +63,7 @@ export default function StartDialog({ open, snapshot, connection, onClose }) {
         <p className="eyebrow">Hospitals ({online.length} online)</p>
         <p className="start-dialog__who" data-testid="start-hospitals">
           {online.length ? online.map((n) => n.display_name || n.node_id).join(" - ") : "No hospital is online."}
+          {down.length > 0 && <span className="start-dialog__down"> (down: {down.map((n) => n.display_name || n.node_id).join(", ")})</span>}
         </p>
         <p className="note">
           Each trains on its own patients and sends compressed updates to its neighbours only. The run stops at its

@@ -431,8 +431,11 @@ shows each hospital's signed proof of origin.
   `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
   node's config and restarting them) and the hospitals that will train, before anything starts.
   The button is disabled while it could only fail, and says why next to it: with fewer than two
-  online hospitals in the chain ("Needs 2 online hospitals (1 now)."), while a run is going, or
-  while the dashboard has no live connection. While a run is going the button shows
+  online hospitals in the chain ("Needs 2 online hospitals (1 now)."), while a hospital in the
+  chain is down (a run would stall at its neighbours: wait for it, or remove it on **NODES**),
+  while the hospitals report different engines, while a run is going, or while the dashboard
+  has no live connection. The engine shown is the one the online hospitals report now, not the
+  last run's, and with no run going the bar under the navigation shows it as "next run". While a run is going the button shows
   `TRAINING: ROUND n OF 400`, **PAUSE** becomes active, and **STOP** ends the run on every
   hospital (the way out of a run a dead neighbour keeps from finishing).
 - Use **NETWORK** and **TRAINING** to watch the run live. With

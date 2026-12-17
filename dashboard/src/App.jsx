@@ -13,7 +13,7 @@ import JoinCodes from "./pages/JoinCodes.jsx";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { Link } from "./router.js";
 import { APP_GROUPS, groupOf } from "./routes.js";
-import { startReadiness } from "./overview.js";
+import { configuredEngines, startReadiness } from "./overview.js";
 
 // The run's state and its buttons, on every page. Start opens the Start dialog (engine and hospitals first);
 // with nothing it could start, it is disabled and says why instead of failing after the click.
@@ -24,6 +24,7 @@ function ControlStrip({ snapshot, connection, onStart }) {
   const state = run?.state || "idle";
   const running = state === "running" || state === "paused";
   const ready = startReadiness(snapshot, connection);
+  const engines = configuredEngines(snapshot);
   const round = Math.max(0, ...(snapshot?.nodes || []).filter((n) => n.status === "alive").map((n) => n.current_round || 0));
 
   const act = async (action) => {
@@ -44,7 +45,8 @@ function ControlStrip({ snapshot, connection, onStart }) {
       <div className="page control-strip__inner">
         <div className="control-strip__status">
           <span className="control-strip__run" data-testid="run-state">
-            {run ? `${run.run_id} / ${state} / ${snapshot?.engine || run.engine}` : "No training run yet"}
+            {run ? `${run.run_id} / ${state} / ${run.engine || snapshot?.engine}` : "No training run yet"}
+            {!running && engines.length > 0 && <span data-testid="configured-engine"> / next run: {engines.join(", ")}</span>}
             {run?.missing?.length > 0 && (
               <span className="bad" data-testid="run-missing">
                 {" "}- incomplete: {run.missing.map((n) => n.display_name).join(", ")} never took part

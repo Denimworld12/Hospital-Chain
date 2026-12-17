@@ -1389,12 +1389,15 @@ a.pill {
   border-bottom-color: var(--color-honey-gold);
 }
 
+/* why Start is disabled: a darker burnt orange, so small text keeps AA contrast (about 4.6:1) on the canvas */
 .control-strip__reason,
-.next-action__reason {
+.next-action__reason,
+.start-dialog__reason,
+.start-dialog__down {
   align-self: center;
   font-size: var(--text-body-sm);
   letter-spacing: 0.02em;
-  color: var(--color-burnt-orange);
+  color: #b4501a;
 }
 
 .overview .section-heading {
@@ -1510,10 +1513,7 @@ a.pill {
   margin: 0;
 }
 
-.start-dialog__reason {
-  color: var(--color-burnt-orange);
-  font-size: var(--text-body-sm);
-}
+
 
 .start-dialog__actions {
   display: flex;
