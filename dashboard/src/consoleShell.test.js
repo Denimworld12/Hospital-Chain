@@ -93,7 +93,7 @@ describe("the console header", () => {
     // a page that is not there: no tab is current
     assert.deepEqual(current("/app/nope"), []);
     // and the class follows the same tab
-    assert.equal([...header("/app/network/topology").matchAll(/console-tabs__item--active/g)].length, 1);
+    assert.equal([...header("/app/runs/communication").matchAll(/console-tabs__item--active/g)].length, 1);
   });
 
   test("carries the run chip, linking to Runs, and who is signed in with the way out", () => {
@@ -166,10 +166,7 @@ describe("a tab's pages", () => {
     assert.deepEqual(sub.map((l) => [l.text, l.href, l.current]), [
       ["Members", "/app/network", undefined], ["Join codes", "/app/network/join-codes", "page"],
     ]);
-    const security = links(section(html(shell.TabPages, { route: "/app/security/check-ins" }), "tab-pages"));
-    assert.deepEqual(security.map((l) => [l.text, l.href, l.current]), [
-      ["Audit log", "/app/security", undefined], ["Signed check-ins", "/app/security/check-ins", "page"],
-    ]);
+    assert.equal(html(shell.TabPages, { route: "/app/security" }), "");
     assert.equal(html(shell.TabPages, { route: "/app/settings" }), "");
     assert.equal(html(shell.TabPages, { route: "/app/nope" }), "");
   });

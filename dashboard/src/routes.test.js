@@ -94,7 +94,6 @@ test("every old console address goes to the page's new home", () => {
 
 test("the active tab is the tab of the page shown, its sub-pages included", () => {
   assert.equal(tabOf("/app/network").key, "network");
-  assert.equal(tabOf("/app/security/check-ins").key, "security");
   assert.equal(tabOf("/app/network/topology"), null, "a retired page has no tab of its own (it redirects)");
   assert.equal(tabOf("/app/network/join-codes").key, "network");
   assert.equal(tabOf("/app/runs").key, "runs");
