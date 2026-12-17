@@ -23,7 +23,7 @@ import { Auth, sameOrigin, sessionCookie } from "./auth.js";
 import { directoryAdmin } from "./admin.js";
 import { callNode } from "./control.js";
 import { consensusModel } from "./model.js";
-import { relayTo } from "./relay.js";
+import { prepareStart, relayTo } from "./relay.js";
 
 const PORT = Number(process.env.PORT || 8080);
 const DIST = process.env.DASHBOARD_DIST || fileURLToPath(new URL("../dist", import.meta.url));
@@ -64,12 +64,24 @@ async function readJson(req) {
 
 // Relay a button press to the alive chain members (server/relay.js decides which ones).
 // (A hospital that left the chain has no neighbours to flood to, so it is skipped.)
-async function relay(action, body) {
-  const { rows } = await pool.query(
-    `SELECT node_id, url FROM nodes WHERE last_heartbeat > now() - make_interval(secs => $1) AND in_chain IS NOT FALSE
-      ORDER BY node_id`,
-    [STALE_AFTER_S],
+// Start is refused while a chain member is stale, unless the organiser forces it (prepareStart). A forced start
+// is logged here and carried to the nodes (forced_by, forced_past), whose audit log records it durably.
+async function relay(action, body, user) {
+  const { rows: nodes } = await pool.query(
+    `SELECT node_id, display_name, url, neighbours, epoch, chain, in_chain,
+            EXTRACT(EPOCH FROM (now() - last_heartbeat))::float AS seconds_since_heartbeat
+       FROM nodes ORDER BY node_id`,
   );
+  if (action === "start") {
+    const prepared = prepareStart(nodes, STALE_AFTER_S, body, user);
+    if (prepared.refused) return prepared.refused;
+    body = prepared.body;
+    if (body.forced) {
+      console.warn(`start forced by ${user} past stale members:`, body.forced.stale.map((n) => n.node_id).join(", "));
+    }
+  }
+  const rows = nodes.filter((n) => n.seconds_since_heartbeat != null && n.seconds_since_heartbeat < STALE_AFTER_S
+    && n.in_chain !== false);
   return relayTo(action, body, rows, async (node, payload) => {
     const resp = await callNode(node, `/round/${action}`, {
       method: "POST",
@@ -216,7 +228,7 @@ const server = http.createServer(async (req, res) => {
     if (m && req.method === "POST") {
       const body = await readJson(req);
       const rounds = Number.isInteger(body.rounds) && body.rounds > 0 ? body.rounds : undefined;
-      const out = await relay(m[1], { rounds });
+      const out = await relay(m[1], { rounds, force: body.force === true }, user);
       return send(res, out.status, out.body);
     }
     const url = new URL(req.url, "http://x");

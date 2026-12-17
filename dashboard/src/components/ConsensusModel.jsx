@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { notAuthorized } from "../auth.js";
 import { Eyebrow, Pill } from "./ui.jsx";
+import { runStateLabel } from "../overview.js";
 
 const pct = (v) => (v == null ? "-" : `${Math.round(v * 100)}%`);
 const num = (v, digits = 3) => (v == null ? "-" : Number(v).toFixed(digits));
@@ -45,16 +46,23 @@ export default function ConsensusModel({ runId }) {
       <div className="card consensus__card">
         <div className="consensus__head">
           <h3 className="consensus__title">Consensus model</h3>
-          {card?.available && card.converged_round != null && (
+          {card?.available && card.converged_round != null && card.run_state !== "ended_without_consensus" && (
             <Pill className="status-pill--sage">Consensus at round {card.converged_round}</Pill>
+          )}
+          {card?.available && card.run_state === "ended_without_consensus" && (
+            <Pill className="status-pill--orange" data-testid="consensus-model-no-agreement">Ended without agreement</Pill>
           )}
         </div>
         {card?.available ? (
           <>
             <p className="consensus__meta" data-testid="consensus-model-meta">
-              Run {card.run_id}, round {card.round ?? "-"} ({card.run_state}), from {card.hospitals} hospital
+              Run {card.run_id}, round {card.round ?? "-"} ({runStateLabel(card.run_state)}), from {card.hospitals} hospital
               {card.hospitals === 1 ? "" : "s"}. The hospitals' copies are at most <strong>{num(card.max_distance, 4)}</strong>{" "}
               apart (Euclidean distance from their mean).
+              {card.run_state === "ended_without_consensus" && (
+                <> The run used up its rounds before they agreed, so this is an average of models that still differ,
+                not one shared model.</>
+              )}
             </p>
             <dl className="node-card__stats">
               <div>

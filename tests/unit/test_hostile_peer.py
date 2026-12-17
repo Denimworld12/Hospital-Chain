@@ -166,7 +166,7 @@ def test_one_signed_nan_range_packet_no_longer_fails_the_neighbours_runs(tmp_pat
                    "the run ends", 0.2)
         for n in ("hospital-a", "hospital-c"):
             s = nodes[n]
-            assert s.status()["run_state"] == "completed" and s.status()["current_round"] == 8, n
+            assert s.status()["run_state"] == "ended_without_consensus" and s.status()["current_round"] == 8, n
             assert not s.db.events("run_failed"), n
             assert np.all(np.isfinite(s.engine.state.theta)), n
             rejected = [e for e in s.db.events("update_rejected") if e["sender"] == "evil"]
@@ -203,8 +203,9 @@ def test_a_forged_stop_proposal_does_not_end_anyone_elses_run(tmp_path):
                    "the honest hospitals finish", 0.2)
         for s in honest:
             st = s.status()
-            assert st["run_state"] == "completed" and st["current_round"] == rounds, (s.cfg.node_id, st)
-            done = wait_until(lambda s=s: s.db.events("run_completed"), 5, "run_completed audit")[-1]["detail"]
+            assert st["run_state"] == "ended_without_consensus" and st["current_round"] == rounds, (s.cfg.node_id, st)
+            assert not s.db.events("run_completed"), s.cfg.node_id
+            done = wait_until(lambda s=s: s.db.events("run_ended_without_consensus"), 5, "no-consensus audit")[-1]["detail"]
             # it ran out of rounds without consensus, and says so
             assert done["converged"] is False and done["ended"] == "round limit", (s.cfg.node_id, done)
             assert not s.db.events("stop_accepted"), s.cfg.node_id
@@ -620,7 +621,8 @@ def test_a_relaying_attacker_cannot_end_honest_runs_before_their_own_consensus(t
                    "the honest hospitals finish", 0.2)
         for s in honest:
             st = s.status()
-            done = wait_until(lambda s=s: s.db.events("run_completed"), 5, "run_completed audit")[-1]["detail"]
+            done = wait_until(lambda s=s: s.db.events("run_completed") or s.db.events("run_ended_without_consensus"),
+                              5, "run end audit")[-1]["detail"]
             assert done["converged"] == (done["converged_round"] is not None), (s.cfg.node_id, done)
             if st["current_round"] < 400:  # it stopped early: only after consensus it detected itself
                 assert done["converged_round"] is not None, (s.cfg.node_id, done)
@@ -632,7 +634,7 @@ def test_a_relaying_attacker_cannot_end_honest_runs_before_their_own_consensus(t
                 assert acc["detail"]["proposed"] >= acc["round_num"], (s.cfg.node_id, acc)
         # not vacuous: honest hospitals do reach consensus (about round 80) and stop on it
         stopped = [s for s in honest if s.status()["current_round"] < 400]
-        assert stopped and all(s.db.events("run_completed")[-1]["detail"]["converged_round"] for s in stopped)
+        assert stopped and all(s.db.events("run_completed") and s.db.events("run_completed")[-1]["detail"]["converged_round"] for s in stopped)
     finally:
         for s in nodes.values():
             s.stop()

@@ -56,6 +56,43 @@ def assert_edges_in_sync(nodes):
         assert np.array_equal(left.lambdas[rn], right.lambdas[ln])
 
 
+def test_a_run_that_hits_its_round_limit_before_agreeing_ends_without_consensus(chain):
+    """RV-U7: a run that never reached agreement is not reported "completed"."""
+    nodes, _ = chain
+    run_id = start(nodes, rounds=4)  # far too few rounds for the residuals to fall below epsilon
+    ended = lambda: all(s.status()["run_state"] not in ("running", "paused") for s in nodes.values())  # noqa: E731
+    wait_until(ended, 60, "run ends", 0.2)
+    for s in nodes.values():
+        st = s.status()
+        assert (st["run_id"], st["run_state"], st["current_round"]) == (run_id, "ended_without_consensus", 4), st
+        assert st["converged_round"] is None and st["stop_at"] is None
+        assert s.db.events("run_ended_without_consensus") and not s.db.events("run_completed")
+        model = httpx.get(f"{s.url}/model", headers=AUTH, timeout=10, verify=s.verify).json()
+        assert model["run_state"] == "ended_without_consensus"  # the dashboard's model card reads it from here
+
+
+def test_a_forced_start_is_recorded_in_the_audit_log_of_the_node_that_took_it(chain):
+    """RV-U7: "Start anyway" past a stale member leaves a durable record: who forced it and which members were
+    stale (the audit row carries when). Nodes it was flooded to start normally and record no override."""
+    nodes, _ = chain
+    stale = [{"node_id": "hospital-d", "display_name": "St Mary's", "seconds_since_heartbeat": 10800.0}]
+    r = httpx.post(f"{nodes['hospital-a'].url}/round/start", headers=AUTH, timeout=10,
+                   json={"rounds": 3, "initiated_by": "dashboard (forced)", "forced_by": "admin",
+                         "forced_past": stale}).json()
+    assert r["status"] == "started"
+    forced = nodes["hospital-a"].db.events("run_start_forced")
+    assert [(e["run_id"], e["detail"]) for e in forced] == [(r["run_id"], {"forced_by": "admin", "stale": stale})]
+    assert nodes["hospital-a"].db.events("run_started")[0]["detail"]["initiated_by"] == "dashboard (forced)"
+    wait_until(lambda: all(s.status()["run_state"] not in ("running", "paused") for s in nodes.values()), 60,
+               "run ends", 0.2)
+    for n in ("hospital-b", "hospital-c"):
+        assert not nodes[n].db.events("run_start_forced")
+        assert nodes[n].db.events("run_started")[0]["detail"]["initiated_by"] == "dashboard (forced)"
+    # an ordinary start records no override
+    r2 = start(nodes, rounds=2)
+    assert [e["run_id"] for e in nodes["hospital-a"].db.events("run_start_forced")] == [r["run_id"]] != [r2]
+
+
 def test_networked_run_reaches_consensus_and_matches_the_in_process_choreography(chain):
     nodes, _ = chain
     start(nodes)

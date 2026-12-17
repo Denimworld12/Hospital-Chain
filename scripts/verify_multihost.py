@@ -127,7 +127,10 @@ def check_run(statuses: dict[str, dict], metrics: dict[str, dict], report: Repor
             "converged_round": s.get("converged_round"),
         }
         final_rounds.add(s["current_round"])
-        if s["run_state"] != "completed":
+        if s["run_state"] == "ended_without_consensus":  # traffic flowed; the round limit came before agreement
+            report.warnings.append(f"{node} ended the run without consensus: the round limit came before the "
+                                   "hospitals agreed")
+        elif s["run_state"] != "completed":
             report.failures.append(f"{node} ended the run {s['run_state']!r}, not 'completed'")
         if not hist:
             report.failures.append(f"{node} completed no rounds")

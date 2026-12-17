@@ -5,7 +5,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commFrom, consensusFrom, currentTopology, hospitalsByRound, missingFromRun, networkLossFrom, proofsFrom } from "./snapshot.js";
+import { commFrom, consensusFrom, currentTopology, hospitalsByRound, missingFromRun, networkLossFrom, proofsFrom,
+  runState, settleConsensus } from "./snapshot.js";
 import { W, chainLinks, chainMembers, layout } from "../src/topologyLayout.js";
 
 const EPS = 1e-3;
@@ -252,4 +253,30 @@ test("a run that never reached a chain member is flagged, not reported as plainl
   for (const state of ["stalled", "running", "paused"]) assert.deepEqual(missingFromRun(run, state, nodes, topology, metrics), []);
   assert.equal(missingFromRun(run, "failed", nodes, topology, metrics).length, 2);
   assert.equal(missingFromRun(run, "stopped", nodes, topology, metrics).length, 2, "a run the organiser stopped too");
+});
+
+test("a run that ended without consensus is shown as such, not as completed (RV-U7)", () => {
+  const run = { run_id: "run-1" };
+  const node = (id, state, extra = {}) => ({ node_id: id, status: "alive", run_id: "run-1", run_state: state, ...extra });
+  assert.equal(runState(run, [node("a", "completed"), node("b", "completed")]), "completed");
+  assert.equal(runState(run, [node("a", "ended_without_consensus"), node("b", "ended_without_consensus")]),
+    "ended_without_consensus");
+  assert.equal(runState(run, [node("a", "completed"), node("b", "ended_without_consensus")]), "ended_without_consensus",
+    "one hospital still holding a different model means the run did not agree");
+  assert.equal(runState(run, [node("a", "running"), node("b", "ended_without_consensus")]), "running");
+  // and a hospital that sat that run out is still reported missing from it
+  const topology = { chain: ["a", "b", "c"] };
+  const nodes = [node("a", "ended_without_consensus"), node("c", "idle", { run_id: null })];
+  assert.deepEqual(missingFromRun({ ...run, started_at: "2026-10-11T10:00:00Z" }, "ended_without_consensus", nodes, topology,
+    { a: [{ round: 1 }] }).map((n) => n.node_id), ["c"]);
+});
+
+test("a run that ended without agreement never shows Consensus reached, even if its last round dipped below epsilon", () => {
+  // the last round's residual is below epsilon, but the nodes need 3 rounds in a row: they ended without agreement
+  // ...and one hospital's consensus_detected (converged_round) does not make it agreement either
+  const c = { reached: true, latest_max: 5e-4, epsilon: 1e-3, converged_round: 398, edges: ["a|b"] };
+  assert.deepEqual(settleConsensus(c, "ended_without_consensus"),
+    { ...c, reached: false, converged_round: null, ended_without_consensus: true });
+  assert.equal(settleConsensus(c, "completed"), c);
+  assert.equal(settleConsensus(c, "running"), c);
 });

@@ -82,7 +82,7 @@ import httpx
 
 from .. import pinning, security, wire
 from ..engine import NeighborUpdate, UpdatePackage
-from ..runner import ACTIVE, RoundMetrics, Runner
+from ..runner import ACTIVE, ENDED_WITHOUT_CONSENSUS, RoundMetrics, Runner
 from . import engine as qengine
 from .state import HEAD, TAIL, ChainPosition, all_edges, clear_checkpoint, edge_key
 
@@ -365,15 +365,22 @@ class ChainRoundScheduler(Runner):
                 r += 1
                 if r <= self.total_rounds:
                     await asyncio.sleep(self.cfg.timing.round_pause_s)
-            self.state = "completed"
+            # agreement: this node detected consensus itself (a stop a neighbour proposes is adopted only after that,
+            # _finish_round). Without it, the run used up its round limit and the hospitals' models still differ.
+            agreed = self.converged_round is not None
+            self.state = "completed" if agreed else ENDED_WITHOUT_CONSENSUS
             last = asdict(self.history[-1]) if self.history else {}
-            # converged only when this node detected consensus itself (a stop is never adopted without it)
-            self.db.audit(node_id=self.cfg.node_id, event="run_completed", run_id=run_id, round_num=self.current_round,
+            self.db.audit(node_id=self.cfg.node_id, event="run_completed" if agreed else "run_ended_without_consensus",
+                          run_id=run_id, round_num=self.current_round,
                           detail={"engine": self.engine.label, "converged": self.converged_round is not None,
                                   "ended": "consensus" if stopped else "round limit",
                                   "converged_round": self.converged_round, "stopped_at": self.current_round, **last})
-            log.info("run %s completed at round %d (%s; consensus detected at %s) [%s]", run_id, self.current_round,
-                     "agreed stop" if stopped else "round limit", self.converged_round, self.engine.label)
+            if agreed:
+                log.info("run %s completed at round %d (%s; consensus detected at %s) [%s]", run_id, self.current_round,
+                         "agreed stop" if stopped else "round limit", self.converged_round, self.engine.label)
+            else:
+                log.warning("run %s ended at its round limit (%d) without consensus [%s]", run_id,
+                            self.current_round, self.engine.label)
         except asyncio.CancelledError:
             self.state = "stopped"
             raise

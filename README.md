@@ -353,11 +353,28 @@ in the chain starts the same run. `rounds` is optional and defaults to the
 configured round limit (`training.rounds`, 400). Q-GADMM stops earlier, on the
 same round everywhere, once every edge's residual has stayed below epsilon for
 3 rounds (about round 70 for this three-hospital chain at b=2; a longer chain
-takes longer, which is expected). A request without the token, or with another
+takes longer, which is expected). A Q-GADMM or GADMM-fp run that reaches its
+round limit before that ends as `ended_without_consensus`, not `completed`: the
+hospitals still hold different models, and the dashboard says "ended without
+agreement". (The gossip baseline has no agreement test, so its runs end
+`completed`.) A request without the token, or with another
 hospital's, gets `401`. The same header works for `POST /round/pause`, `POST /round/resume` and `POST /round/stop`.
 The shared secret alone no longer starts or stops runs; the one remaining route is an
 adjacent hospital presenting its own pinned certificate, a known limit until k-of-n run
 control (see [Security between nodes](#security-between-nodes)).
+
+The dashboard's **Start** refuses while a chain member has not sent a heartbeat
+recently (a laptop that ran Stop and was closed counts as a crash, not a
+departure), names it and how long it has been silent, and offers **Start
+anyway**; the dashboard's `/api/round/start` takes `{"force": true}` for that.
+A forced start is recorded in the audit log of the node that took it
+(`run_start_forced`: who forced it and which members were stale, as the caller
+reports it: a start sent straight to a node can set these fields itself), and every
+node's `run_started` says `initiated_by: dashboard (forced)`. A run started
+anyway waits for that hospital at every round and usually ends without
+agreement. A `POST /round/start` sent straight to a node, as above, does not
+check this: any hospital operator holding its own node's control token can
+start a run that way.
 
 Once the run finishes, you can read any node's per-round history, and the model
 the hospitals trained together:
@@ -833,8 +850,9 @@ it is not once hospitals run on separate machines. So:
   round proposed by another hospital is adopted only once this node has
   detected chain-wide consensus itself: 3 consecutive rounds with every edge
   below epsilon, its own edges counted only on rounds whose update exchange
-  completed. A proposed round that has already passed is dropped. `run_completed`
-  says `converged: true` only when the node detected consensus itself
+  completed. A proposed round that has already passed is dropped. A node that
+  did not detect consensus itself ends `ended_without_consensus` and audits
+  `run_ended_without_consensus` (`converged: false`), never `run_completed`
   (`tests/unit/test_hostile_peer.py`). Known limits:
   - **Steering within the caps.** The checks stop NaN, inf, malformed packets,
     one-shot jumps and runaway magnitudes. They do not stop a neighbour from
