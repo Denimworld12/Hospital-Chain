@@ -34,7 +34,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import logging
-import math
 import threading
 from dataclasses import dataclass
 from typing import Sequence
@@ -124,7 +123,8 @@ class QGADMMEngine(Engine):
         linear model for `task`. A ModelSpec brings its own task. `block_size`: quantize with one range
         per block of that many coordinates (node/qgadmm/quantizer.py); None or >= d: one range.
         `max_range`: the largest packet range R accepted from a neighbour (default RANGE_CAP_STEPS Adam
-        steps of a round, from the engine settings every hospital of a network shares)."""
+        steps of a round, from the engine settings every hospital of a network shares; it assumes one Adam
+        step per local epoch, i.e. full-batch training: a caller using minibatches passes `max_range`)."""
         if block_size is not None and int(block_size) < 0:
             raise ValueError(f"block_size must be >= 0, got {block_size}")
         if bits != quantizer.FULL_PRECISION_BITS and bits not in quantizer.QUANTIZED_BITS:
@@ -155,8 +155,7 @@ class QGADMMEngine(Engine):
         self.d = spec.n_params(self.n_features)  # the linear model: weights + bias
         self.spec_hash = spec.hash(self.n_features)
         self._theta0 = spec.initial_theta(self.n_features)
-        steps = self.local_epochs * math.ceil(self.n_train / self.batch_size)
-        self.max_range = float(max_range) if max_range else RANGE_CAP_STEPS * steps * self.lr
+        self.max_range = float(max_range) if max_range else RANGE_CAP_STEPS * self.local_epochs * self.lr
         self.lock = threading.RLock()
         self.reset()
 
