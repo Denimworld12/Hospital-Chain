@@ -38,12 +38,16 @@ length ahead; the proposal travels with the packets and every node stops after t
 same round.
 
 A proposal is a claim by another hospital, so it never ends a run on its own: a
-node adopts a proposed stop only with the same evidence a proposer needs - its
-*own* edges (residuals it computed itself, on rounds whose exchange completed both
-ways, so never against the stale mirror of a neighbour that is gone) below epsilon
-for the 3-round streak, *and* its own chain-wide consensus detection
-(`converged_round`) - and only for a round it has not already passed: an offer
-whose round has gone by is dropped, never turned into "stop now". A gossiped
+node adopts a proposed stop only with the same evidence a proposer needs, its own
+chain-wide consensus detection (`converged_round`, latched for the membership
+epoch), and only for a round it has not already passed: an offer whose round has
+gone by is dropped, never turned into "stop now". Detection reads one window: 3
+consecutive rounds of the residual view in which every edge is known and below
+epsilon, where my own edges enter the view only from rounds whose exchange
+completed both ways (residuals I computed myself, never against the stale mirror
+of a neighbour that is gone). One aligned window matters: a separate "my own last
+3 rounds" check next to the lagged gossiped window almost never passes in the same
+round at the noise floor, so an honest node would miss every agreed stop. A gossiped
 residual for one of my own edges is ignored, and one for another edge is taken
 from that edge's endpoint over any relayed copy. `run_completed` says
 `converged: true` exactly when this node detected consensus itself.
@@ -251,7 +255,6 @@ class ChainRoundScheduler(Runner):
         self.converged_round: int | None = None
         self._stop_offer: int | None = None  # earliest stop a neighbour proposed that I have not verified yet
         self.view: dict[int, dict[str, float]] = {}  # round -> edge -> residual (mine + gossiped)
-        self._own: dict[int, dict[str, float]] = {}  # round -> my own exchanged edges' residuals, computed here
         self._closed_upto = {m: start_round - 1 for m in self.pos.neighbours}  # windows closed up to this round
         self._peer_round = {m: 0 for m in self.pos.neighbours}  # latest round seen from each neighbour
         self._peer_alive = {m: True for m in self.pos.neighbours}
@@ -281,7 +284,7 @@ class ChainRoundScheduler(Runner):
     def _absorb(self, meta: Mapping[str, str], sender: str) -> None:
         # Known limit: for an edge whose endpoints are both not my neighbours, the first relayed value wins, so a
         # hostile hospital can pre-fill residuals for edges it does not own. A stop is still adopted or proposed
-        # only after my own exchanged edges have converged (_own_converged) and I detected consensus myself, so a
+        # only after I detected consensus myself, on a window where my own edges were freshly exchanged, so a
         # relaying attacker can at most trim the lead rounds after that detection. Authenticated per-edge residuals
         # are follow-up work, together with the ledger / k-of-n run control.
         raw = meta.get(wire.H_VIEW)
@@ -305,20 +308,11 @@ class ChainRoundScheduler(Runner):
             self.stop_at = r
 
     def _offer_stop(self, r: int) -> None:
-        """Another hospital proposes stopping after round r: kept until my own edges confirm it (_finish_round)."""
+        """Another hospital proposes stopping after round r: kept until I detect consensus myself (_finish_round)."""
         if r < self.current_round or (self.stop_at is not None and r >= self.stop_at):
             return  # already passed, or no earlier than the stop I hold
         if self._stop_offer is None or r < self._stop_offer:
             self._stop_offer = r
-
-    def _own_converged(self) -> bool:
-        """My own edges were below epsilon on each of the last CONVERGED_STREAK rounds of this chain."""
-        since = self.epoch_start_round or 1
-        rounds = [k for k in sorted(self._own) if k >= since][-CONVERGED_STREAK:]
-        if len(rounds) < CONVERGED_STREAK or rounds != list(range(rounds[0], rounds[0] + CONVERGED_STREAK)):
-            return False
-        mine = [edge_key(self.pos.edge_with(m)) for m in self.pos.neighbours]
-        return bool(mine) and converged([self._own[k] for k in rounds], mine, self.cfg.epsilon)
 
     def note_rejoin(self, requester: str, rejoin_round: int) -> None:
         """A restarted neighbour resumes at rejoin_round: it will never send packets for earlier rounds.
@@ -498,13 +492,11 @@ class ChainRoundScheduler(Runner):
                                             "the previous one", "engine": self.engine.label})
         await asyncio.to_thread(self.engine.dual_update, completed)
         residuals = await asyncio.to_thread(self.engine.residuals)
-        self.view.setdefault(r, {}).update(residuals)
-        self._own[r] = {e: residuals[e] for e in (edge_key(self.pos.edge_with(m)) for m in completed
-                                                   if m in self.pos.neighbours) if e in residuals}
+        # my own edges count toward consensus only on rounds whose exchange completed both ways (never a stale mirror)
+        fresh = {edge_key(self.pos.edge_with(m)) for m in completed if m in self.pos.neighbours}
+        self.view.setdefault(r, {}).update({e: v for e, v in residuals.items() if e in fresh})
         for old in [k for k in self.view if k < r - 4 * len(self.pos.chain)]:
             self.view.pop(old)
-        for old in [k for k in self._own if k <= r - CONVERGED_STREAK]:
-            self._own.pop(old)
         ev = await asyncio.to_thread(self.engine.evaluate)
         degraded = bool(missing)
         stale = sorted(edge_key(self.pos.edge_with(m)) for m in self.pos.neighbours if m not in completed)
@@ -513,7 +505,7 @@ class ChainRoundScheduler(Runner):
                           detail={"missing": missing, "phase": self.pos.group, "stale_edges": stale,
                                   "reason": "no packet within round_timeout_s or neighbour down; reused the stale mirror",
                                   "engine": self.engine.label})
-        if self.converged_round is None and self._own_converged() and self._detect_consensus():
+        if self.converged_round is None and self._detect_consensus():
             # the lead covers the gossip hops plus a fresh streak, so a neighbour whose residuals wobble at the
             # noise floor can still confirm the stop with its own evidence before the agreed round
             self._propose_stop(r + len(self.pos.chain) + 1 + CONVERGED_STREAK)
@@ -524,8 +516,8 @@ class ChainRoundScheduler(Runner):
         offer = self._stop_offer
         if offer is not None and offer < r:  # stale: the agreed round has passed, never adopt it as "stop now"
             self._stop_offer = offer = None
-        if (offer is not None and (self.stop_at is None or offer < self.stop_at) and self._own_converged()
-                and self.converged_round is not None):  # the same evidence a proposer needs
+        if (offer is not None and (self.stop_at is None or offer < self.stop_at)
+                and self.converged_round is not None):  # the same evidence a proposer needs (latched for the epoch)
             self._stop_offer = None
             self._propose_stop(offer)
             self.db.audit(node_id=self.cfg.node_id, event="stop_accepted", run_id=run_id, round_num=r,

@@ -393,7 +393,8 @@ def test_no_stop_from_stale_edges_even_when_the_whole_view_looks_converged(tmp_p
     for r in (1, 2, 3, 4):
         a._absorb(view({r: {"hospital-b|hospital-c": 0.0, "hospital-c|hospital-d": 0.0}}), "hospital-b")
         finish(a, r, completed=())
-    assert a.stop_at is None and a.converged_round is None and not a._own_converged()
+    assert a.stop_at is None and a.converged_round is None
+    assert all("hospital-a|hospital-b" not in a.view[r] for r in (1, 2, 3, 4))  # a stale own edge never counts
     for r in (5, 6, 7):  # the same view with the exchange completing: now it is real consensus
         a._absorb(view({r: {"hospital-b|hospital-c": 0.0, "hospital-c|hospital-d": 0.0}}), "hospital-b")
         finish(a, r, completed={"hospital-b"})
@@ -406,12 +407,35 @@ def test_an_offer_needs_my_own_consensus_and_a_stale_one_is_dropped(tmp_path):
     a._offer_stop(2)
     for r in (1, 2, 3):  # my own edge converges, but I never see the rest of the chain: no consensus of my own
         finish(a, r, completed={"hospital-b"})
-    assert a._own_converged() and a.converged_round is None
+    assert all(a.view[r]["hospital-a|hospital-b"] < 1e-3 for r in (1, 2, 3)) and a.converged_round is None
     assert a.stop_at is None and a._stop_offer is None  # the round-2 offer went by and was dropped, not adopted
     a.current_round = 3
     a._offer_stop(20)
     finish(a, 4, completed={"hospital-b"})
     assert a.stop_at is None and a._stop_offer == 20  # still waiting for consensus I detected myself
+
+
+def test_a_noisy_own_edge_and_a_lagging_view_still_reach_the_agreed_stop(tmp_path):
+    """Live-stack regression: at the noise floor my own edge pops above epsilon every 4th round, and the rest of
+    the chain's residuals reach me one round late (with the neighbour's next packet). A separate "my own last 3
+    rounds" window next to the lagged view window never passed in the same round, so an honest hospital refused
+    every agreed stop and ran alone to the round limit. One aligned window detects consensus and adopts it."""
+    a = scheduler(tmp_path, "hospital-a")
+    a.state, a.run_id = "running", "run-1"
+    own = {r: (1.5e-3 if r % 4 == 0 else 5e-4) for r in range(1, 13)}
+    current = {}
+    a.engine.residuals = lambda: {"hospital-a|hospital-b": own[current["r"]]}
+    a._offer_stop(10)  # hospital-c detected consensus and proposed round 10
+    for r in range(1, 13):
+        current["r"] = r
+        if r > 1:  # b's packet for round r carries the chain's residuals of round r - 1
+            a._absorb(view({r - 1: {"hospital-b|hospital-c": 5e-4, "hospital-c|hospital-d": 5e-4}}), "hospital-b")
+        a.current_round = r
+        finish(a, r, completed={"hospital-b"})
+        if a.stop_at is not None and r >= a.stop_at:
+            break
+    assert a.converged_round == 3  # rounds 1-3: every edge known, fresh and below epsilon
+    assert a.stop_at == 10 and a.db.events("stop_accepted")  # the agreed round, not a split finish
 
 
 def test_a_chain_change_drops_a_pending_stop_offer(tmp_path):

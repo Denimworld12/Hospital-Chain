@@ -811,9 +811,10 @@ it is not once hospitals run on separate machines. So:
   or snapshot that would not leave finite, bounded values is dropped and
   resynced.
   None of these fails the run (`update_rejected` / `snapshot_rejected`). A stop
-  round proposed by another hospital is adopted only once this node's own edges
-  have been below epsilon for 3 rounds and it has detected chain-wide consensus
-  itself; a proposed round that has already passed is dropped. `run_completed`
+  round proposed by another hospital is adopted only once this node has
+  detected chain-wide consensus itself: 3 consecutive rounds with every edge
+  below epsilon, its own edges counted only on rounds whose update exchange
+  completed. A proposed round that has already passed is dropped. `run_completed`
   says `converged: true` only when the node detected consensus itself
   (`tests/unit/test_hostile_peer.py`). Known limits:
   - **Steering within the caps.** The checks stop NaN, inf, malformed packets,
@@ -824,9 +825,9 @@ it is not once hospitals run on separate machines. So:
   - **Forged residuals.** A hostile hospital can still pre-fill residuals for
     edges it does not own (both endpoints are not this node's neighbours; the
     first relayed value wins). The stop gate limits the damage: a node adopts or
-    proposes a stop only after its own exchanged edges have converged and it has
-    detected consensus, so a relaying attacker can at most trim the last few
-    lead rounds. Authenticated per-edge residuals are follow-up work, together
+    proposes a stop only after it has detected consensus itself, on rounds where
+    its own edges were freshly exchanged and below epsilon, so a relaying
+    attacker can at most trim the last few lead rounds. Authenticated per-edge residuals are follow-up work, together
     with the ledger / k-of-n run control.
   - **The gossip baseline** checks only the size and finiteness of a
     neighbour's weights, so one finite but absurd packet can still ruin its
