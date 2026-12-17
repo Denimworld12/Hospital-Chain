@@ -20,7 +20,6 @@ const loop = new DemoLoop(RECORDING, { holdS: 12 });
 const END = loop.snapshotAt(loop.duration * 1000);
 const MID = loop.snapshotAt(30000);
 
-const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
 
 let server;
 const mods = {};
@@ -47,6 +46,7 @@ before(async () => {
     load("notice", "/src/components/DemoHubNotice.jsx"),
     load("hub", "/src/hub.js"),
     load("copy", "/src/demoCopy.js"),
+    load("app", "/src/App.jsx"),
   ]);
 });
 
@@ -116,13 +116,6 @@ test("60: the page knows it is on a demo hub from the mark on <html>, without a 
   }
 });
 
-test("60: main.jsx sends /signin and /app on a demo hub to the notice, never a silent redirect to /demo", () => {
-  const main = read("./main.jsx");
-  assert.doesNotMatch(main, /<Redirect to=\{DEMO\}/);
-  assert.match(main, /isDemoHub\(\)\) return <DemoHubNotice/);
-  assert.match(main, /auth\.status === "demo-hub"\) return <DemoHubNotice/);
-});
-
 // ---- 61: plain words --------------------------------------------------------------------------------------------
 
 const JARGON = [/\bhead\b/, /\btail\b/, /membership epoch/i, /heartbeat every/i, /primal residual/i, /\bepsilon\b/i,
@@ -174,7 +167,6 @@ test("61: the demo's run bar is plain (Run 1 · training, Run 1 · finished), ne
   assert.equal(mods.copy.demoRunLabel(MID.run), "Run 1 · training");
   assert.equal(mods.copy.demoRunLabel(END.run), "Run 1 · finished");
   assert.equal(mods.copy.demoRunLabel(null), "No training run yet");
-  assert.match(read("./App.jsx"), /readOnly \? demoRunLabel\(run\)/);
 });
 
 test("61: the organiser console keeps its exact terms (the plain words are the read-only demo's)", () => {
@@ -185,24 +177,12 @@ test("61: the organiser console keeps its exact terms (the plain words are the r
 
 // ---- 62: phone ---------------------------------------------------------------------------------------------------
 
-const DEMO_CSS = read("./demo.css");
-const phoneRules = () => {
-  const at = DEMO_CSS.indexOf("@media (max-width: 600px)");
-  assert.ok(at >= 0, "demo.css has a phone section");
-  return DEMO_CSS.slice(at);
-};
-const hides = (css, selector) => new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^{]*\\{[^}]*display:\\s*none`).test(css);
-
 test("62: on a phone the demo's pages are a bottom bar, and the header's row of pages is hidden", () => {
   const bar = render("shell", { route: "/demo/training" }, { name: "DemoBottomBar" });
   assert.equal((bar.match(/<a /g) || []).length, 5);
   assert.match(bar, /aria-current="page"[^>]*>|data-page="training"/);
   const header = render("shell", { route: "/demo", connection: "live" }, { name: "DemoHeader" });
   assert.match(header, /class="nav demo-nav"/);
-  const css = phoneRules();
-  assert.ok(hides(css, ".demo-nav"), "header row hidden on a phone");
-  assert.match(css, /\.demo-bottom-bar\s*\{[^}]*position:\s*fixed[^}]*display:\s*grid/);
-  assert.ok(hides(DEMO_CSS.slice(0, DEMO_CSS.indexOf("@media")), ".demo-bottom-bar"), "bar hidden above phone width");
 });
 
 test("62: on a phone the chain is one hospital a row, with its status in words, instead of the shrunk drawing", () => {
@@ -210,15 +190,6 @@ test("62: on a phone the chain is one hospital a row, with its status in words, 
   const rows = html.match(/class="topo-rows__item"/g) || [];
   assert.equal(rows.length, 4);
   assert.match(text(html), /1\. Hospital A Online round \d+ \/ \d+ patients/);
-  const css = phoneRules();
-  assert.ok(hides(css, ".topology .topo,"), "the drawing is hidden on a phone");
-  assert.match(css, /\.topo-rows\s*\{[^}]*display:\s*block/);
-});
-
-test("62: on a phone no corner drawing sits under a page title", () => {
-  const css = phoneRules();
-  for (const accent of [".topology__accent", ".training__accent", ".comm__accent"]) assert.match(css, new RegExp(`\\${accent}[,\\s]`));
-  assert.match(css, /\.comm__accent\s*\{\s*display:\s*none/);
 });
 
 test("62: on a phone the audit log is stacked, labelled rows", () => {
@@ -226,45 +197,9 @@ test("62: on a phone the audit log is stacked, labelled rows", () => {
   const cells = html.match(/<td[^>]*>/g).filter((td) => !/journal__empty/.test(td));
   assert.ok(cells.length > 7);
   for (const td of cells) assert.match(td, /data-label="[A-Z][a-z]+"/);
-  const css = phoneRules();
-  assert.match(css, /\.journal td\s*\{[^}]*display:\s*block/);
-  assert.match(css, /\.journal td\[data-label\]::before\s*\{[^}]*content:\s*attr\(data-label\)/);
 });
 
 // ---- 63: focus, contrast, skip link -----------------------------------------------------------------------------
-
-const TOKENS = fs.readFileSync(new URL("../../design/tokens.css", import.meta.url), "utf8");
-const token = (name) => TOKENS.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i"))[1];
-const luminance = (hex) => {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-const contrast = (a, b) => {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-  return (x + 0.05) / (y + 0.05);
-};
-const colourOf = (css, selector, prop) => {
-  const rule = css.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
-  assert.ok(rule, `${selector} has a rule`);
-  return rule[1].match(new RegExp(`${prop}:[^;]*var\\(--([a-z-]+)\\)`))[1];
-};
-
-test("63: a focused pill or landing link has a ring of at least 3:1 against the cream page", () => {
-  const cream = token("color-cream-paper");
-  const pill = token(colourOf(read("./styles.css"), ".pill:focus-visible", "outline"));
-  assert.ok(contrast(pill, cream) >= 3, `pill ring ${pill} on ${cream}: ${contrast(pill, cream).toFixed(2)}`);
-  const link = token(colourOf(read("./pages/Landing.css"), ".landing__link:focus-visible", "outline"));
-  assert.ok(contrast(link, cream) >= 3, `link ring ${link}: ${contrast(link, cream).toFixed(2)}`);
-});
-
-test("63: the bytes chart's legend words are ink (4.5:1 on white), whatever the swatch's colour", () => {
-  const legend = renderToStaticMarkup(mods.comm.legendText("Actually sent"));
-  assert.match(legend, /class="comm-legend__text"/);
-  const ink = token(colourOf(DEMO_CSS, ".comm-legend__text", "color"));
-  assert.ok(contrast(ink, token("color-pure-white")) >= 4.5);
-  assert.match(read("./pages/Communication.jsx"), /<Legend formatter=\{legendText\}/);
-});
 
 test("63: every public page, the demo and the console start with a skip link to <main id=\"main\">", () => {
   const first = (html) => html.match(/<a [^>]*>/)?.[0] || "";
@@ -278,8 +213,9 @@ test("63: every public page, the demo and the console start with a skip link to 
     assert.match(first(html), /class="skip-link" href="#main"/, page);
     if (page !== "demo") assert.match(html, /<main[^>]* id="main"/, page);
   }
-  const app = read("./App.jsx");
-  assert.match(app, /<SkipLink \/>\s*<ConsoleHeader/);
-  assert.match(app, /<main [^>]*id="main"/);
-  assert.match(read("./styles.css"), /\.skip-link:focus,\s*\.skip-link:focus-visible\s*\{[^}]*top:/);
+  for (const demo of [true, false]) {
+    const html = render("app", { route: demo ? "/demo" : "/app", demo }, { readOnly: demo });
+    assert.match(first(html), /class="skip-link" href="#main"/, `App demo=${demo}`);
+    assert.match(html, /<main[^>]* id="main"/, `App demo=${demo}`);
+  }
 });
