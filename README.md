@@ -588,7 +588,10 @@ shows each hospital's signed proof of origin.
   the card shows numbers only: the dashboard reads each node's `GET /model`
   status and never a hospital's weights. Only when every hospital in the chain
   (a quiet one too: no heartbeat filter, so an unreachable member keeps the
-  weights hidden until it answers or the organiser takes it out) answers, is on
+  weights hidden until it answers or the organiser removes it: **Forget** on
+  the Join codes page, or the directory's `POST /admin/members/<id>/remove`,
+  which marks its row out of the chain; no hospital can mark another one out)
+  answers, is on
   the run, reports `consensus` by its own state and stopped on the same round
   does it release and read one hospital's copy of the agreed model
   (`POST /model/release`, then `GET /model?weights=true`), keep it for that run,

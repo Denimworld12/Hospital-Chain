@@ -391,3 +391,33 @@ def test_a_node_sends_signed_proof_of_origin_with_its_host_facts(tmp_path, monke
         for n in nodes:
             n.stop(abrupt=True)
         observer.stop(abrupt=True)
+
+
+def test_no_hospital_can_take_another_out_of_the_dashboards_model_gate():
+    """The dashboard's model gate counts every nodes row still in the chain (dashboard/server/model.js
+    CHAIN_MEMBERS_SQL), and only the directory's removal (member_removed, hub-only) marks a gone hospital out. A
+    hospital must not shrink that set: not by sending member_removed, and not by writing another hospital's
+    membership row as out of the chain. Otherwise a forger could drop the honest, still-training hospitals and
+    open the gate early."""
+    import hashlib
+
+    from fastapi.testclient import TestClient
+
+    own = {"evil": "evil-own-token", "hospital-b": "hospital-b-own-token"}
+    db = KeysDatabase({hashlib.sha256(t.encode()).hexdigest(): n for n, t in own.items()})
+    db.member_removed = lambda **kw: db.audits.append({"event": "member_removed", **kw})
+    db.membership = lambda **kw: db.audits.append({"event": "membership", **kw})
+    out = lambda n: {"kind": "membership", "payload": {"node_id": n, "epoch": 9, "chain": ["evil"],  # noqa: E731
+                                                       "neighbours": [], "in_chain": False,
+                                                       "membership_round": None}}
+    with TestClient(create_app(ObserverSettings(OBSERVER_TOKEN=TOKEN), database=db)) as client:
+        r = client.post("/ingest", headers={"Authorization": f"Bearer {own['evil']}"},
+                        json={"node_id": "evil", "items": [{"kind": "member_removed", "payload": {"node_id": "hospital-b"}},
+                                                           out("hospital-b")]})
+        assert r.json()["applied"] == 0 and len(r.json()["rejected"]) == 2, r.json()
+        assert "unknown kind 'member_removed'" in r.json()["rejected"][0]
+        assert "writes only as evil" in r.json()["rejected"][1]
+        assert db.audits == [], "nothing written: hospital-b is still counted by the gate"
+        # a hospital still writes its own row (how a removed node that starts again comes back)
+        assert client.post("/ingest", headers={"Authorization": f"Bearer {own['evil']}"},
+                           json={"node_id": "evil", "items": [out("evil")]}).json()["applied"] == 1

@@ -542,6 +542,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
                 store.clear_left(node_id)
             if not in_chain and not forgotten:
                 raise HTTPException(404, detail=f"{node_id} is neither in the chain nor an enrolled hospital")
+            db.member_removed(node_id=node_id)  # the dashboard's model gate stops counting it
             audit("member_removed", node_id, {"by": req.removed_by, "from_chain": in_chain, "forgotten": forgotten,
                                               **({"epoch": doc.epoch, "bridge": bridge, "effective_round": at}
                                                  if doc else {})}, sender=req.removed_by)

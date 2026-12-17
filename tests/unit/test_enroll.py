@@ -35,6 +35,10 @@ class HubDatabase(RecordingDatabase):
     def __init__(self):
         super().__init__()
         self.keys: dict[str, dict] = {}
+        self.removed: list[str] = []
+
+    def member_removed(self, *, node_id):
+        self.removed.append(node_id)
 
     def hospital_forgotten(self, *, node_id):
         self.keys[node_id] = {**self.keys.get(node_id, {}), "observer_token_sha256": None, "enrolled": False}
@@ -318,6 +322,9 @@ def test_forgetting_an_abandoned_enrollment_frees_its_name(hub):
     again = enroll.request_enrollment(hub.hub, "St Mary's Leeds", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
     assert again["node_id"] != ghost["node_id"]
     assert hub.admin("POST", "/admin/members/no-such-hospital/remove", json={}).status_code == 404
+    wait_until(lambda: hub.db.removed == [ghost["node_id"]], 5, "its nodes row out of the chain")
+    # a refused removal (wrong token, unknown hospital) takes no one out of the model gate's set
+    assert hub.db.removed == [ghost["node_id"]]
     wait_until(lambda: hub.db.events("member_removed"), 5, "the removal in the audit log")
 
 
@@ -351,6 +358,8 @@ def test_removing_an_enrolled_hospital_from_a_two_hospital_chain_frees_its_name(
     assert (out.json()["removed_from_chain"], out.json()["forgotten"]) == (True, True)
     wait_until(lambda: hub.nodes[0].status()["chain"] == ["hospital-a"], 20, "hospital-a left alone")
     wait_until(lambda: hub.db.keys.get(node_id, {}).get("enrolled") is False, 5, "its token revoked")
+    # its observer row leaves the chain, so the dashboard's model gate stops waiting on a hospital that is gone
+    wait_until(lambda: hub.db.removed == [node_id], 5, "its nodes row out of the chain")
     again = enroll.request_enrollment(hub.hub, "St Mary's Leeds", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
     assert again["node_id"] != node_id
     # a kit hospital's name stays taken, from the documents, even when it is not running
