@@ -99,15 +99,29 @@ export function addressKey(ip) {
   return `${all.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
 }
 
+// An X-Forwarded-For entry as an address: some proxies append a port ("203.0.113.7:5555", "[2001:db8::1]:443").
+// Anything else that is not an IP address ("unknown", an obfuscated name, an empty entry) comes back as it is,
+// and isIP() then rejects it.
+const forwardedIp = (entry) => {
+  const s = entry.trim();
+  const m = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(s) || /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/.exec(s);
+  return plainIp(m ? m[1] : s);
+};
+
 // The viewer's address: the TCP peer; or, when the peer is a trusted proxy, the nearest address in X-Forwarded-For
 // that is not one of the trusted proxies (each proxy appends the address it got the request from: anything to the
-// left of that is whatever the client claimed). A peer that is not a trusted proxy is never believed.
+// left of that is whatever the client claimed). A peer that is not a trusted proxy is never believed. If that
+// nearest entry is not an address, the request counts by its peer: never by an entry further left, which the
+// client could have written itself (fail closed: at worst every such viewer shares the proxy's places).
 export function clientAddress(req, proxies) {
   const peer = plainIp(req.socket.remoteAddress);
   if (!listed(proxies, peer)) return addressKey(peer);
-  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map(plainIp).filter((ip) => isIP(ip));
-  while (forwarded.length && listed(proxies, forwarded[forwarded.length - 1])) forwarded.pop();
-  return addressKey(forwarded.length ? forwarded[forwarded.length - 1] : peer);
+  const header = req.headers["x-forwarded-for"];
+  const forwarded = String(Array.isArray(header) ? header.join(",") : header || "").split(",").map(forwardedIp);
+  if (forwarded.length === 1 && forwarded[0] === "") return addressKey(peer); // no header: the proxy itself
+  while (forwarded.length && isIP(forwarded.at(-1)) && listed(proxies, forwarded.at(-1))) forwarded.pop();
+  const nearest = forwarded.at(-1);
+  return addressKey(nearest && isIP(nearest) ? nearest : peer);
 }
 
 // A loopback or private address: with no trusted proxy set, viewers all arriving from one of these is a proxy in front.
@@ -174,7 +188,8 @@ export function startDemoHub({
     if (allowedOrigin && req.headers.origin !== allowedOrigin) return refuse(socket, "403 Forbidden");
     const address = clientAddress(req, proxies);
     if ((perAddress.get(address) || 0) >= maxPerAddress || (connects.get(address) || 0) >= maxConnectsPerMinute) {
-      if (!proxies && !warned && ipType(address) && PRIVATE.check(address, ipType(address))) {
+      const peer = plainIp(req.socket.remoteAddress); // the peer, not the key: an IPv6 key is a /64, not an address
+      if (!proxies && !warned && ipType(peer) && PRIVATE.check(peer, ipType(peer))) {
         warned = true;
         console.warn(`demo hub: viewers from ${address} are being refused. If that is a reverse proxy in front of this hub, `
           + "list it in DEMO_TRUSTED_PROXIES so viewers count by their own address.");

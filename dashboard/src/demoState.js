@@ -17,6 +17,9 @@ export async function hubAnswer(res) {
   return res.ok ? res.json() : null;
 }
 
+// Whether this browser can unzip the demo stream's snapshots (DecompressionStream: every browser since 2023).
+export const canDecode = (scope = globalThis) => typeof scope.DecompressionStream === "function";
+
 // A message on the demo stream: small ones are JSON text, large ones (snapshots) gzipped JSON in a binary frame
 // (server/demo-hub.js gzips each once for every viewer).
 export async function decodeFrame(data) {

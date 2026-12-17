@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { UNAUTHORIZED, notAuthorized } from "./auth.js";
-import { decodeFrame, demoConnection, hubAnswer } from "./demoState.js";
+import { canDecode, decodeFrame, demoConnection, hubAnswer } from "./demoState.js";
 
 // "update" events (one per POST /update a node logged) go to subscribers instead of React state,
 // so a busy run animates envelopes without re-rendering the whole dashboard.
@@ -19,6 +19,10 @@ export function useSnapshot({ demo = false } = {}) {
   const retry = useRef(0);
 
   useEffect(() => {
+    if (demo && !canDecode()) {
+      setConnection("unsupported"); // it could open the stream but never show a frame of it
+      return undefined;
+    }
     let ws;
     let timer;
     let closed = false;

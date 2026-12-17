@@ -228,6 +228,17 @@ test("the viewer's address: X-Forwarded-For only from a listed proxy, and an IPv
   // a peer that is not a listed proxy is never believed, whatever it claims
   assert.equal(clientAddress(req("198.51.100.9", "203.0.113.7"), proxies), "198.51.100.9");
   assert.equal(clientAddress(req("127.0.0.1", "6.6.6.6, 203.0.113.7"), null), "127.0.0.1", "no proxies listed");
+  // the proxy's own entry may carry a port: it is still the client's address
+  assert.equal(clientAddress(req("127.0.0.1", "6.6.6.6, 203.0.113.7:5555"), proxies), "203.0.113.7");
+  assert.equal(clientAddress(req("127.0.0.1", "6.6.6.6, [2001:db8:1:2::1]:443"), proxies), "2001:db8:1:2::/64");
+  assert.equal(clientAddress(req("127.0.0.1", "6.6.6.6, [2001:db8:1:2::1]"), proxies), "2001:db8:1:2::/64");
+  assert.equal(clientAddress(req("::ffff:172.18.0.1", "6.6.6.6, 203.0.113.7:80, 172.18.0.5:8080"), proxies), "203.0.113.7");
+  // an entry that is not an address where the client's should be: count the request by its peer, never by
+  // an entry further left (that one the client wrote itself)
+  for (const xff of ["6.6.6.6, unknown", "6.6.6.6, ", "6.6.6.6,,", "6.6.6.6, 203.0.113.7:x", "6.6.6.6, 999.1.1.1",
+    "6.6.6.6, _hidden", "6.6.6.6, 203.0.113.7 extra", "6.6.6.6, unknown, 172.18.0.5"]) {
+    assert.equal(clientAddress(req("127.0.0.1", xff), proxies), "127.0.0.1", JSON.stringify(xff));
+  }
   // IPv6: one /64 is one address; IPv4 on a dual-stack socket is IPv4
   assert.equal(addressKey("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
   assert.equal(addressKey("2001:db8:1:2:bbbb:cccc:dddd:eeee"), "2001:db8:1:2::/64");

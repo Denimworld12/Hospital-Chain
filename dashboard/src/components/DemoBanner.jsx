@@ -12,6 +12,7 @@ function bannerText(connection, loop) {
   if (connection === "unavailable") {
     return "This hub runs a real network, not the demo: the demo runs on a MedChain demo hub.";
   }
+  if (connection === "unsupported") return "This browser cannot show the demo: it is too old to unpack the demo's data. Please update it.";
   if (connection === "busy") return "The demo hub is full right now, or has all the viewers it takes from your network. Trying again...";
   if (!loop) return "Connecting to the demo hub...";
   if (connection === "reconnecting") return "Lost the demo stream. Reconnecting...";

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
-import { decodeFrame, demoConnection, hubAnswer } from "./demoState.js";
+import { canDecode, decodeFrame, demoConnection, hubAnswer } from "./demoState.js";
 
 const DEMO_HUB_ME = { authenticated: false, username: null, account_exists: false, demo_hub: true };
 const REAL_HUB_ME = { authenticated: false, username: null, account_exists: true };
@@ -37,4 +37,9 @@ test("the demo stream's frames read back: JSON text, and gzipped JSON in a binar
   const zipped = gzipSync(JSON.stringify(msg));
   assert.deepEqual(await decodeFrame(zipped.buffer.slice(zipped.byteOffset, zipped.byteOffset + zipped.length)), msg);
   await assert.rejects(decodeFrame(new Uint8Array([1, 2, 3]).buffer));
+});
+
+test("a browser that cannot unzip the stream is told so instead of being shown an empty live demo", () => {
+  assert.equal(canDecode(), true, "node, like current browsers, has DecompressionStream");
+  assert.equal(canDecode({}), false);
 });

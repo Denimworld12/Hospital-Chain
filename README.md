@@ -457,10 +457,14 @@ Ops notes, for whoever puts one on the internet (this repository deploys nothing
   a TLS reverse proxy that passes WebSocket upgrades on `/demo/ws`, or set
   `DEMO_HUB_BIND=0.0.0.0` only on a host whose firewall admits just that proxy.
   `DEMO_HUB_PORT` moves the published port. Behind a proxy you run, list the proxy's own
-  address in `DEMO_TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges, e.g.
-  `172.16.0.0/12` for Docker's bridge networks), so the per-address limits count the
-  address the proxy puts in `X-Forwarded-For`. The header is read only from a listed proxy,
-  so a client that reaches the hub directly cannot claim other addresses. Without it, every
+  address in `DEMO_TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges), so the
+  per-address limits count the address the proxy puts in `X-Forwarded-For`. List the
+  proxy's exact address (the address the hub sees it connect from: with a published port,
+  often the Docker bridge gateway such as `172.17.0.1`; or the proxy container's fixed
+  address on a user-defined network), not a whole range: listing a range trusts every host
+  in it to say who the viewer is. The header is read only from a listed proxy, so a client
+  that reaches the hub directly cannot claim other addresses; an entry with a port is read
+  as its address, and one that is not an address counts the viewer as the proxy itself. Without it, every
   viewer shares the proxy's address (the hub logs a warning when it starts refusing viewers
   from one private address). `DEMO_ALLOWED_ORIGIN` set to the public page's origin stops
   other sites from embedding the stream.
@@ -483,8 +487,10 @@ Ops notes, for whoever puts one on the internet (this repository deploys nothing
 - **Load and cost.** Each viewer gets one snapshot a second: about 88 KB of JSON on average
   (up to 121 KB at the end of the run, the same full snapshot a real hub sends). The hub
   gzips each snapshot once, for every viewer, and the page unzips it: about 17 KB on
-  average and 23 KB at most, so about 60 MB per viewer-hour. A full hub, 200 viewers
-  around the clock, sends about 3.4 MB/s, about 9 TB a month. Filling it takes at least 13
+  average and 23 KB at most. With the training run's update messages (four a second
+  while the run plays), a viewer takes about 21 KB/s, about 75 MB per viewer-hour (measured).
+  A full hub, 200 viewers around the clock, sends about 4 MB/s, about 10 TB a month at
+  most. Filling it takes at least 13
   addresses, given the per-address cap. `SNAPSHOT_INTERVAL_MS` (1000) sends snapshots less
   often, and a lower `DEMO_MAX_CLIENTS` caps the worst case.
   **Memory** stays well under the 256 MB limit at the cap. Measured with Node 24 on macOS
@@ -496,7 +502,7 @@ Ops notes, for whoever puts one on the internet (this repository deploys nothing
   200 viewers took the hub to 238 MB. Gzipping a snapshot takes under 1 ms once a second,
   so CPU stays low too, and bandwidth sets the price. The smallest VPS plans (one vCPU,
   512 MB to 1 GB) are enough, and their included egress decides how many viewer-hours a
-  month the hub serves (1 TB is about 16,000 viewer-hours).
+  month the hub serves (1 TB is about 13,000 viewer-hours).
 - **Updates.** The recording ships in the image, so rebuilding the image (and re-running
   `make demo-hub`) is how a new recording goes live.
 

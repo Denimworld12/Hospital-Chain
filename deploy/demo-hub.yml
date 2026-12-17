@@ -30,8 +30,9 @@ services:
       DEMO_MAX_PER_ADDRESS: ${DEMO_MAX_PER_ADDRESS:-16}
       # new viewers per client address a minute (a page reconnecting in a loop)
       DEMO_MAX_CONNECTS_PER_MINUTE: ${DEMO_MAX_CONNECTS_PER_MINUTE:-30}
-      # the reverse proxies in front (addresses or CIDR ranges, comma-separated, e.g. 172.16.0.0/12): only their
-      # X-Forwarded-For is read, and the per-address limits then count the viewer's own address
+      # the reverse proxies in front (comma-separated addresses or CIDR ranges; list the proxy's exact address, e.g.
+      # 172.17.0.1, since a range trusts every host in it): only their X-Forwarded-For is read, and the per-address
+      # limits then count the viewer's own address
       DEMO_TRUSTED_PROXIES: ${DEMO_TRUSTED_PROXIES:-}
       # set to the public page's origin (https://demo.example.org) so other sites cannot embed the stream
       DEMO_ALLOWED_ORIGIN: ${DEMO_ALLOWED_ORIGIN:-}
