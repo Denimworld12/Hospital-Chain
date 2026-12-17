@@ -1,15 +1,22 @@
-"""Peer cardiovascular dataset benchmark: Framingham Heart Study vs Kaggle cardio_train.
+"""Framingham teaching-extract benchmark, with a separate cardio_train reference table.
 
+    python3 data/prepare_framingham.py                          # fetch the dataset (not committed)
     python experiments/cardio_peer_benchmark.py                 # full benchmark + plots in experiments/out/
-    python experiments/cardio_peer_benchmark.py --quick         # fast smoke run (no grid search / cardio_train)
+    python experiments/cardio_peer_benchmark.py --quick         # fast smoke run (smaller grids and models)
 
-Evaluates 9 classifiers on the Framingham Heart Study dataset
-(`data/cardio/framingham_cardiovascular.csv`), which shares the same core
-physiological and lifestyle parameters as `data/cardio/cardio_train.csv`.
+Evaluates 9 classifiers on the Framingham teaching extract
+(`data/cardio/framingham_cardiovascular.csv`, target `TenYearCHD`: 10-year
+incident coronary heart disease) and, separately, 4 classifiers on
+`data/cardio/cardio_train.csv` (target `cardio`: present cardiovascular
+disease). The two are independent benchmarks on different targets and feature
+sets; no model trained on one dataset is evaluated on the other.
 
-All preprocessing (median imputation and feature scaling) and threshold
-calibration (Youden's J on out-of-fold training predictions) are fit strictly on
-the training split so the held-out test set remains leak-free.
+All preprocessing (median imputation and feature scaling), hyperparameter search
+and threshold selection (Youden's J on out-of-fold training predictions) are fit
+strictly on the training split so the held-out test set remains leak-free. Test
+ROC-AUC is reported with a bootstrap 95% confidence interval. Several models use
+balanced class weights, so their scores rank patients but are not risk
+probabilities.
 """
 
 from __future__ import annotations
@@ -61,6 +68,8 @@ DEFAULT_FRAMINGHAM = ROOT / "data/cardio/framingham_cardiovascular.csv"
 DEFAULT_CARDIO = ROOT / "data/cardio/cardio_train.csv"
 DEFAULT_OUT = ROOT / "experiments/out"
 
+BOOTSTRAP_RESAMPLES = 2000
+
 INDIGO, GOLD, ORANGE, SKY, SAGE = "#234386", "#ffc400", "#ed7328", "#6aa8dc", "#a2d3a6"
 
 
@@ -98,6 +107,36 @@ def evaluate_predictions(y_true: np.ndarray, y_proba: np.ndarray, threshold: flo
         "tn": int(tn),
         "fn": int(fn),
     }
+
+
+def bootstrap_auc_ci(
+    y_true: np.ndarray, y_proba: np.ndarray, n_resamples: int = BOOTSTRAP_RESAMPLES, seed: int = 0,
+) -> tuple[float, float]:
+    """95% percentile bootstrap interval for test ROC-AUC.
+
+    The same seed draws the same resamples for every model, so intervals of
+    different models on one test set are comparable.
+    """
+    rng = np.random.default_rng(seed)
+    n = len(y_true)
+    aucs = []
+    for _ in range(n_resamples):
+        idx = rng.integers(0, n, n)
+        if y_true[idx].min() == y_true[idx].max():
+            continue
+        aucs.append(roc_auc_score(y_true[idx], y_proba[idx]))
+    low, high = np.percentile(aucs, [2.5, 97.5])
+    return round(float(low), 4), round(float(high), 4)
+
+
+def _with_ci(metrics: dict, y_true: np.ndarray, y_proba: np.ndarray, n_resamples: int, seed: int) -> dict:
+    low, high = bootstrap_auc_ci(y_true, y_proba, n_resamples=n_resamples, seed=seed)
+    out = {}
+    for key, value in metrics.items():
+        out[key] = value
+        if key == "roc_auc":
+            out["roc_auc_ci_low"], out["roc_auc_ci_high"] = low, high
+    return out
 
 
 def _build_pipeline(estimator, scale: bool) -> Pipeline:
@@ -141,7 +180,7 @@ def build_candidate_models(neg_pos_ratio: float, seed: int = 42, quick: bool = F
 
 
 def benchmark_cardio_train(csv_path: Path, seed: int = 42, quick: bool = False) -> list[dict]:
-    """Evaluate baseline models on the existing Kaggle cardio_train.csv dataset."""
+    """Evaluate baseline models on the Kaggle cardio_train.csv dataset (a separate benchmark)."""
     cols, y = load_cardio_csv(csv_path)
     keep = clean_mask(cols)
     cols = {k: v[keep] for k, v in cols.items()}
@@ -173,7 +212,8 @@ def benchmark_cardio_train(csv_path: Path, seed: int = 42, quick: bool = False) 
     for name, pipe in candidates:
         pipe.fit(X_train, y_train)
         proba = pipe.predict_proba(X_test)[:, 1]
-        metrics = evaluate_predictions(y_test, proba, threshold=0.50)
+        metrics = _with_ci(evaluate_predictions(y_test, proba, threshold=0.50), y_test, proba,
+                           n_resamples=200 if quick else BOOTSTRAP_RESAMPLES, seed=seed)
         rows.append({"dataset": "cardio_train.csv", "model": name, **metrics})
     rows.sort(key=lambda r: r["roc_auc"], reverse=True)
     return rows
@@ -183,7 +223,7 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
     if not rows:
         return
     with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+        writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -196,7 +236,7 @@ def _plot_results(
     best_proba: np.ndarray,
     youden_threshold: float,
     default_metrics: dict,
-    calibrated_metrics: dict,
+    youden_metrics: dict,
     feature_names: list[str],
     feature_scores: np.ndarray,
     is_linear: bool,
@@ -213,7 +253,7 @@ def _plot_results(
     ax.set_ylim(0.0, 1.03)
     ax.set_xlabel("False Positive Rate (1 - Specificity)")
     ax.set_ylabel("True Positive Rate (Sensitivity / Recall)")
-    ax.set_title("ROC Curves - Framingham Cardiovascular Benchmark")
+    ax.set_title("ROC Curves - Framingham Teaching Extract (TenYearCHD)")
     ax.grid(alpha=0.3)
     ax.legend(loc="lower right", fontsize=9)
     fig.tight_layout()
@@ -224,10 +264,10 @@ def _plot_results(
     panels = [
         (axes[0], default_metrics, f"Default Threshold (0.50)\nAcc: {default_metrics['accuracy']:.3f} | "
                                    f"Rec: {default_metrics['recall']:.3f} | Spec: {default_metrics['specificity']:.3f}"),
-        (axes[1], calibrated_metrics, f"CV Youden Threshold ({youden_threshold:.3f})\n"
-                                      f"Bal Acc: {calibrated_metrics['balanced_accuracy']:.3f} | "
-                                      f"Rec: {calibrated_metrics['recall']:.3f} | "
-                                      f"Spec: {calibrated_metrics['specificity']:.3f}"),
+        (axes[1], youden_metrics, f"Youden Threshold ({youden_threshold:.3f}, out-of-fold on train)\n"
+                                  f"Bal Acc: {youden_metrics['balanced_accuracy']:.3f} | "
+                                  f"Rec: {youden_metrics['recall']:.3f} | "
+                                  f"Spec: {youden_metrics['specificity']:.3f}"),
     ]
     for ax, m, title in panels:
         cm = np.array([[m["tn"], m["fp"]], [m["fn"], m["tp"]]])
@@ -261,6 +301,12 @@ def _plot_results(
     plt.close(fig)
 
 
+def _display_path(path: Path) -> str:
+    """Repo-relative POSIX path when inside the repo, so outputs read the same on every OS."""
+    resolved = Path(path).resolve()
+    return resolved.relative_to(ROOT).as_posix() if resolved.is_relative_to(ROOT) else resolved.as_posix()
+
+
 def run_benchmark(
     framingham_csv: Path = DEFAULT_FRAMINGHAM,
     cardio_csv: Path = DEFAULT_CARDIO,
@@ -269,8 +315,9 @@ def run_benchmark(
     quick: bool = False,
     skip_cardio_train: bool = False,
 ) -> dict:
-    """Run the 9-model benchmark, hyperparameter search, CV threshold calibration, and plots."""
+    """Run the 9-model benchmark, hyperparameter search, Youden threshold selection, and plots."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    n_boot = 200 if quick else BOOTSTRAP_RESAMPLES
     X, y, feature_names = load_framingham(framingham_csv)
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.20, random_state=seed, stratify=y)
     neg_pos_ratio = float((len(y_train) - y_train.sum()) / y_train.sum())
@@ -281,7 +328,8 @@ def run_benchmark(
         pipe.fit(X_train, y_train)
         proba = pipe.predict_proba(X_test)[:, 1]
         test_probas[name] = proba
-        model_rows.append({"model": name, **evaluate_predictions(y_test, proba, threshold=0.50)})
+        metrics = evaluate_predictions(y_test, proba, threshold=0.50)
+        model_rows.append({"model": name, **_with_ci(metrics, y_test, proba, n_resamples=n_boot, seed=seed)})
     model_rows.sort(key=lambda r: r["roc_auc"], reverse=True)
     _write_csv(out_dir / "cardio_peer_metrics.csv", model_rows)
 
@@ -329,8 +377,9 @@ def run_benchmark(
     fpr_oof, tpr_oof, thresh_oof = roc_curve(y_train, oof_proba)
     youden_threshold = float(thresh_oof[int(np.argmax(tpr_oof - fpr_oof))])
 
-    default_metrics = evaluate_predictions(y_test, best_proba, threshold=0.50)
-    calibrated_metrics = evaluate_predictions(y_test, best_proba, threshold=youden_threshold)
+    default_metrics = _with_ci(evaluate_predictions(y_test, best_proba, threshold=0.50), y_test, best_proba,
+                               n_resamples=n_boot, seed=seed)
+    youden_metrics = evaluate_predictions(y_test, best_proba, threshold=youden_threshold)
 
     cardio_rows = []
     if not skip_cardio_train and cardio_csv.exists():
@@ -339,9 +388,10 @@ def run_benchmark(
 
     summary = {
         "dataset": {
-            "name": "Framingham Heart Study",
-            "path": str(framingham_csv.relative_to(ROOT)) if framingham_csv.is_relative_to(ROOT) else str(framingham_csv),
+            "name": "Framingham teaching extract (likely from the NHLBI BioLINCC teaching dataset)",
+            "path": _display_path(framingham_csv),
             "source_url": "https://raw.githubusercontent.com/sta210-sp20/datasets/master/framingham.csv",
+            "target": "TenYearCHD (10-year incident coronary heart disease)",
             "n_total": int(len(y)),
             "n_train": int(len(y_train)),
             "n_test": int(len(y_test)),
@@ -350,15 +400,18 @@ def run_benchmark(
         "models": model_rows,
         "best_model": {
             "name": best_name,
+            "selected_from": ["Tuned Logistic Regression", "Tuned XGBoost"],
+            "selected_by": f"{cv.get_n_splits()}-fold stratified CV ROC-AUC on the training split",
             "cv_roc_auc": round(best_cv_auc, 4),
             "best_params": {k.removeprefix("clf__"): v for k, v in best_params.items()},
             "default_threshold_0_50": default_metrics,
-            "cv_youden_threshold": round(youden_threshold, 4),
-            "calibrated_metrics": calibrated_metrics,
+            "youden_threshold": round(youden_threshold, 4),
+            "youden_threshold_metrics": youden_metrics,
         },
         "cardio_train_comparison": cardio_rows,
     }
-    (out_dir / "cardio_peer_benchmark.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (out_dir / "cardio_peer_benchmark.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8",
+                                                        newline="\n")
 
     roc_entries = [
         ("Tuned Logistic Regression", lr_proba),
@@ -369,13 +422,13 @@ def run_benchmark(
     ]
     _plot_results(
         out_dir, y_test, roc_entries, best_name, best_proba, youden_threshold,
-        default_metrics, calibrated_metrics, feature_names, feature_scores, is_linear,
+        default_metrics, youden_metrics, feature_names, feature_scores, is_linear,
     )
     return summary
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Benchmark 9 ML models on the Framingham peer cardiovascular dataset.")
+    ap = argparse.ArgumentParser(description="Benchmark 9 ML models on the Framingham teaching extract (TenYearCHD).")
     ap.add_argument("--framingham", type=Path, default=DEFAULT_FRAMINGHAM)
     ap.add_argument("--cardio", type=Path, default=DEFAULT_CARDIO)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -384,6 +437,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-cardio-train", action="store_true", help="Skip the cardio_train.csv comparison")
     args = ap.parse_args(argv)
 
+    if not args.framingham.is_file():
+        print(f"{args.framingham} not found; fetch it with: python3 data/prepare_framingham.py", file=sys.stderr)
+        return 2
     summary = run_benchmark(
         framingham_csv=args.framingham,
         cardio_csv=args.cardio,
@@ -395,7 +451,8 @@ def main(argv: list[str] | None = None) -> int:
     best = summary["best_model"]
     print(f"Best model: {best['name']} (CV ROC-AUC={best['cv_roc_auc']:.4f}, "
           f"Test ROC-AUC={best['default_threshold_0_50']['roc_auc']:.4f}, "
-          f"Calibrated Recall={best['calibrated_metrics']['recall']:.4f} at tau={best['cv_youden_threshold']:.4f})")
+          f"Youden-threshold Recall={best['youden_threshold_metrics']['recall']:.4f} "
+          f"at tau={best['youden_threshold']:.4f})")
     return 0
 
 
