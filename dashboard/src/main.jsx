@@ -10,9 +10,9 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@design/tokens.css";
 import "./styles.css";
 import App from "./App.jsx";
-import Landing from "./pages/Landing.jsx";
 import Login from "./pages/Login.jsx";
 import { useAuth } from "./auth.js";
+import { PUBLIC_VIEWS } from "./publicViews.js";
 import { Redirect, navigate, useLocation } from "./router.js";
 import { resolve, safeNext, signInFor } from "./routes.js";
 
@@ -41,7 +41,8 @@ function Router() {
   const { pathname, search, hash } = useLocation();
   const route = resolve(pathname, hash);
   if (route.redirect) return <Redirect to={route.redirect} />;
-  if (route.kind === "landing") return <Landing />;
+  const View = PUBLIC_VIEWS[route.kind];
+  if (View) return <View />;
   return <Private page={route.kind} path={route.path} search={search} />;
 }
 

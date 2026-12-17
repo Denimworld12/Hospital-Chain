@@ -1,10 +1,11 @@
-# Build context: repository root (the UI imports ../assets and ../design).
+# Build context: repository root (the UI imports ../assets, ../design and ../docs/figures).
 FROM node:22-alpine AS build
 WORKDIR /repo/dashboard
 COPY dashboard/package.json dashboard/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY assets /repo/assets
 COPY design /repo/design
+COPY docs/figures /repo/docs/figures
 COPY dashboard /repo/dashboard
 RUN npm run build
 

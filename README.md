@@ -72,7 +72,9 @@ Leeds General, which joined with a one-time join code. The run reached consensus
     prints an address like `100.x.y.z`.
 
 **2. Join a network** (a hospital's laptop). There is nothing to download or unzip: the
-command fetches everything it needs.
+command fetches everything it needs. The same steps are on the dashboard's public
+**Join as a hospital** page (`/join`, e.g. <http://localhost:8080/join>;
+[screenshot](docs/screenshots/join.png)), for the organiser to show or send to a hospital.
 
 1. Ask the organiser for a **join code** and the **command** shown under it on their
    dashboard. Their hub address is already filled in.
@@ -378,13 +380,27 @@ Open <http://localhost:8080> in a browser. It opens on MedChain's public landing
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens under `/app` (`/app/training`, `/app/nodes`, `/app/join-codes` and so on: each page
 has its own address, so a reload or a bookmark comes back to it, and a bookmark from before
-`/app` is sent on to its page). The landing and sign-in pages are only the UI's static
+`/app` is sent on to its page). The public pages (landing, sign-in and the two guides below) are only the UI's static
 files: they show no live data. Everything with data needs the admin's session: every
 `/api` route and the live snapshot WebSocket refuse a browser without one, on any page
 (`dashboard/server/auth.js`), and a signed-out visit to an `/app` page goes to the
 sign-in page first and back to that page after.
 
 ![The public landing page at the hub's address: MedChain, collaborative training network, and SIGN IN](docs/screenshots/landing.png)
+
+Two more public pages explain MedChain to anyone, with no account: **How it works**
+(`/how-it-works`: the four steps, the [architecture and round-flow figures](#how-it-fits-together),
+who decides membership, and what the organiser can and can't do) and **Join as a hospital**
+(`/join`: a hospital's four steps to join). Both list everything that leaves a hospital's
+computer (updates, telemetry, the signed proof of origin, and the model's weights and scores
+when the dashboard asks), with the [privacy limits](#honest-accounting) below and the fact that
+in this release the hub hands each hospital its slice of the public UCI data. They are static
+too, and have no form: the join code is typed only into the installer on the hospital's own
+computer, never into a web page.
+
+![The public How it works page: train together, share updates not rows, in four steps](docs/screenshots/how-it-works.png)
+
+![The public Join as a hospital page: get invited, install Docker and Tailscale, run the installer, you're in; then what leaves your computer and what stays](docs/screenshots/join.png)
 
 The dashboard has one admin account (user `admin`), created on first run from
 `MEDCHAIN_ADMIN_PASSWORD` (at least 10 characters): set it before `make up`, or in
@@ -538,7 +554,7 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
 ## How it fits together
 
 <p align="center">
-  <img src="docs/figures/system-architecture.svg" alt="MedChain at a glance: an organiser hub (dashboard, observer and database, directory, certificate authority) holds no patient data; hospitals in a chain train on their own data and send only signed 12-byte Q-GADMM updates (b, R, q) to their neighbours over Tailscale; a new hospital joins with a join code" width="760">
+  <img src="docs/figures/system-architecture.svg" alt="MedChain at a glance: an organiser hub (dashboard, observer and database, directory, certificate authority) that trains nothing; hospitals in a chain train on their own data and send only signed 12-byte Q-GADMM updates (b, R, q) to their neighbours over Tailscale; a new hospital joins with a join code" width="760">
 </p>
 
 <p align="center">

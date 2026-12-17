@@ -254,5 +254,5 @@
 <text x="708.0" y="1084.0" font-family="Helvetica, Arial, sans-serif" font-size="16" fill="#1d2733" font-weight="bold">largest edge gap</text>
 <rect x="181.0" y="1302" width="54" height="30" rx="6" fill="#fbf3f2" stroke="#b23a30" stroke-width="2.2" stroke-dasharray="8 5"/>
 <use href="#i-lock" x="249.0" y="1302.0" width="30" height="30" style="color:#b23a30"/>
-<text x="289.0" y="1325.5" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#b23a30" font-weight="bold">Patient data and θ stay home; only (b, R, q) moves between neighbours</text>
+<text x="289.0" y="1325.5" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#b23a30" font-weight="bold">In a round only (b, R, q) moves between neighbours: no patient data, no θ</text>
 </svg>

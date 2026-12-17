@@ -237,7 +237,7 @@ def test_dashboard_renders():
     assert '<div id="root">' in html
     # path routing: the public pages and every dashboard page under /app load the same UI, no session needed
     # (it is the UI's data, /api and /ws, that needs one: test_the_dashboard_needs_the_admins_login)
-    for page in ["/signin", "/app", "/app/nodes", "/app/join-codes"]:
+    for page in ["/how-it-works", "/join", "/signin", "/app", "/app/nodes", "/app/join-codes"]:
         assert get(f"{DASHBOARD}{page}").text == html, page
     for asset in [p.split('"')[0] for p in html.split('src="')[1:]] + [p.split('"')[0] for p in html.split('href="')[1:]]:
         if asset.startswith("/assets/"):

@@ -1,0 +1,182 @@
+// node --test: the public pages (/, /how-it-works, /join) are static. They are rendered for real through Vite's SSR
+// loader (the project's own JSX transform and aliases), with the network APIs trapped, because a public page must
+// never reach the hub's data or take a join code: no session, no API call, no WebSocket, no form. The join code
+// goes only into the installer on the hospital's computer.
+//
+// A server render never runs effects, and an effect is where a React page would normally fetch. So for these
+// renders the app's "react" import is swapped for one whose useEffect, useLayoutEffect and useInsertionEffect run
+// their callback at once: a page that fetches or opens a socket in an effect calls the trap and fails.
+
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+
+// Vite's SSR loader hands a bare "react" straight to Node (no plugin resolves it), so the swap rewrites the import
+// itself in the app's own modules; the swapped module's own "react" import is the real one.
+const RUN_EFFECTS = "virtual:react-run-effects";
+// a page that fetches in an effect, the normal React way: proof that the swap really runs effects
+const LEAKY = "/src/__test-leaky-page.jsx";
+const runEffects = {
+  name: "test-run-effects",
+  enforce: "pre",
+  resolveId(id) {
+    if (id === LEAKY || id === RUN_EFFECTS) return id;
+    return null;
+  },
+  load(id) {
+    if (id === LEAKY) {
+      return 'import { createElement, useEffect } from "react";\n'
+        + 'export default function Leaky() { useEffect(() => { fetch("/api/snapshot"); }, []); '
+        + 'return createElement("p", null, "hi"); }';
+    }
+    if (id !== RUN_EFFECTS) return null;
+    return [
+      'import * as React from "react";',
+      'export * from "react";',
+      "export default React;",
+      "const run = (effect) => { effect(); };",
+      "export const useEffect = run;",
+      "export const useLayoutEffect = run;",
+      "export const useInsertionEffect = run;",
+    ].join("\n");
+  },
+  transform(code, id) {
+    if (id === RUN_EFFECTS || !(id === LEAKY || id.includes("/dashboard/src/"))) return null;
+    return code.replace(/(from\s*|import\s*)(["'])react\2/g, `$1$2${RUN_EFFECTS}$2`);
+  },
+};
+
+const NETWORK = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest"];
+
+let server;
+let resolve;
+let GUIDE_PAGES;
+let PUBLIC_VIEWS;
+let pages;
+
+before(async () => {
+  server = await createServer({
+    configFile: new URL("../vite.config.js", import.meta.url).pathname,
+    server: { middlewareMode: true },
+    appType: "custom",
+    logLevel: "silent",
+    plugins: [runEffects],
+  });
+  ({ resolve, GUIDE_PAGES } = await server.ssrLoadModule("/src/routes.js"));
+  ({ PUBLIC_VIEWS } = await server.ssrLoadModule("/src/publicViews.js"));
+  pages = Object.fromEntries(await Promise.all(
+    [["howItWorks", "/src/pages/HowItWorks.jsx"], ["join", "/src/pages/JoinGuide.jsx"]].map(
+      async ([key, mod]) => [key, (await server.ssrLoadModule(mod)).default],
+    ),
+  ));
+});
+
+after(() => server?.close());
+
+// Renders a component with every network API trapped; returns the markup and the APIs it reached for.
+function render(Component) {
+  const calls = [];
+  const saved = Object.fromEntries(NETWORK.map((k) => [k, globalThis[k]]));
+  for (const k of NETWORK) {
+    globalThis[k] = function trapped() {
+      calls.push(k);
+      throw new Error(`${k} called by a public page`);
+    };
+  }
+  try {
+    return { html: renderToStaticMarkup(createElement(Component)), calls };
+  } catch (err) {
+    return { html: "", calls, err };
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+}
+
+const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+
+test("the trap works: a page that fetches in an effect is caught", async () => {
+  const Leaky = (await server.ssrLoadModule(LEAKY)).default;
+  assert.deepEqual(render(Leaky).calls, ["fetch"]);
+});
+
+test("every public path renders its public page through the route table, never the sign-in gate", () => {
+  for (const [path, testId] of [["/", "landing"], ["/how-it-works", "how-it-works"], ["/join", "join-guide"]]) {
+    const { kind } = resolve(path);
+    const View = PUBLIC_VIEWS[kind];
+    assert.ok(View, `${path} (${kind}) has a public view`);
+    const { html, calls, err } = render(View);
+    assert.ifError(err);
+    assert.deepEqual(calls, [], path);
+    assert.match(html, new RegExp(`data-testid="${testId}"`), path);
+  }
+  for (const g of GUIDE_PAGES) assert.ok(PUBLIC_VIEWS[g.kind], g.path);
+  assert.equal(PUBLIC_VIEWS["how-it-works"], pages.howItWorks);
+  assert.equal(PUBLIC_VIEWS.join, pages.join);
+  for (const kind of ["signin", "app"]) assert.equal(PUBLIC_VIEWS[kind], undefined, kind);
+});
+
+test("a public guide page makes no network call, even from its effects", () => {
+  for (const [name, Page] of Object.entries(pages)) {
+    const { html, calls, err } = render(Page);
+    assert.ifError(err);
+    assert.deepEqual(calls, [], name);
+    assert.ok(html.length > 500, `${name} rendered`);
+  }
+});
+
+test("a public guide page has no form, input, textarea or select, so it can never take a join code", () => {
+  for (const [name, Page] of Object.entries(pages)) {
+    assert.doesNotMatch(render(Page).html, /<(form|input|textarea|select)[\s>]/i, name);
+  }
+});
+
+test("each guide page has one h1, its title", () => {
+  for (const [name, Page] of Object.entries(pages)) {
+    assert.equal([...render(Page).html.matchAll(/<h1[\s>]/g)].length, 1, name);
+  }
+});
+
+test("the join guide says the code goes only into the installer, never into a web page", () => {
+  const t = text(render(pages.join).html);
+  assert.match(t, /only into the installer on your own computer/);
+  assert.match(t, /never asks for it/);
+});
+
+test("the join guide lists the four steps in order", () => {
+  const titles = [...render(pages.join).html.matchAll(/guide__step-title">([^<]+)</g)].map((m) => text(m[1]));
+  assert.deepEqual(titles.slice(0, 4), ["Get invited", "Install Docker and Tailscale", "Run the installer", "You're in"]);
+});
+
+test("both pages say what really leaves a hospital, and the limits of the privacy claim", () => {
+  for (const [name, Page] of Object.entries(pages)) {
+    const t = text(render(Page).html);
+    // the model itself, and the proof's details, leave too (node/main.py GET /model, node/proof.py)
+    assert.match(t, /trained model's weights/, name);
+    assert.match(t, /Tailscale name, round-trip times/, name);
+    // the README's privacy limits, and the research release's data source (the hub hands out the slices)
+    assert.match(t, /no differential privacy and no secure aggregation/, name);
+    assert.match(t, /not as a formal privacy guarantee/, name);
+    assert.match(t, /slice of the public UCI heart-disease data/, name);
+    // claims stronger than the code supports
+    for (const over of [/patient rows never leave/i, /can't do See patient data/i, /holds no patient data/i,
+      /your patients stay/i, /Forge a hospital's update/i, /key only that hospital holds/i]) {
+      assert.doesNotMatch(t, over, `${name}: ${over}`);
+    }
+  }
+});
+
+test("How it works is honest about the organiser's single signing key", () => {
+  const t = text(render(pages.howItWorks).html);
+  assert.match(t, /tamper-evident log \(not a blockchain\)/);
+  assert.match(t, /one directory key, the organiser's, signs that log alone/);
+  assert.match(t, /What the organiser can do/);
+});
+
+test("How it works shows both figures", () => {
+  const imgs = [...render(pages.howItWorks).html.matchAll(/<img[^>]*src="([^"]+)"/g)].map((m) => m[1]);
+  for (const f of ["system-architecture.svg", "qgadmm-round-flow.svg"]) {
+    assert.ok(imgs.some((s) => s.includes(f)), f);
+  }
+});
