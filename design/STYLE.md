@@ -70,6 +70,28 @@ heading-lg 56/1.14/1.74px, display 88/0.82/0px.
 - **Status dot**: mint-sage alive, burnt-orange down.
 - **Audit journal table**: 1px hairline black borders, cream rows, IBM Plex Mono.
 
+## App subset (signed-in consoles)
+
+The editorial style above is for the public site. Inside the app, which someone
+watches for a long run, it is quieter: the same lanes and type, fewer voices.
+The tokens are the "App subset" block of `design/tokens.css`; the primitives that
+read them are in `dashboard/src/ui/` (gallery: `dashboard/gallery.html`, dev only).
+
+- **Lines**: 1px ink at 12% (`--mc-line`), not solid black. The edge of a
+  control (inputs, quiet buttons, choices) is 45% (`--mc-line-control`), so it
+  keeps 3:1 contrast against white and cream.
+- **Colour**: indigo, cream, white cards. Tints of the existing lanes carry
+  meaning: sage = fine, orange = needs attention, gold = waiting, indigo =
+  running. No blobs or illustrations.
+- **Status**: always a dot plus words, never colour alone ("Offline since 09:12").
+- **Buttons**: pill, compact 10/20px padding. Primary indigo fill; secondary
+  orange outline; danger orange-ink outline on an orange tint (still never an
+  orange fill); quiet grey outline; text actions. Disabled buttons stay
+  focusable and name their reason beside them.
+- **Display type**: Bebas Neue for the page title only.
+- **Phone** (640px and below): dialogs become bottom sheets with full-width
+  buttons, the main one on top.
+
 ## Imagery
 
 All imagery is SVG in `assets/svg/`, produced by `assets/generate_svgs.py`; no
