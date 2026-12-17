@@ -2,7 +2,7 @@ name: Node image
 
 # The multi-arch node image deploy/node.yml and deploy/hub.yml run:
 #   ghcr.io/denimworld12/medchain-node:<tag>   linux/amd64 + linux/arm64, IMAGE_VERSION=<tag> baked in
-# Published when a release tag is pushed (git tag v1.0.0 && git push origin v1.0.0) or run by hand
+# Published when a release tag is pushed (git tag v1.2.0 && git push origin v1.2.0) or run by hand
 # (Actions > Node image > Run workflow, with the tag). Pull requests that touch the image only build
 # it, on both architectures, without publishing.
 #
@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "the tag to publish, e.g. v1.0.0"
+        description: "the tag to publish, e.g. v1.2.0"
         required: true
-        default: v1.0.0
+        default: v1.2.0
   pull_request:
     paths:
       - node/Dockerfile

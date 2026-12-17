@@ -12,7 +12,7 @@ You do not need to know Docker or programming. There are three ways in:
   then paste one command and answer two questions. This works with every release.
 - **The same with no Docker (native).** MedChain comes as one download for your system
   that brings everything it needs. Only for releases that carry the native downloads
-  (`v1.1.0` does not): your organiser tells you which command to use.
+  (`v1.1.0` and `v1.2.0` do not): your organiser tells you which command to use.
 - **A kit** (a zip from the organiser) and three commands, further down. It still works.
 
 **What you need:** a laptop with at least 8 GB of memory, about 5 GB of free disk space
@@ -25,7 +25,7 @@ or newer (Apple Silicon) or 13 or newer (Intel), or Linux with glibc 2.28 or new
 1. Install **Tailscale** and join the organiser's tailnet: the Tailscale half of step 1
    of the kit way below. You do not need Docker for this way.
 2. The organiser gives you a **join code** and the command for your system, with their
-   hub's address and their release (`<release>` below, e.g. `v1.2.0`) already in it. Their
+   hub's address and their release (`<release>` below) already in it. Their
    dashboard shows it under the code.
 3. **Mac:** open **Terminal** and paste:
 
@@ -73,7 +73,7 @@ If you download the program in a browser and open it by hand, see the README's
 [Install a hospital natively](../README.md#install-a-hospital-natively-no-docker) for what
 macOS and Windows show and how to allow it.
 
-The organiser's release must include the native downloads (`v1.1.0` does not). If the
+The organiser's release must include the native downloads (`v1.1.0` and `v1.2.0` do not). If the
 command says it could not download the MedChain program, use the Docker way below.
 
 ## One command with a join code, with Docker (works with every release)
@@ -88,13 +88,13 @@ command says it could not download the MedChain program, use the Docker way belo
 3. **Windows:** open **PowerShell** (Start menu, type "PowerShell") and paste:
 
    ```powershell
-   $env:MEDCHAIN_HUB = "100.101.1.99"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.ps1 | iex
+   $env:MEDCHAIN_HUB = "100.101.1.99"; irm https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.ps1 | iex
    ```
 
    **Mac or Linux:** open **Terminal** and paste:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.1.0/deploy/install/install.sh | MEDCHAIN_HUB=100.101.1.99 bash
+   curl -fsSL https://raw.githubusercontent.com/Denimworld12/Hospital-Chain/v1.2.0/deploy/install/install.sh | MEDCHAIN_HUB=100.101.1.99 bash
    ```
 
    (Use the hub address the organiser gave you instead of `100.101.1.99`.)
@@ -364,14 +364,14 @@ address, `HUB_ADDRESS` in `hub.env`, in it). Each code works once and expires (4
 hours by default, enough for the friend's first download; five wrong tries revoke
 it); **Revoke** cancels one. No hospital receives a network-wide secret: the others
 know it by its pinned key, and only your dashboard, with each node's own control token, can start or stop runs (an adjacent hospital can still pass one on with its own certificate; a known limit until k-of-n run control). Watch **NODES** for each laptop's
-signed facts. The install scripts need the `v1.1.0` image and tag published (below);
+signed facts. The install scripts need the `v1.2.0` image and tag published (below);
 to try a test tag first, set `INSTALLER_VERSION` in `hub.env`.
 
 **A hub made before join codes** (its kit has no `pki/ca.key` and its directory config
 no `enrollment:` block) answers "This hub cannot take join codes" on the Join codes
 page. Upgrade it once: re-run `provision.py` with the same `--peers`, `--directory` and
 `--pki` as before plus `--hospital directory --force` (every key is kept, so no hospital
-needs a new kit), set `IMAGE_VERSION=v1.1.0` in the new `kits/directory/hub.env`, add
+needs a new kit), set `IMAGE_VERSION=v1.2.0` in the new `kits/directory/hub.env`, add
 `MEDCHAIN_ADMIN_PASSWORD`, and run `make hub` again.
 
 **After upgrading the hub, restart every hospital** (`up -d` again, or reboot the laptop).
@@ -419,7 +419,7 @@ Docker on your own laptop. Docker is all you need: no Python, no `make`.
    Linux add `--user "$(id -u):$(id -g)"` after `--rm` so the kits belong to you):
 
    ```sh
-   docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.1.0 python scripts/provision.py --zip --peers hospital-d=sam-laptop.tail1234.ts.net:8004 --directory sam-laptop.tail1234.ts.net:8100
+   docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.2.0 python scripts/provision.py --zip --peers hospital-d=sam-laptop.tail1234.ts.net:8004 --directory sam-laptop.tail1234.ts.net:8100
    ```
 
    This writes `kits/hospital-a.zip` and so on, plus `kits/directory/`, your hub kit
@@ -460,7 +460,7 @@ the kit's `pki/`, `data/` and `config/` folders in place of the container's.
 
 **The image** is `ghcr.io/denimworld12/medchain-node:<IMAGE_VERSION>`. It is built for
 both Intel/AMD and ARM (Apple silicon) laptops by `.github/workflows/image.yml` when
-a `v*` tag is pushed (`git tag v1.1.0 && git push origin v1.1.0`), or from
+a `v*` tag is pushed (`git tag v1.2.0 && git push origin v1.2.0`), or from
 Actions > Node image > Run workflow. Friends can only download it without a login if
 the package is public. To make it public: GitHub > your profile > Packages >
 `medchain-node` > Package settings > Change visibility.

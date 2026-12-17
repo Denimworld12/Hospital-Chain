@@ -32,7 +32,7 @@ enroll with join codes from the dashboard.
 Only Docker installed (no Python)? Run it inside the published node image, from the
 repository (or its source zip) folder; the kits land in ./kits as usual:
 
-    docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.1.0 \\
+    docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.2.0 \\
         python scripts/provision.py --zip --peers ... --directory ...
 
 Every link is HTTPS: each address goes into that hospital's
@@ -71,7 +71,7 @@ from node.settings import NodeSettings, apply_env  # noqa: E402
 
 NODE_COMPOSE = ROOT / "deploy" / "node.yml"
 UP = "docker compose --project-directory . -f deploy/node.yml"
-IMAGE_VERSION = "v1.1.0"  # the published node image's tag (.github/workflows/image.yml)
+IMAGE_VERSION = "v1.2.0"  # the published node image's tag (.github/workflows/image.yml)
 DIRECTORY = "directory"
 OBSERVER = "observer"
 OBSERVER_PORT = 8200
