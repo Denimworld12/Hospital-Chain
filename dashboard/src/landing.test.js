@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { ACTIONS, LARGE_MODEL_RATIO, PAYLOAD_RATIO } from "./landing.js";
+import { ACTIONS, LARGE_MODEL_RATIO, PAYLOAD_RATIO, PUBLIC_DEMO_URL } from "./landing.js";
 import { DEMO, HOW_IT_WORKS, JOIN, SIGN_IN, resolve } from "./routes.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -22,21 +22,25 @@ const count = (re) => [...html.matchAll(re)].length;
 test.after(() => vite.close());
 const summary = JSON.parse(readFileSync(new URL("../../experiments/out/summary.json", import.meta.url), "utf8"));
 
-test("every link on the landing page opens a real page of the site", () => {
+test("every link on the landing page opens a real page of the site, or the hosted public demo", () => {
   assert.ok(hrefs.length >= 8, String(hrefs.length));
-  for (const h of hrefs) {
+  for (const h of hrefs.filter((x) => x !== PUBLIC_DEMO_URL)) {
     assert.match(h, /^\/[a-z-]*$/, `${h} stays on the site`);
     const route = resolve(h);
     assert.ok(route.kind && !route.redirect, `${h} resolves to a page, not a redirect`);
   }
-  for (const to of [JOIN, HOW_IT_WORKS, DEMO, SIGN_IN]) assert.ok(hrefs.includes(to), to);
+  for (const to of [JOIN, HOW_IT_WORKS, SIGN_IN, PUBLIC_DEMO_URL]) assert.ok(hrefs.includes(to), to);
 });
 
 test("the four ways in: join as a hospital (first), how it works, the demo, sign in", () => {
   assert.deepEqual(ACTIONS.map((a) => a.label), ["Join as a hospital", "How it works", "View the demo", "Sign in"]);
   assert.match(html, /<a [^>]*class="pill pill--primary"[^>]*href="\/join"[^>]*>Join as a hospital<\/a>/);
-  // the demo is a link now, in the hero and on its card, to the read-only demo's page
-  assert.ok(count(/<a [^>]*href="\/demo"[^>]*>View the demo<\/a>/g) >= 2, "hero and card both link to the demo");
+  // the demo is the hosted public demo hub, in the hero and on its card: a hub that runs a real network has no
+  // demo of its own, so its own /demo would be a dead end (#67)
+  assert.equal(PUBLIC_DEMO_URL, "https://medchain-demo-hub.onrender.com/demo");
+  const demoLinks = [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>View the demo<\/a>/g)].map((m) => m[1]);
+  assert.ok(demoLinks.length >= 2, "hero and card both link to the demo");
+  assert.ok(demoLinks.every((h) => h === PUBLIC_DEMO_URL), demoLinks.join(" "));
   assert.deepEqual(resolve(DEMO), { kind: "demo", path: DEMO });
   assert.doesNotMatch(text, /coming soon|not built yet/i);
 });

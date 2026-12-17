@@ -5,18 +5,22 @@
 // The landing page shows no live data and takes nothing from the visitor: no form, no join code (a
 // hospital types its code only into the installer on its own computer), no server call, no live stream.
 
-import { DEMO, HOW_IT_WORKS, JOIN, SIGN_IN } from "./routes.js";
+import { HOW_IT_WORKS, JOIN, SIGN_IN } from "./routes.js";
+
+// MedChain's hosted public demo hub (server/demo-hub.js on Render, docs/DEMO_HUB_HOSTING.md): a recorded run on a
+// loop. Every hub's landing page sends "View the demo" there, since a hub that runs a real network has no demo of
+// its own (its /demo page says so and links here too).
+export const PUBLIC_DEMO_URL = "https://medchain-demo-hub.onrender.com/demo";
 
 // The public pages the landing page sends people to (routes.js): How it works and the hospital guide are
-// public pages of their own, like this one. The demo (/demo) runs on a demo hub (server/demo-hub.js): there it
-// plays a recorded run; on a hub that runs a real network the demo page says so. An action with no address
-// (to: null) would show as plain text, never a link that goes nowhere.
+// public pages of their own, like this one; the demo is the hosted demo hub (PUBLIC_DEMO_URL). An action with no
+// address (to: null) would show as plain text, never a link that goes nowhere.
 
 // The four ways in, in the order the hero shows them (sign in also sits top right).
 export const ACTIONS = [
   { id: "join", label: "Join as a hospital", to: JOIN, variant: "primary" },
   { id: "how", label: "How it works", to: HOW_IT_WORKS, variant: "secondary" },
-  { id: "demo", label: "View the demo", to: DEMO, variant: "secondary" },
+  { id: "demo", label: "View the demo", to: PUBLIC_DEMO_URL, variant: "secondary" },
   { id: "signin", label: "Sign in", to: SIGN_IN, variant: "link" },
 ];
 

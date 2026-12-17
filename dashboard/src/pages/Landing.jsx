@@ -10,11 +10,15 @@ import "./Landing.css";
 
 const pillClass = { primary: "pill pill--primary", secondary: "pill pill--secondary", link: "landing__link" };
 
-// A way in. One whose page is not built yet (no address) is a plain label, never a link that goes nowhere.
+// A way in. One whose page is not built yet (no address) is a plain label, never a link that goes nowhere; one on
+// another site (the hosted demo) is a plain link.
 function ActionLink({ id, className }) {
   const a = action(id);
   if (!a.to) {
     return <span className="tag landing__soon" data-action={a.id}>{a.label}</span>;
+  }
+  if (/^https:\/\//.test(a.to)) {
+    return <a className={className || pillClass[a.variant]} href={a.to} data-action={a.id}>{a.label}</a>;
   }
   return (
     <Link className={className || pillClass[a.variant]} to={a.to} data-action={a.id}>

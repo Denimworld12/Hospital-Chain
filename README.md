@@ -15,6 +15,10 @@ central server ever sees the data or runs the training. Hospitals can join or
 leave while training keeps going, and a live dashboard shows every update as it
 crosses the network.
 
+**Watch it run:** <https://medchain-demo-hub.onrender.com/demo>, the hosted public
+demo hub: a recorded training run on public data, played on a loop in the real
+dashboard. Nothing in it is live.
+
 <p align="center">
   <img src="docs/screenshots/join-code-topology.png" alt="MedChain dashboard, network topology page: four hospitals in a chain, all alive, the fourth (Leeds General) enrolled with a join code" width="860">
 </p>
