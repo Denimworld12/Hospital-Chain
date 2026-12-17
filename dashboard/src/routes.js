@@ -70,6 +70,7 @@ export const MOVED = {
   "/app/assessment": "/app/models",
   "/app/models/assessment": "/app/models",
   "/app/audit": "/app/security",
+  "/app/security/check-ins": "/app/security",
 };
 
 const routeAt = (path) => APP_ROUTES.find((r) => r.path === path);

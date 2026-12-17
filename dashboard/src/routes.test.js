@@ -69,6 +69,7 @@ test("every old console address goes to the page's new home", () => {
     "/app/assessment": "/app/models",
     "/app/models/assessment": "/app/models",
     "/app/audit": "/app/security",
+    "/app/security/check-ins": "/app/security",
   });
   for (const [old, now] of Object.entries(MOVED)) {
     assert.deepEqual(resolve(old), { redirect: now }, old);
