@@ -252,7 +252,7 @@ public static class MedChainAcceptAnyCert {
     } else {
         if (-not $bundle) {
             if ($Releases -notmatch '^https://') {
-                Problem "MEDCHAIN_RELEASES is $Releases: the MedChain program is downloaded only over https." "Set `$env:MEDCHAIN_RELEASES to an https:// address, or remove it."
+                Problem "MEDCHAIN_RELEASES is ${Releases}: the MedChain program is downloaded only over https." "Set `$env:MEDCHAIN_RELEASES to an https:// address, or remove it."
                 return
             }
         }
