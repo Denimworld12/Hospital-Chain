@@ -7,7 +7,9 @@ Endpoints
     POST /round/pause     pause at the next round boundary; floods
     POST /round/resume    resume a paused run; floods
     POST /round/stop      end the run now (the organiser's Stop, e.g. a neighbour is gone); floods
-    POST /update          receive a neighbour's update (the engine's packet bytes)
+    POST /update          receive a neighbour's update (the engine's packet bytes; a body longer than the
+                          engine's largest packet is refused unread (413), a malformed or out-of-range one
+                          before it is buffered (400))
     GET  /snapshot        ADMM engines: my full theta_hat for a restarted/drifted/new neighbour
     GET  /metrics         this node's per-round metrics for the current/last run
     GET  /model           this node's model now (at consensus, the chain's consensus model): its weights,
@@ -101,6 +103,20 @@ class RejoinRequest(BaseModel):
 class ControlRequest(BaseModel):
     op_id: str | None = None
     origin: str | None = None
+
+
+async def read_capped(request: Request, limit: int) -> bytes | None:
+    """The request body, or None as soon as it is known to be longer than `limit` (never buffered past it)."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        return None
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def observer_sink(cfg: NodeConfig) -> ObserverSink:
@@ -577,7 +593,14 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                      receiver=cfg.node_id, detail={"reason": "sender is not a current or scheduled neighbour"})
             raise HTTPException(403, detail=f"{sender} is not a neighbour of {cfg.node_id}")
         require_caller(request, sender, peer, run_id, round_num)
-        body = await request.body()
+        dtype = h.get(wire.H_DTYPE, "float64")
+        if dtype != engine.dtype:
+            raise HTTPException(400, detail=f"unsupported dtype {dtype}: {cfg.node_id} runs {engine.label}")
+        body = await read_capped(request, engine.max_update_bytes)
+        if body is None:
+            db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
+                     receiver=cfg.node_id, detail={"reason": f"body larger than {engine.max_update_bytes} bytes"})
+            raise HTTPException(413, detail=f"update body is larger than {engine.max_update_bytes} bytes")
         if signing_key is not None:  # who really sent this? (a checksum alone proves nothing)
             reason = None
             if not peer.public_key:
@@ -605,9 +628,6 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         epoch = h.get(wire.H_EPOCH, "")
         if directory_key is not None and epoch.lstrip("-").isdigit() and int(epoch) > r.known_epoch:
             fetch_newer(peer.url, sender)
-        dtype = h.get(wire.H_DTYPE, "float64")
-        if dtype != engine.dtype:
-            raise HTTPException(400, detail=f"unsupported dtype {dtype}: {cfg.node_id} runs {engine.label}")
         if cfg.is_admm and h.get(wire.H_MODEL) != engine.spec_hash:  # never fold another model's weights into mine
             reason = f"model spec {h.get(wire.H_MODEL) or '(none)'} is not {cfg.node_id}'s {engine.spec_hash}"
             db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
@@ -625,6 +645,11 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                      receiver=cfg.node_id, payload_bytes=len(body), checksum=actual,
                      detail={"verified": False, "dtype": dtype, "engine": engine.label})
             raise HTTPException(400, detail="checksum mismatch")
+        problem = engine.check_update(body)  # before it is buffered: a bad packet must never reach the round loop
+        if problem:
+            db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
+                     receiver=cfg.node_id, payload_bytes=len(body), checksum=actual, detail={"reason": problem})
+            raise HTTPException(400, detail=f"update from {sender} rejected: {problem}")
         upd = NeighborUpdate(sender=sender, round=round_num, body=body, checksum=actual, dtype=dtype, seq=seq,
                              base=h.get(wire.H_BASE) or None, produces=h.get(wire.H_PRODUCES) or None)
         answer = await r.receive(run_id, upd, {k: h[k] for k in (wire.H_VIEW, wire.H_STOP) if h.get(k)})

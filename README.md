@@ -803,6 +803,16 @@ it is not once hospitals run on separate machines. So:
   wholesale. An ADMM node also refuses an update or a snapshot whose
   `X-MedChain-Model` hash is not its own model spec's (`409`, audited), so two
   hospitals running different models never mix weights.
+- **A signed packet is still checked**, since a member can be buggy or hostile.
+  An `/update` body longer than the engine's largest packet is refused unread
+  (`413`). A packet of another bit width, with a range above the per-round cap,
+  or with non-finite values is refused before it is buffered (`400`). A mirror
+  or snapshot that would leave finite, bounded values is dropped and resynced.
+  None of these fails the run (`update_rejected` / `snapshot_rejected`). A stop
+  round proposed by another hospital is adopted only once this node's own edges
+  have been below epsilon for 3 rounds. A run that hits its round limit first is
+  logged `run_completed` with `converged: false`
+  (`tests/unit/test_hostile_peer.py`).
 - **Who may start, stop or take a hospital out.** No secret is shared by the
   whole network: a hospital that enrolls with a join code never receives one,
   and a kit carries none. Each endpoint checks:

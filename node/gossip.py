@@ -67,6 +67,17 @@ class GossipBaselineEngine(Engine):
     def model_weights(self) -> np.ndarray:
         return self.trainer.weights.copy()
 
+    @property
+    def max_update_bytes(self) -> int:
+        return int(self.trainer.weights.size) * 8
+
+    def check_update(self, body: bytes) -> str | None:
+        if len(body) != self.max_update_bytes:
+            return f"body is {len(body)} bytes, expected {self.max_update_bytes} (float64 weights)"
+        if not np.all(np.isfinite(wire.decode(body, self.dtype))):
+            return "weights are not all finite"
+        return None
+
     def evaluate(self) -> Evaluation:
         t = self.trainer
         return Evaluation(loss=t.loss(t.X_test, t.y_test), accuracy=t.accuracy(t.X_test, t.y_test), n_test=len(t.y_test))
