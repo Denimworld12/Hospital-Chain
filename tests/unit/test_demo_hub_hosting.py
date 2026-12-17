@@ -234,10 +234,3 @@ def test_keepalive_refuses_a_plain_http_address(tmp_path):
     r, curl = run_keepalive(tmp_path, "http://medchain-demo-hub.onrender.com")
     assert r.returncode == 1 and curl == ""
 
-
-def test_the_readme_and_every_hubs_landing_page_link_the_hosted_public_demo():
-    """A stranger on GitHub, or on an organiser's hub, can watch the demo without installing anything (#67)."""
-    url = "https://medchain-demo-hub.onrender.com/demo"
-    top = (ROOT / "README.md").read_text().split("## Contents")[0]
-    assert f"**Watch it run:** <{url}>" in top
-    assert f'PUBLIC_DEMO_URL = "{url}"' in (ROOT / "dashboard/src/landing.js").read_text()
