@@ -72,7 +72,9 @@ Leeds General, which joined with a one-time join code. The run reached consensus
     prints an address like `100.x.y.z`.
 
 **2. Join a network** (a hospital's laptop). There is nothing to download or unzip: the
-command fetches everything it needs.
+command fetches everything it needs. The same steps are on the dashboard's public
+[**Join as a hospital** page](docs/screenshots/join.png) (`/join`, e.g.
+<http://localhost:8080/join>), for the organiser to show or send to a hospital.
 
 1. Ask the organiser for a **join code** and the **command** shown under it on their
    dashboard. Their hub address is already filled in.
@@ -385,6 +387,17 @@ files: they show no live data. Everything with data needs the admin's session: e
 sign-in page first and back to that page after.
 
 ![The public landing page at the hub's address: MedChain, collaborative training network, and SIGN IN](docs/screenshots/landing.png)
+
+Two more public pages explain MedChain to anyone, with no account: **How it works**
+(`/how-it-works`: the four steps, the [architecture and round-flow figures](#how-it-fits-together),
+and what leaves a hospital, who decides membership and what the organiser can't do) and
+**Join as a hospital** (`/join`: the quick start's four steps for a hospital, and what leaves
+its computer). They are static too, and have no form: the join code is typed only into the
+installer on the hospital's own computer, never into a web page.
+
+![The public How it works page: train together, data stays home, in four steps](docs/screenshots/how-it-works.png)
+
+![The public Join as a hospital page: get invited, install Docker and Tailscale, run the installer, you're in; then what leaves your computer and what stays](docs/screenshots/join.png)
 
 The dashboard has one admin account (user `admin`), created on first run from
 `MEDCHAIN_ADMIN_PASSWORD` (at least 10 characters): set it before `make up`, or in

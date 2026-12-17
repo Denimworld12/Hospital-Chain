@@ -10,6 +10,8 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@design/tokens.css";
 import "./styles.css";
 import App from "./App.jsx";
+import HowItWorks from "./pages/HowItWorks.jsx";
+import JoinGuide from "./pages/JoinGuide.jsx";
 import Landing from "./pages/Landing.jsx";
 import Login from "./pages/Login.jsx";
 import { useAuth } from "./auth.js";
@@ -42,6 +44,8 @@ function Router() {
   const route = resolve(pathname, hash);
   if (route.redirect) return <Redirect to={route.redirect} />;
   if (route.kind === "landing") return <Landing />;
+  if (route.kind === "how-it-works") return <HowItWorks />;
+  if (route.kind === "join") return <JoinGuide />;
   return <Private page={route.kind} path={route.path} search={search} />;
 }
 

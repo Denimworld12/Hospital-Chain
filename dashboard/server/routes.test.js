@@ -51,7 +51,7 @@ after(() => {
 });
 
 test("every page of the UI, public or under /app, loads index.html without a session", async () => {
-  for (const page of ["/", "/signin", "/app", "/app/nodes", "/app/join-codes", "/app/nope", "/anything"]) {
+  for (const page of ["/", "/how-it-works", "/join", "/signin", "/app", "/app/nodes", "/app/join-codes", "/app/nope", "/anything"]) {
     const res = await fetch(`${base}${page}`);
     assert.equal(res.status, 200, page);
     assert.equal(await res.text(), INDEX, page);

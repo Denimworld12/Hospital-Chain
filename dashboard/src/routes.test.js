@@ -2,12 +2,23 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { APP_ROUTES, resolve, safeNext, signInFor } from "./routes.js";
+import { APP_ROUTES, GUIDE_PAGES, resolve, safeNext, signInFor } from "./routes.js";
 
 test("the landing page and the sign-in page are public pages", () => {
   assert.deepEqual(resolve("/"), { kind: "landing", path: "/" });
   assert.deepEqual(resolve("/signin"), { kind: "signin", path: "/signin" });
   assert.deepEqual(resolve("/signin/"), { kind: "signin", path: "/signin" });
+});
+
+test("the How it works and Join as a hospital guides are public pages", () => {
+  assert.deepEqual(GUIDE_PAGES.map((g) => g.path), ["/how-it-works", "/join"]);
+  assert.deepEqual(resolve("/how-it-works"), { kind: "how-it-works", path: "/how-it-works" });
+  assert.deepEqual(resolve("/how-it-works/"), { kind: "how-it-works", path: "/how-it-works" });
+  assert.deepEqual(resolve("/join"), { kind: "join", path: "/join" });
+  assert.deepEqual(resolve("/join/"), { kind: "join", path: "/join" });
+  assert.deepEqual(resolve("/join/extra"), { redirect: "/" });
+  // a guide is never where a sign-in goes on to, and never a dashboard page
+  for (const g of GUIDE_PAGES) assert.equal(safeNext(g.path), "/app");
 });
 
 test("every dashboard page lives under /app", () => {

@@ -12,6 +12,7 @@ export default defineConfig({
     alias: {
       "@assets": `${repo}assets/svg`,
       "@design": `${repo}design`,
+      "@figures": `${repo}docs/figures`,
     },
   },
   server: {
