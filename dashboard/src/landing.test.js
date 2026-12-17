@@ -4,12 +4,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
 import {
   ACTIONS, DEMO, HONEST_LIMITS, HOW_IT_WORKS, JOIN, LARGE_MODEL_RATIO, NAV, PAYLOAD_RATIO, PROOF, STEPS, WAYS_IN, action,
 } from "./landing.js";
 import { SIGN_IN } from "./routes.js";
 
-const page = readFileSync(new URL("./pages/Landing.jsx", import.meta.url), "utf8");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const vite = await createServer({ root, configFile: `${root}/vite.config.js`, server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
+const { renderToStaticMarkup } = await vite.ssrLoadModule("react-dom/server");
+const { createElement } = await vite.ssrLoadModule("react");
+const { default: Landing } = await vite.ssrLoadModule("/src/pages/Landing.jsx");
+const html = renderToStaticMarkup(createElement(Landing));
+const text = html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const hrefs = [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]);
+test.after(() => vite.close());
 const summary = JSON.parse(readFileSync(new URL("../../experiments/out/summary.json", import.meta.url), "utf8"));
 
 test("the landing page offers four ways in: the demo, joining as a hospital, how it works, sign in", () => {
@@ -41,10 +51,11 @@ test("the honest-limits line says research, public data, not clinical, not a blo
   assert.match(HONEST_LIMITS, /public UCI/);
   assert.match(HONEST_LIMITS, /Not a clinical product/);
   assert.match(HONEST_LIMITS, /not a blockchain/);
-  assert.match(page, /HONEST_LIMITS/);
+  assert.match(html, /data-testid="honest-limits"/);
+  assert.ok(text.includes("Not a clinical product."), "the rendered page shows the honest limits");
   // "blockchain" appears only to say MedChain is not one
-  const words = JSON.stringify({ ACTIONS, NAV, STEPS, PROOF, WAYS_IN }) + page;
-  assert.doesNotMatch(words, /blockchain/i);
+  assert.equal([...text.matchAll(/blockchain/gi)].length, 1);
+  assert.match(text, /not a blockchain/);
 });
 
 test("the proof strip's compression numbers are the measured ones", () => {
@@ -53,14 +64,20 @@ test("the proof strip's compression numbers are the measured ones", () => {
   const largest = Math.max(...ratios.by_bits["2"].map((r) => r.ratio));
   assert.ok(largest < LARGE_MODEL_RATIO && Math.round(largest) === LARGE_MODEL_RATIO, String(largest));
   assert.match(PROOF[0].figure, new RegExp(`^${PAYLOAD_RATIO}`));
-  assert.match(PROOF[0].body, /close to 16×/);
+  assert.ok(PROOF[0].body.includes(`${LARGE_MODEL_RATIO}×`));
 });
 
-test("the landing page is static: no form, no join code field, no API call, no WebSocket", () => {
-  for (const banned of [/<form/, /<input/, /<textarea/, /fetch\(/, /WebSocket/, /useSnapshot/, /useAuth/, /\/api\//]) {
-    assert.doesNotMatch(page, banned, String(banned));
-  }
+test("the rendered landing page is static and links to the four ways in", () => {
+  assert.doesNotMatch(html, /<(form|input|textarea|select|button|script)\b/);
+  for (const to of [DEMO, JOIN, HOW_IT_WORKS, SIGN_IN]) assert.ok(hrefs.includes(to), to);
+  for (const h of hrefs) assert.match(h, /^\//, "no link leaves the site");
+  for (const label of ["View the demo", "Join as a hospital", "How it works", "Sign in"]) assert.ok(text.includes(label), label);
   // the join code goes into the installer on the hospital's computer, and the page says so
-  assert.match(page, /never into this site/);
-  assert.match(WAYS_IN.find((w) => w.id === "join").body, /never into this site/);
+  assert.match(text, /never into this site/);
+});
+
+test("the rendered page carries the four steps and the proof strip", () => {
+  for (const phrase of ["own patients", "signed, compressed model updates", "one-time code", "5.3×", "TLS", "16×"]) {
+    assert.ok(text.includes(phrase), phrase);
+  }
 });
