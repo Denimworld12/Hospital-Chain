@@ -806,18 +806,30 @@ it is not once hospitals run on separate machines. So:
 - **A signed packet is still checked**, since a member can be buggy or hostile.
   An `/update` body longer than the engine's largest packet is refused unread
   (`413`). A packet of another bit width, with a range above the per-round cap,
-  or with non-finite values is refused before it is buffered (`400`). A mirror
-  or snapshot that would leave finite, bounded values is dropped and resynced.
+  or with non-finite values is refused before it is buffered (`400`). A packet
+  or snapshot that would not leave finite, bounded values is dropped and
+  resynced.
   None of these fails the run (`update_rejected` / `snapshot_rejected`). A stop
   round proposed by another hospital is adopted only once this node's own edges
-  have been below epsilon for 3 rounds. A run that hits its round limit first is
-  logged `run_completed` with `converged: false`
-  (`tests/unit/test_hostile_peer.py`). Known limit: a hostile hospital can
-  still pre-fill residuals for edges it does not own (both endpoints are not
-  this node's neighbours; the first relayed value wins). The stop gate limits
-  the damage, since a node adopts or proposes a stop only after its own
-  exchanged edges have converged. Authenticated per-edge residuals are
-  follow-up work, together with the ledger / k-of-n run control.
+  have been below epsilon for 3 rounds and it has detected chain-wide consensus
+  itself; a proposed round that has already passed is dropped. `run_completed`
+  says `converged: true` only when the node detected consensus itself
+  (`tests/unit/test_hostile_peer.py`). Known limits:
+  - **Steering within the caps.** The checks stop NaN, inf, malformed packets,
+    one-shot jumps and runaway magnitudes. They do not stop a neighbour from
+    biasing a hospital with valid in-cap packets, for example by ramping its
+    claimed model by up to the cap each round, or holding it at a modest wrong
+    value. That needs Byzantine-robust aggregation, which is follow-up work.
+  - **Forged residuals.** A hostile hospital can still pre-fill residuals for
+    edges it does not own (both endpoints are not this node's neighbours; the
+    first relayed value wins). The stop gate limits the damage: a node adopts or
+    proposes a stop only after its own exchanged edges have converged and it has
+    detected consensus, so a relaying attacker can at most trim the last few
+    lead rounds. Authenticated per-edge residuals are follow-up work, together
+    with the ledger / k-of-n run control.
+  - **The gossip baseline** checks only the size and finiteness of a
+    neighbour's weights, so one finite but absurd packet can still ruin its
+    model. It is the comparison baseline, not the production engine.
 - **Who may start, stop or take a hospital out.** No secret is shared by the
   whole network: a hospital that enrolls with a join code never receives one,
   and a kit carries none. Each endpoint checks:

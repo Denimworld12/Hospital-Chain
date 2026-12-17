@@ -38,14 +38,15 @@ length ahead; the proposal travels with the packets and every node stops after t
 same round.
 
 A proposal is a claim by another hospital, so it never ends a run on its own: a
-node adopts a proposed stop only once its *own* edges (residuals it computed
-itself, on rounds whose exchange completed both ways, so never against the stale
-mirror of a neighbour that is gone) have been below epsilon for the same 3-round
-streak, and only for a round it has not already passed; the same own evidence is
-needed before it proposes a stop itself. A gossiped residual for one of my own
-edges is ignored, and one for another edge is taken from that edge's endpoint over
-any relayed copy. The run then ends as `run_completed` with `converged: true`;
-reaching the round limit without that evidence is `converged: false`.
+node adopts a proposed stop only with the same evidence a proposer needs - its
+*own* edges (residuals it computed itself, on rounds whose exchange completed both
+ways, so never against the stale mirror of a neighbour that is gone) below epsilon
+for the 3-round streak, *and* its own chain-wide consensus detection
+(`converged_round`) - and only for a round it has not already passed: an offer
+whose round has gone by is dropped, never turned into "stop now". A gossiped
+residual for one of my own edges is ignored, and one for another edge is taken
+from that edge's endpoint over any relayed copy. `run_completed` says
+`converged: true` exactly when this node detected consensus itself.
 
 Membership changes (node/membership.py) land only at a round boundary, the same
 round on every node, so the head/tail schedule never breaks: positions are
@@ -280,7 +281,8 @@ class ChainRoundScheduler(Runner):
     def _absorb(self, meta: Mapping[str, str], sender: str) -> None:
         # Known limit: for an edge whose endpoints are both not my neighbours, the first relayed value wins, so a
         # hostile hospital can pre-fill residuals for edges it does not own. A stop is still adopted or proposed
-        # only after my own exchanged edges have converged (_own_converged). Authenticated per-edge residuals
+        # only after my own exchanged edges have converged (_own_converged) and I detected consensus myself, so a
+        # relaying attacker can at most trim the lead rounds after that detection. Authenticated per-edge residuals
         # are follow-up work, together with the ledger / k-of-n run control.
         raw = meta.get(wire.H_VIEW)
         if raw:
@@ -362,10 +364,9 @@ class ChainRoundScheduler(Runner):
                     await asyncio.sleep(self.cfg.timing.round_pause_s)
             self.state = "completed"
             last = asdict(self.history[-1]) if self.history else {}
-            # an agreed stop is only ever adopted with consensus evidence; the round limit carries none
-            ok = stopped or self.converged_round is not None
+            # converged only when this node detected consensus itself (a stop is never adopted without it)
             self.db.audit(node_id=self.cfg.node_id, event="run_completed", run_id=run_id, round_num=self.current_round,
-                          detail={"engine": self.engine.label, "converged": ok,
+                          detail={"engine": self.engine.label, "converged": self.converged_round is not None,
                                   "ended": "consensus" if stopped else "round limit",
                                   "converged_round": self.converged_round, "stopped_at": self.current_round, **last})
             log.info("run %s completed at round %d (%s; consensus detected at %s) [%s]", run_id, self.current_round,
@@ -519,9 +520,12 @@ class ChainRoundScheduler(Runner):
                                   "epsilon": self.cfg.epsilon, "engine": self.engine.label, "epoch": self.epoch,
                                   "chain": list(self.pos.chain)})
         offer = self._stop_offer
-        if offer is not None and (self.stop_at is None or offer < self.stop_at) and self._own_converged():
+        if offer is not None and offer < r:  # stale: the agreed round has passed, never adopt it as "stop now"
+            self._stop_offer = offer = None
+        if (offer is not None and (self.stop_at is None or offer < self.stop_at) and self._own_converged()
+                and self.converged_round is not None):  # the same evidence a proposer needs
             self._stop_offer = None
-            self._propose_stop(max(offer, r))
+            self._propose_stop(offer)
             self.db.audit(node_id=self.cfg.node_id, event="stop_accepted", run_id=run_id, round_num=r,
                           detail={"proposed": offer, "stop_at": self.stop_at, "own_edges": residuals,
                                   "epsilon": self.cfg.epsilon, "engine": self.engine.label})

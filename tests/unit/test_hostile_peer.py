@@ -91,8 +91,11 @@ def test_a_malformed_buffered_packet_does_not_raise_into_the_round_loop():
     assert res.resync == ("evil",) and "invalid range" in res.rejected[0][1]
 
 
-def test_a_neighbour_cannot_drag_the_mirror_by_more_than_the_per_round_cap():
-    """The scout held its claimed model at +1e6; one such packet must not move the victim's mirror at all."""
+def test_a_one_shot_jump_above_the_per_round_cap_is_refused():
+    """The scout held its claimed model at +1e6; one such packet must not move the victim's mirror at all.
+
+    (This stops one-shot jumps only. A neighbour ramping its claim by up to the cap each round is the documented
+    steering limit: see test_steering_in_cap_steps_is_a_documented_limit.)"""
     v = victim(bits=qz.FULL_PRECISION_BITS)
     huge = full_precision(1e6, np.full(v.d, 1e6))
     assert "above the per-round cap" in v.check_update(huge)
@@ -299,3 +302,204 @@ def test_rounds_far_ahead_are_refused_for_another_run_and_while_idle(tmp_path):
         assert ("other-run", limit + 1) not in r._inbox, state
         asyncio.run(r.receive("other-run", far_update(1)))  # an honest first round, before the start flood arrives
         assert ("other-run", 1) in r._inbox, state
+
+
+# -- steering within the caps: the documented limit --------------------------------------------------------
+
+
+def test_steering_in_cap_steps_is_a_documented_limit():
+    """A neighbour that ramps its claimed model by up to the per-round cap is never refused, and it does bias
+    the victim: the caps stop jumps and runaway values, not steering (README: "Steering within the caps").
+    If this test starts failing because ramped packets are refused, robust aggregation has landed: update the
+    README and this test."""
+    def run(target):
+        v = victim(bits=qz.FULL_PRECISION_BITS)
+        rejected = 0
+        for r in range(1, 21):
+            mirror = v.state.mirrors["evil"]
+            step_to = mirror + np.clip(target - mirror, -0.999 * v.max_range, 0.999 * v.max_range)
+            pkt = qz.quantize(step_to, mirror, qz.FULL_PRECISION_BITS, np.random.default_rng(r))
+            body = qz.encode(pkt)
+            rejected += v.check_update(body) is not None
+            res = v.apply_neighbor_update([evil_update(v, body, seq=r,
+                                                       produces=fingerprint(qz.reconstruct(mirror, pkt)))])
+            rejected += len(res.rejected)
+            v.train_round(r)
+            v.package_update(r)
+            v.dual_update({"evil"})
+        return rejected, v.evaluate().loss
+
+    honest = run(np.zeros(1))
+    steered = run(np.full(1, 1e3))
+    assert honest[0] == steered[0] == 0  # every ramped packet is valid
+    assert steered[1] > 3 * honest[1]  # ...and it still drags the victim's model
+
+
+# -- the stop gate and residual gossip, driven on the scheduler's own state ---------------------------------
+
+
+CHAIN4 = ["hospital-a", "hospital-b", "hospital-c", "hospital-d"]
+
+
+def scheduler(tmp_path, node, client=None, config=None):
+    """A ChainRoundScheduler for `node`, built like node/main.py does, with no server and a recording database
+    (`config`: an existing node YAML; default a fresh 4-hospital static chain)."""
+    from chain_harness import RecordingDatabase
+    from node.config import load_config
+    from node.engines import build_engine, build_runner
+
+    cfg = load_config(config or write_configs(tmp_path, CHAIN4)[node])
+    t = cfg.training
+    trainer = LocalTrainer(cfg.data_slice, test_fraction=t.test_fraction, seed=t.seed,
+                           learning_rate=t.learning_rate, local_epochs=t.local_epochs)
+    return build_runner(cfg, build_engine(cfg, trainer), RecordingDatabase(), client)
+
+
+def view(rounds: dict) -> dict:
+    import json
+
+    return {wire.H_VIEW: json.dumps({str(r): edges for r, edges in rounds.items()})}
+
+
+def test_gossip_about_my_own_edges_is_ignored(tmp_path):
+    b = scheduler(tmp_path, "hospital-b")
+    b._absorb(view({3: {"hospital-a|hospital-b": 0.0, "hospital-b|hospital-c": 0.0, "hospital-c|hospital-d": 0.5}}),
+              "hospital-a")
+    assert b.view[3] == {"hospital-c|hospital-d": 0.5}
+
+
+def test_an_edges_endpoint_beats_a_relayed_copy(tmp_path):
+    b = scheduler(tmp_path, "hospital-b")
+    b._absorb(view({3: {"hospital-c|hospital-d": 1e-9}}), "hospital-a")  # relayed by a, who does not own c|d
+    b._absorb(view({3: {"hospital-c|hospital-d": 0.25}}), "hospital-c")  # c is an endpoint of c|d
+    assert b.view[3]["hospital-c|hospital-d"] == 0.25
+    b._absorb(view({3: {"hospital-c|hospital-d": 1e-9}}), "hospital-a")  # and a later relayed copy does not win
+    assert b.view[3]["hospital-c|hospital-d"] == 0.25
+
+
+def finish(s, r, completed):
+    import asyncio
+
+    from node.engine import LocalRoundResult
+
+    asyncio.run(s._finish_round("run-1", r, LocalRoundResult(r, 0.5, 10), set(completed), 0, []))
+
+
+def test_no_stop_from_stale_edges_even_when_the_whole_view_looks_converged(tmp_path):
+    """Every residual reads 0 (all mirrors start equal) but no exchange completed: no consensus, no stop."""
+    a = scheduler(tmp_path, "hospital-a")
+    a.state, a.run_id = "running", "run-1"
+    for r in (1, 2, 3, 4):
+        a._absorb(view({r: {"hospital-b|hospital-c": 0.0, "hospital-c|hospital-d": 0.0}}), "hospital-b")
+        finish(a, r, completed=())
+    assert a.stop_at is None and a.converged_round is None and not a._own_converged()
+    for r in (5, 6, 7):  # the same view with the exchange completing: now it is real consensus
+        a._absorb(view({r: {"hospital-b|hospital-c": 0.0, "hospital-c|hospital-d": 0.0}}), "hospital-b")
+        finish(a, r, completed={"hospital-b"})
+    assert a.converged_round == 7 and a.stop_at == 7 + len(CHAIN4) + 1
+
+
+def test_an_offer_needs_my_own_consensus_and_a_stale_one_is_dropped(tmp_path):
+    a = scheduler(tmp_path, "hospital-a")
+    a.state, a.run_id = "running", "run-1"
+    a._offer_stop(2)
+    for r in (1, 2, 3):  # my own edge converges, but I never see the rest of the chain: no consensus of my own
+        finish(a, r, completed={"hospital-b"})
+    assert a._own_converged() and a.converged_round is None
+    assert a.stop_at is None and a._stop_offer is None  # the round-2 offer went by and was dropped, not adopted
+    a.current_round = 3
+    a._offer_stop(20)
+    finish(a, 4, completed={"hospital-b"})
+    assert a.stop_at is None and a._stop_offer == 20  # still waiting for consensus I detected myself
+
+
+def test_a_chain_change_drops_a_pending_stop_offer(tmp_path):
+    from node.membership import Membership
+
+    b = scheduler(tmp_path, "hospital-b")
+    b.state, b.run_id, b.current_round = "running", "run-1", 4
+    b._offer_stop(40)
+    doc = b.membership
+    smaller = Membership(epoch=doc.epoch + 1, chain=tuple(CHAIN4[:3]), members=dict(doc.members), reason="d left")
+    b._apply_membership(smaller, 5)
+    assert b._stop_offer is None and b.stop_at is None
+
+
+def test_a_snapshot_with_non_finite_values_is_refused_on_resync(tmp_path):
+    import asyncio
+
+    cfgs = write_configs(tmp_path, ["hospital-a", "hospital-b"])
+    b = NodeServer(cfgs["hospital-b"]).start()
+    try:
+        serve = b.engine.snapshot_for
+        b.engine.snapshot_for = lambda requester: {**serve(requester), "lambda": np.full(b.engine.d, NAN)}
+
+        async def resync():
+            async with httpx.AsyncClient(timeout=10) as client:
+                a = scheduler(tmp_path, "hospital-a", client=client, config=cfgs["hospital-a"])
+                before = a.engine.state.mirrors["hospital-b"].copy()
+                ok = await a.resync_mirror("run-1", 3, "hospital-b", reason="test")
+                return a, ok, before
+
+        a, ok, before = asyncio.run(resync())
+        assert ok is False
+        np.testing.assert_array_equal(a.engine.state.mirrors["hospital-b"], before)
+        refused = a.db.events("snapshot_rejected")
+        assert refused and "lambda" in refused[0]["detail"]["reason"]
+    finally:
+        b.stop()
+
+
+def test_the_gossip_baseline_refuses_non_finite_weights(tmp_path):
+    cfgs = write_configs(tmp_path, ["hospital-a", "hospital-b"], engine="gossip")
+    a = NodeServer(cfgs["hospital-a"]).start()
+    try:
+        n = a.engine.max_update_bytes // 8
+        for weights, code in ((np.full(n, NAN), 400), (np.full(n, np.inf), 400), (np.zeros(n), 200)):
+            body = wire.encode(weights)
+            r = httpx.post(f"{a.url}/update", content=body, timeout=10, headers={
+                **AUTH, wire.H_SENDER: "hospital-b", wire.H_RUN: "r", wire.H_ROUND: "1",
+                wire.H_CHECKSUM: wire.checksum(body), wire.H_DTYPE: "float64"})
+            assert r.status_code == code, (weights[0], r.text)
+    finally:
+        a.stop()
+
+
+# -- live: an attacker that keeps running and relays a stop for the next round, every round ------------------
+
+
+def test_a_relaying_attacker_cannot_end_honest_runs_before_their_own_consensus(tmp_path):
+    """Review repro: a - b - evil - d, evil never stops and relays X-MedChain-Stop: r+1 every round. Honest
+    hospitals used to adopt the stale round-2 offer as "stop now" once their own edges settled, each on a
+    different round, logged converged with no consensus detected."""
+    chain = ["hospital-a", "hospital-b", "evil", "hospital-d"]
+    cfgs = write_configs(tmp_path, chain, secure=True, rounds=400, rho=5.0)
+    nodes = {n: NodeServer(p).start() for n, p in cfgs.items()}
+    try:
+        runner = nodes["evil"].runner
+        finish_round = runner._finish_round
+
+        async def relay_forever(run_id, r, *a, **kw):
+            await finish_round(run_id, r, *a, **kw)
+            runner.stop_at, runner._stop_offer = None, r + 1
+
+        runner._finish_round = relay_forever
+        assert nodes["hospital-a"].post("/round/start", json={"rounds": 400}).json()["status"] == "started"
+        honest = [nodes[n] for n in ("hospital-a", "hospital-b", "hospital-d")]
+        wait_until(lambda: all(s.status()["run_state"] not in ("running", "paused") for s in honest), 240,
+                   "the honest hospitals finish", 0.2)
+        for s in honest:
+            st = s.status()
+            done = wait_until(lambda s=s: s.db.events("run_completed"), 5, "run_completed audit")[-1]["detail"]
+            assert done["converged"] == (done["converged_round"] is not None), (s.cfg.node_id, done)
+            if st["current_round"] < 400:  # it stopped early: only after consensus it detected itself
+                assert done["converged_round"] is not None, (s.cfg.node_id, done)
+                assert st["current_round"] > done["converged_round"], (s.cfg.node_id, done)
+                detected = s.db.events("consensus_detected")
+                assert detected and detected[0]["round_num"] <= st["current_round"], s.cfg.node_id
+            for acc in s.db.events("stop_accepted"):
+                assert acc["detail"]["stop_at"] >= acc["round_num"], (s.cfg.node_id, acc)
+                assert acc["detail"]["proposed"] >= acc["round_num"], (s.cfg.node_id, acc)
+    finally:
+        for s in nodes.values():
+            s.stop()

@@ -27,6 +27,13 @@ within R; the mirror it produces, and any snapshot, must be finite and within
 `MAX_ABS_THETA` (lambda: `MAX_ABS_LAMBDA`). A packet that fails is dropped and the
 mirror resynced, never raised into the round loop. A primal step that still ends
 non-finite is undone (`train_round`).
+
+Known limit: these checks stop NaN, inf, malformed packets, one-shot jumps and
+runaway magnitudes. They do not stop a neighbour from steering this node with
+valid in-cap packets: one that ramps its claimed model by up to the cap each round
+(or simply holds it at a modest wrong value) still biases this node through the
+dual variable and the coupling term. That needs Byzantine-robust aggregation,
+which is follow-up work.
 """
 
 from __future__ import annotations
