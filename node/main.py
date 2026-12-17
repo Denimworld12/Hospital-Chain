@@ -12,8 +12,9 @@ Endpoints
                           before it is buffered (400))
     GET  /snapshot        ADMM engines: my full theta_hat for a restarted/drifted/new neighbour
     GET  /metrics         this node's per-round metrics for the current/last run
-    GET  /model           this node's model now (at consensus, the chain's consensus model): its weights,
-                          the run and round they come from, and its score on its own held-out patients
+    GET  /model           this node's model status: run, round, residual, convergence and its score on its
+                          own held-out patients (numbers only); with ?weights=true, the weights themselves,
+                          and only once a run has finished at consensus (never mid-run)
     GET  /membership      my current (and scheduled) membership documents, as the directory signed them
     POST /membership      take a directory-signed membership document (from the directory or a peer)
     POST /membership/rejoin
@@ -542,13 +543,28 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                 auc = float(roc_auc_score(y, z))
         return {"loss": ev.loss, "accuracy": ev.accuracy, "auc": auc, "n_test": ev.n_test}
 
+    def is_final(r) -> bool:
+        """The run is over and the hospitals agreed: only then may this node's weights leave it for the hub.
+        ADMM engines need consensus, detected here (converged_round) or by a hospital that told this one when to
+        stop (stop_at); a run stopped, or ended at the round limit, agreed on nothing. The gossip baseline has no
+        consensus test, so its finished run's model is final."""
+        if r.state != "completed":
+            return False
+        return not cfg.is_admm or r.converged_round is not None or r.stop_at is not None
+
     @app.get("/model", dependencies=admin_only)
-    async def model():
-        """This node's model now: the weights it trained with its neighbours, the run and round they come from,
-        and their score on its own held-out split. At consensus every hospital's weights are the same model."""
+    async def model(weights: bool = False):
+        """This node's model status: the run and round, its residual and convergence, and the score of its current
+        weights on its own held-out split (numbers only). The weights themselves are never served while a run is
+        on: `?weights=true` returns them only once the run has finished at consensus (is_final), so the hub
+        sees the final agreed model and never a hospital's model in training (409 before that)."""
         r = runner()
-        weights = await asyncio.to_thread(engine.model_weights)
-        score = await asyncio.to_thread(held_out, weights)
+        final = is_final(r)
+        if weights and not final:
+            raise HTTPException(409, detail=f"{cfg.node_id} publishes its weights only after a run that finished "
+                                            f"at consensus (run {r.run_id or '(none)'} is {r.state})")
+        theta = await asyncio.to_thread(engine.model_weights)
+        score = await asyncio.to_thread(held_out, theta)
         last = r.history[-1] if r.history else None
         linear = not cfg.is_admm or engine.spec.architecture == "linear"
         # one weight per feature only for the linear model; an MLP's weights are not per-feature
@@ -556,9 +572,9 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         return {"node_id": cfg.node_id, "display_name": cfg.display_name, "engine": engine.label,
                 "run_id": r.run_id, "run_state": r.state, "round": last.round if last else None,
                 "total_rounds": r.total_rounds, "max_residual": last.max_residual if last else None,
-                "converged_round": getattr(r, "converged_round", None),
+                "converged_round": getattr(r, "converged_round", None), "final": final,
                 **spec, "inputs": list(FEATURE_NAMES), "features": [*FEATURE_NAMES, "intercept"] if linear else [],
-                "weights": [float(w) for w in weights],
+                **({"weights": [float(w) for w in theta]} if weights else {}),
                 "patients": trainer.n_patients, "held_out": score}
 
     @app.post("/round/start", dependencies=control_only)

@@ -77,20 +77,22 @@ async function relay(action, body, user) {
   });
 }
 
-// The consensus model card: every alive chain member's GET /model (server/model.js).
+// The consensus model card (server/model.js): every alive chain member's GET /model, which carries status numbers
+// only; the weights of one hospital's final model are fetched only after the run has finished at consensus.
 async function modelCard() {
   const { rows } = await pool.query(
     `SELECT node_id, url FROM nodes WHERE last_heartbeat > now() - make_interval(secs => $1) AND in_chain IS NOT FALSE
       ORDER BY node_id`,
     [STALE_AFTER_S],
   );
-  return consensusModel(rows, async (node) => {
-    const resp = await callNode(node, "/model", {
+  const fetchModel = (path) => async (node) => {
+    const resp = await callNode(node, path, {
       signal: AbortSignal.timeout(8000),
     });
     if (!resp.ok) throw new Error(`answered ${resp.status}`);
     return resp.json();
-  });
+  };
+  return consensusModel(rows, fetchModel("/model"), fetchModel("/model?weights=true"));
 }
 
 const MAX_ASSESS_BYTES = 16 * 1024 * 1024;

@@ -385,15 +385,19 @@ TOKEN_B=$(docker compose exec -T directory python -m node.control hospital-b)
 curl --cacert .pki/ca.crt -H "X-MedChain-Admin: $TOKEN_B" https://localhost:8002/model
 ```
 
-`GET /model` answers with this hospital's model now: `weights` (with the linear
-model, one per entry of `features`, the last the intercept; an ADMM node also
-names its `model` and `model_spec` hash, and with `model: mlp` `features` is
-empty because its 545 weights are not one per feature), the `run_id` and `round` they come from, the
-largest edge residual, the round consensus was reached, and `held_out`: the
+`GET /model` answers with this hospital's model status, as numbers only: the `run_id`,
+`run_state` and `round`, the largest edge residual, the round consensus was reached,
+`final` (whether the run has finished at consensus), and `held_out`: the current
 model's loss, accuracy and ROC-AUC on this hospital's own held-out patients (never
-the patients themselves). At consensus every hospital holds the same weights, so
-any node's answer is the chain's consensus model. It needs that node's control token, since
-model weights can say something about the data they were trained on.
+the patients themselves). It never carries the weights while a run is on.
+`GET /model?weights=true` adds `weights` (with the linear model, one per entry of
+`features`, the last the intercept; an ADMM node also names its `model` and
+`model_spec` hash, and with `model: mlp` `features` is empty because its 545
+weights are not one per feature), and only once `final` is true: a run that
+completed with detected consensus (the gossip baseline, which has no consensus
+test, once its run completed). Before that it answers 409. It needs that node's
+control token, since model weights can say something about the data they were
+trained on.
 
 ### 2. Open the dashboard
 
@@ -404,8 +408,8 @@ much larger models is packet arithmetic), an honest-limits line (a research netw
 UCI data, not a clinical product, not a blockchain) and four ways in: **JOIN AS A HOSPITAL**
 (`/join`), **HOW IT WORKS** (`/how-it-works`), **VIEW THE DEMO** (`/demo`,
 below: it runs on a demo hub) and **SIGN IN**. Its copy claims only what the network does:
-training never sends a patient row anywhere, the hub also gets training numbers, proofs and
-(when it asks) model weights, and in this research network the hub hands each hospital its
+training never sends a patient row anywhere, the hub also gets training numbers, proofs and,
+once a run has finished, the agreed model's weights, and in this research network the hub hands each hospital its
 slice of the public UCI data once, at enrolment. The
 landing page has no form: a hospital's join code goes only into the installer on its own
 computer, never into the site.
@@ -520,8 +524,9 @@ Two more public pages explain MedChain to anyone, with no account: **How it work
 (`/how-it-works`: the four steps, the [architecture and round-flow figures](#how-it-fits-together),
 who decides membership, and what the organiser can and can't do) and **Join as a hospital**
 (`/join`: a hospital's four steps to join). Both list everything that leaves a hospital's
-computer (updates, telemetry, the signed proof of origin, and the model's weights and scores
-when the dashboard asks), with the [privacy limits](#honest-accounting) below and the fact that
+computer (updates, telemetry, the signed proof of origin, the model's round, residual and
+held-out scores during a run, and the agreed model's weights once a run has finished at
+consensus), with the [privacy limits](#honest-accounting) below and the fact that
 in this release the hub hands each hospital its slice of the public UCI data. They are static
 too, and have no form: the join code is typed only into the installer on the hospital's own
 computer, never into a web page.
@@ -570,12 +575,15 @@ shows each hospital's signed proof of origin.
   neighbours") collapse and the **CONSENSUS REACHED** pill fire, the network
   training loss fall, the communication counters fill with measured packet
   sizes, and envelopes fly along the chain on each `/update`.
-- **TRAINING MONITOR** opens with the **consensus model** card: the model the
-  hospitals trained together (each node's `GET /model`, averaged), the run and
-  round it comes from, how far apart the hospitals' copies still are, its
-  held-out ROC-AUC and accuracy (each hospital scores its copy on its own
-  held-out patients; the card shows their patient-weighted mean) and its
-  largest weights.
+- **TRAINING MONITOR** opens with the **consensus model** card: the run and
+  round, the largest residual between neighbouring hospitals, the held-out
+  ROC-AUC and accuracy (each hospital scores its copy on its own held-out
+  patients; the card shows their patient-weighted mean) and, only once the run
+  has finished at consensus, the agreed model's largest weights. During a run
+  the card shows numbers only: the dashboard reads each node's `GET /model`
+  status and never a hospital's weights. After consensus it fetches one
+  hospital's copy of the agreed model (`GET /model?weights=true`, the first
+  hospital that reports `final`), not every hospital's, and averages nothing.
 - **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
 
 The Overview on a fresh hub, and during a run, and the Start dialog. (These three were
@@ -595,7 +603,13 @@ training loss (all chain members' training rows, weighted by patients) is the
 objective the chain minimises, and it falls to the centralized optimum.
 
 The dashboard only observes. Its buttons send a single request to one live
-node, which floods it to the others, just like the `curl` above. The dashboard
+node, which floods it to the others, just like the `curl` above. What the hub
+(dashboard, observer and directory) can see: each hospital's training numbers
+(loss, accuracy, row counts, round, edge residuals, bytes sent), heartbeats,
+audit events, the signed proof of origin and, once a run has finished at
+consensus, one hospital's copy of the agreed model. What it cannot see: any
+patient row, any update on the wire between hospitals, and any hospital's
+model weights while a run is on. The dashboard
 never coordinates training, so stopping it does not affect a running round.
 
 ### 3. Assess a patient (optional)
@@ -1124,7 +1138,9 @@ its hospital, but the model updates that do travel are computed from those rows,
 updates can leak information about the data behind them (membership inference,
 attribute inference). MedChain adds no differential privacy and no secure
 aggregation: each neighbour sees your quantized update in the clear (under TLS, so
-only that neighbour), and the dashboard shows each hospital's loss and accuracy. The
+only that neighbour), and the dashboard shows each hospital's loss and accuracy.
+The hub sees no hospital's weights during a run, but after a run finished at
+consensus it does get one hospital's full-precision copy of the agreed model. The
 slices are also tiny: a 10-feature logistic model trained on, for example,
 `hospital-d`'s 62 rows (half the Swiss file) says more about each of those patients
 than one trained on thousands would. Treat the privacy claim as "rows are not shared", not as a formal
@@ -1278,7 +1294,7 @@ membership changes in either platform.
 | Topology | Flower: a central server every site connects to. NVIDIA FLARE: server workflows, plus swarm and peer-to-peer modes in which a server still manages the job | No server of any kind in training. Each hospital talks only to its chain neighbours, on a chain of any length |
 | Membership | The server admits and selects clients | A directory decides membership only: where a hospital joins, who bridges when one leaves. It never sees updates and never runs or influences training; if it is down, training goes on. Joins, planned leaves and crash rejoins happen mid-run |
 | How the model is combined | Server aggregation (e.g. FedAvg); NVIDIA FLARE also has client-side swarm aggregation and peer-to-peer consensus, gradient tracking and similar algorithms | Q-GADMM: each node solves its local ADMM step and exchanges quantized differences with its two neighbours |
-| Who sees updates | With server aggregation, the server (Flower's SecAgg+ hides individual updates from it) | No node receives every site's update; each gets only its neighbours' quantized differences. MedChain has no secure aggregation or differential privacy (see [Honest accounting](#honest-accounting)) |
+| Who sees updates | With server aggregation, the server (Flower's SecAgg+ hides individual updates from it) | No node receives every site's update; each gets only its neighbours' quantized differences. The hub sees training numbers during a run and only the final agreed model after it, never a hospital's weights mid-run. MedChain has no secure aggregation or differential privacy (see [Honest accounting](#honest-accounting)) |
 | What goes on the wire | Full precision by default; NVIDIA FLARE has quantization filters, Flower leaves compression to the user | b-bit stochastic quantization of the change since the last snapshot, with exact byte accounting |
 | Starting a run, observing | The server (or the job's controller) drives the rounds | A start request floods from the node that gets it; the dashboard, with that node's control token, sends it and otherwise only observes |
 | Site setup | NVIDIA FLARE: one startup kit per site, and a web dashboard to hand them out | A one-time join code and one install command per hospital, or a kit (`scripts/provision.py`, the idea borrowed from NVIDIA FLARE) |

@@ -128,17 +128,19 @@ timing: {{heartbeat_interval_s: 5, round_timeout_s: 0.3, round_pause_s: 0}}
         assert c.get("/model").status_code == 401
         assert c.get("/model", headers={wire.H_ADMIN: "wrong"}).status_code == 401
         before = c.get("/model", headers={wire.H_ADMIN: token}).json()
-        assert before["run_id"] is None and before["round"] is None
-        assert before["weights"] == [0.0] * 16 and len(before["features"]) == 16 and before["features"][-1] == "intercept"
+        assert before["run_id"] is None and before["round"] is None and before["final"] is False
+        assert "weights" not in before and len(before["features"]) == 16 and before["features"][-1] == "intercept"
+        assert c.get("/model?weights=true", headers={wire.H_ADMIN: token}).status_code == 409, "no finished run yet"
         assert c.post("/round/start", json={}, headers={wire.H_ADMIN: "wrong"}).status_code == 401
         r = c.post("/round/start", json={}, headers={wire.H_ADMIN: token}).json()
         assert r["status"] == "started"
         deadline = time.time() + 20
         while time.time() < deadline and c.get("/metrics").json()["run_state"] != "completed":
             time.sleep(0.2)
-        m = c.get("/model", headers=AUTH).json()  # without TLS the shared secret also reads it
-        assert m["run_id"] == r["run_id"] and m["round"] == 2 and m["run_state"] == "completed"
-        assert any(w != 0 for w in m["weights"]) and m["patients"] == 303
+        m = c.get("/model?weights=true", headers=AUTH).json()  # without TLS the shared secret also reads it
+        assert m["run_id"] == r["run_id"] and m["round"] == 2 and m["run_state"] == "completed" and m["final"]
+        assert len(m["weights"]) == 16 and any(w != 0 for w in m["weights"]) and m["patients"] == 303
+        assert "weights" not in c.get("/model", headers=AUTH).json(), "weights only when asked for"
         score = m["held_out"]
         assert score["n_test"] == 76 and 0.5 < score["accuracy"] <= 1 and 0.5 < score["auc"] <= 1
         assert token not in cfg.read_text()
@@ -178,7 +180,8 @@ neighbours:
 """)
     with TestClient(create_app(load_config(cfg), database=NullDatabase())) as c:
         m = c.get("/model", headers=AUTH).json()
-        assert m["model"] == "mlp" and len(m["model_spec"]) == 32 and len(m["weights"]) == 545
+        assert m["model"] == "mlp" and len(m["model_spec"]) == 32 and "weights" not in m
+        assert c.get("/status").json()["d"] == 545
         assert m["features"] == [] and len(m["inputs"]) == 15
         assert m["held_out"]["n_test"] == 76 and 0 <= m["held_out"]["auc"] <= 1
         assert c.get("/status").json()["model_spec"] == m["model_spec"]
