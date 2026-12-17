@@ -221,13 +221,14 @@ def test_a_member_cannot_evict_another_or_stop_the_run(net):
 
 
 def test_unplanned_crash_is_not_a_departure(net):
-    """A hospital that dies without notice stays in the chain: neighbours skip it (stale mirror), no bridging."""
+    """A hospital that dies without notice stays in the chain: the run waits for it (R15), no bridging."""
     net.up("hospital-a", "hospital-b", "hospital-c")
     net.start("hospital-a", rounds=40)
     wait_until(lambda: net.nodes["hospital-b"].runner.current_round >= 5, 60, "round 5")
     epoch = net.nodes["hospital-a"].status()["epoch"]
     net.nodes["hospital-b"].stop(abrupt=True)
-    wait_until(lambda: net.nodes["hospital-a"].db.events("round_degraded"), 30, "a notices b is gone")
+    wait_until(lambda: net.nodes["hospital-a"].status()["waiting"], 30, "a waits for b")
+    assert net.nodes["hospital-a"].status()["waiting"]["for"] == ["hospital-b"]
     assert net.nodes["hospital-a"].status()["chain"] == HOSPITALS[:3]
     assert net.nodes["hospital-a"].status()["epoch"] == epoch, "a crash changes no membership"
     assert [e for e in net.directory.store.events() if e["event"] == "left"] == []

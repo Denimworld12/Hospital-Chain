@@ -6,7 +6,8 @@ Endpoints
     POST /round/start     start (or join) a training run; floods to neighbours
     POST /round/pause     pause at the next round boundary; floods
     POST /round/resume    resume a paused run; floods
-    POST /round/stop      end the run now (the organiser's Stop, e.g. a neighbour is gone); floods
+    POST /round/stop      end the run now (the organiser's Stop, e.g. while the run waits for a hospital
+                          that has gone); floods
     POST /update          receive a neighbour's update (the engine's packet bytes; a body longer than the
                           engine's largest packet is refused unread (413), a malformed or out-of-range one
                           before it is buffered (400))
@@ -518,6 +519,10 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             "current_round": r.current_round,
             "total_rounds": r.total_rounds,
             "uptime_s": round(time.time() - started_at, 1),
+            # R15: the run is holding for a member that stopped answering (whom, since when, when it gives up), and
+            # why a run ended when it ended at the wait limit; both None otherwise (node/runner.py, Runner._hold)
+            "waiting": r.waiting,
+            "run_end": r.run_end,
             # with a directory: registered / retrying / refused (node/registered.py reads it for the install scripts)
             "registration": state.get("registration") or {"state": "registering" if cfg.directory else "static",
                                                           "detail": None},
@@ -631,13 +636,23 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                      receiver=cfg.node_id, detail={"reason": "sender is not a current or scheduled neighbour"})
             raise HTTPException(403, detail=f"{sender} is not a neighbour of {cfg.node_id}")
         require_caller(request, sender, peer, run_id, round_num)
+
+        def bad_packet(authenticated: bool = True) -> None:
+            """The sender (whose identity is established) sent a packet I refuse for what it carries: it does not
+            send it again, so round round_num stops waiting for it (node/runner.py Runner.refused). Before the
+            signature is checked, only a TLS-pinned caller's identity is established."""
+            if authenticated:
+                r.refused(run_id, round_num, sender)
+
         dtype = h.get(wire.H_DTYPE, "float64")
         if dtype != engine.dtype:
+            bad_packet(bool(cfg.tls))
             raise HTTPException(400, detail=f"unsupported dtype {dtype}: {cfg.node_id} runs {engine.label}")
         body = await read_capped(request, engine.max_update_bytes)
         if body is None:
             db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, detail={"reason": f"body larger than {engine.max_update_bytes} bytes"})
+            bad_packet(bool(cfg.tls))
             raise HTTPException(413, detail=f"update body is larger than {engine.max_update_bytes} bytes")
         if signing_key is not None:  # who really sent this? (a checksum alone proves nothing)
             reason = None
@@ -653,6 +668,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             if reason:
                 db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                          receiver=cfg.node_id, payload_bytes=len(body), detail={"reason": reason})
+                bad_packet(bool(cfg.tls))
                 raise HTTPException(code, detail=f"update from {sender} rejected: {reason}")
         head = parse_log_head(h.get(wire.H_LOG_HEAD)) if directory_key is not None else None
         mine = r.log_heads.get(head[0]) if head else None
@@ -670,10 +686,12 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             reason = f"model spec {h.get(wire.H_MODEL) or '(none)'} is not {cfg.node_id}'s {engine.spec_hash}"
             db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, payload_bytes=len(body), detail={"reason": reason})
+            bad_packet()
             raise HTTPException(409, detail=f"update from {sender} rejected: {reason}")
         try:
             seq = int(h[wire.H_SEQ]) if cfg.is_admm else None
         except (KeyError, ValueError):
+            bad_packet()
             raise HTTPException(400, detail="missing or invalid sequence header")
         claimed = h.get(wire.H_CHECKSUM, "")
         actual = wire.checksum(body)
@@ -682,11 +700,13 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             db.audit(node_id=cfg.node_id, event="update_received", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, payload_bytes=len(body), checksum=actual,
                      detail={"verified": False, "dtype": dtype, "engine": engine.label})
+            bad_packet()
             raise HTTPException(400, detail="checksum mismatch")
         problem = engine.check_update(body)  # before it is buffered: a bad packet must never reach the round loop
         if problem:
             db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                      receiver=cfg.node_id, payload_bytes=len(body), checksum=actual, detail={"reason": problem})
+            bad_packet()
             raise HTTPException(400, detail=f"update from {sender} rejected: {problem}")
         upd = NeighborUpdate(sender=sender, round=round_num, body=body, checksum=actual, dtype=dtype, seq=seq,
                              base=h.get(wire.H_BASE) or None, produces=h.get(wire.H_PRODUCES) or None)

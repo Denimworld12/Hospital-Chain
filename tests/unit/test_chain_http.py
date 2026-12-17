@@ -131,9 +131,8 @@ def test_networked_run_reaches_consensus_and_matches_the_in_process_choreography
         assert np.array_equal(e.state.theta_hat, nodes[n].engine.state.theta_hat), n
 
 
-def test_kill_a_tail_heads_continue_and_it_rejoins_from_its_checkpoint(tmp_path):
-    # a small round pause, as in production, so the heads do not race hundreds of rounds ahead while
-    # the tail is down (their round counters drift apart then; the barrier re-aligns them after the rejoin)
+def test_kill_a_tail_heads_wait_and_it_rejoins_from_its_checkpoint(tmp_path):
+    # R15: the heads hold at the round they were in while the tail is down, and go on once it rejoins
     cfgs = write_configs(tmp_path, CHAIN, round_pause_s=0.01, rounds=500)
     nodes = {n: NodeServer(p).start() for n, p in cfgs.items()}
     try:
@@ -148,8 +147,11 @@ def _kill_and_rejoin(nodes, cfgs):
     wait_until(lambda: nodes["hospital-b"].runner.current_round >= 13, 60, "hospital-b past round 13")
     nodes["hospital-b"].stop(abrupt=True)  # its in-memory state is gone; its checkpoint stays on disk
     heads = ("hospital-a", "hospital-c")
+    wait_until(lambda: all(nodes[n].status()["waiting"] for n in heads), 30, "heads wait for hospital-b")
     at_kill = {n: nodes[n].runner.current_round for n in heads}
-    wait_until(lambda: all(nodes[n].runner.current_round >= at_kill[n] + 10 for n in heads), 60, "heads keep going")
+    time.sleep(3.0)
+    assert {n: nodes[n].runner.current_round for n in heads} == at_kill, "the heads trained on without hospital-b"
+    assert all(nodes[n].status()["waiting"]["for"] == ["hospital-b"] for n in heads)
 
     nodes["hospital-b"] = NodeServer(cfgs["hospital-b"]).start()
     b = nodes["hospital-b"]
@@ -157,7 +159,7 @@ def _kill_and_rejoin(nodes, cfgs):
     assert rejoined["run_id"] == run_id
     d = rejoined["detail"]
     assert d["checkpoint_round"] >= 10 and d["checkpoint_round"] % 5 == 0
-    assert d["rejoin_round"] > max(at_kill.values()) and d["resynced_from"] == list(heads)
+    assert d["rejoin_round"] == max(at_kill.values()) + 1 and d["resynced_from"] == list(heads)
     resyncs = b.db.events("snapshot_resync")
     assert len(resyncs) == 2 and all(r["payload_bytes"] == 3 * 16 * 8 for r in resyncs)  # byte cost is audited
     assert d["resync_bytes"] == sum(r["payload_bytes"] for r in resyncs)
@@ -166,9 +168,10 @@ def _kill_and_rejoin(nodes, cfgs):
     rounds = {s.status()["current_round"] for s in nodes.values()}
     assert len(rounds) == 1 and rounds.pop() < 500, "consensus after the rejoin"
     for n in heads:
+        # only the held round closes without hospital-b's packet (it rejoined at the next one)
         degraded = [h["round"] for h in nodes[n].metrics()["history"] if h["degraded"]]
-        assert degraded, f"{n} should have logged degraded rounds while hospital-b was down"
-        assert nodes[n].db.events("round_degraded")
+        assert degraded == [at_kill[n]], (n, degraded)
+        assert [e["detail"]["outcome"] for e in nodes[n].db.events("run_wait_ended")] == ["continued"]
     # residuals resume falling after the rejoin, down to consensus
     hist = b.metrics()["history"]
     assert hist[0]["round"] == d["rejoin_round"]

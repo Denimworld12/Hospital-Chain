@@ -5,8 +5,8 @@ Every round, per the paper:
     HEAD phase   heads (odd positions) rebuild mirrors from pending packets, take
                  their primal step, quantize, and send to both neighbours - all
                  heads in parallel
-    barrier      each tail waits for the packets of both head neighbours (or times
-                 out: the round is degraded and the stale mirror is reused)
+    barrier      each tail waits for the packets of both head neighbours (a neighbour
+                 that stops answering holds the round: node/runner.py, R15)
     TAIL phase   tails do the same, sending back to their heads
     all nodes    dual update on every edge, then log the primal residual
                  ||theta_hat_n - theta_hat_{n+1}||_2 per edge
@@ -59,6 +59,21 @@ residual it relays, so a hospital whose every neighbour is hostile (a chain end
 next to the attacker) can be made to stop at any round, logged as converged.
 With one honest neighbour, a stop waits until that edge converged too.
 
+Waiting for a member (R15): a round never goes on without a neighbour still in the
+chain. Each phase holds (Runner._hold) until every owed neighbour has taken my packet
+and, where the phase receives, sent me its own; an undelivered packet is sent again
+while it holds. So the dual-update rule above still sees both facts for every edge
+before the round closes, and a held round finishes exactly as an undisturbed one
+would. A neighbour is no longer owed in three cases, the only ones that still give a
+degraded round (stale mirror, no dual step on that edge, logged as round_degraded with
+the reason): it rejoined after a restart at a later round (`_peer_round`, so round r
+closes without its packet and round r+1 runs with it: no round is run twice), the
+directory scheduled it out of the chain (it is not waited for until the boundary that
+bridges its neighbours), or its own copy of the run is over (an agreed stop it reached
+first). The convergence test and the aligned stop rule are untouched: a held round adds
+no residual to the window until it completes, and a stop is still proposed only from
+this node's own detection.
+
 Membership changes (node/membership.py) land only at a round boundary, the same
 round on every node, so the head/tail schedule never breaks: positions are
 recomputed from the new chain (1, 3, 5, ... heads; 2, 4, ... tails), a removed
@@ -82,7 +97,7 @@ import httpx
 
 from .. import pinning, security, wire
 from ..engine import NeighborUpdate, UpdatePackage
-from ..runner import ACTIVE, ENDED_WITHOUT_CONSENSUS, RoundMetrics, Runner
+from ..runner import ACTIVE, ENDED_WITHOUT_CONSENSUS, RoundMetrics, Runner, WaitLimitReached
 from . import engine as qengine
 from .state import HEAD, TAIL, ChainPosition, all_edges, clear_checkpoint, edge_key
 
@@ -267,6 +282,28 @@ class ChainRoundScheduler(Runner):
         self._peer_alive = {m: True for m in self.pos.neighbours}
         self._acked: set[tuple[int, str]] = set()  # (round, sender) packets answered on_time
 
+    # -- waiting for a member (R15) ---------------------------------------------
+    def _owed(self, m: str, r: int) -> bool:
+        # a neighbour that rejoined at a later round never sends (or needs) a packet for round r
+        return super()._owed(m, r) and self._peer_round.get(m, 0) <= r
+
+    def _not_owed_because(self, m: str, r: int) -> str:
+        if super()._owed(m, r) and self._peer_round.get(m, 0) > r:
+            return f"rejoined from its checkpoint at round {self._peer_round[m]}"
+        return super()._not_owed_because(m, r)
+
+    def _can_send(self, m: str) -> bool:
+        return m not in self._needs_link  # no quantized packet before the link's full snapshot exchange
+
+    async def _retry_deliveries(self, run_id: str) -> None:
+        if self._needs_link:  # a new neighbour that was down when its link was due: try the snapshot exchange again
+            await self._link_new_neighbours(run_id, self.current_round)
+        await super()._retry_deliveries(run_id)
+
+    def _sent_ok(self, r: int) -> set[str]:
+        """Neighbours that took my round-r packet on time (the response said so): one half of the dual rule."""
+        return {m for m, (_, on_time) in self._delivery.get(r, {}).items() if on_time}
+
     # -- inbound --------------------------------------------------------------
     def _on_time(self, run_id: str, update: NeighborUpdate) -> bool:
         if run_id != self.run_id or update.round <= self._closed_upto.get(update.sender, 0):
@@ -381,6 +418,8 @@ class ChainRoundScheduler(Runner):
             else:
                 log.warning("run %s ended at its round limit (%d) without consensus [%s]", run_id,
                             self.current_round, self.engine.label)
+        except WaitLimitReached as exc:
+            self._gave_up(run_id, exc)
         except asyncio.CancelledError:
             self.state = "stopped"
             raise
@@ -390,9 +429,7 @@ class ChainRoundScheduler(Runner):
             self.db.audit(node_id=self.cfg.node_id, event="run_failed", run_id=run_id, round_num=self.current_round,
                           detail={"error": str(exc), "engine": self.engine.label})
         finally:
-            self._finished_runs = (self._finished_runs + [run_id])[-32:]
-            self._flush_pending()
-            self.db.heartbeat(self.cfg.node_id, run_id, self.state, self.current_round)
+            self._finish(run_id)
 
     async def _head_round(self, run_id: str, r: int):
         # rebuild mirrors from any pending (late) tail packets of earlier rounds, then primal step,
@@ -400,23 +437,25 @@ class ChainRoundScheduler(Runner):
         # packet answered on_time is exactly one that _wait returns.
         await self._apply(run_id, r, self._take(run_id, r - 1))
         local = await asyncio.to_thread(self.engine.train_round, r)
-        send_ok, participating = await self._send_all(run_id, r)
-        got = await self._wait(run_id, r, participating)
+        await self._send_all(run_id, r)
+        got = await self._wait(run_id, r)  # holds until every owed tail has taken my packet and sent its own
         current = await self._apply(run_id, r, self._take(run_id, r))
         received_ok = self._counted(r, got) & current
         missing = sorted(set(self.pos.neighbours) - set(got))
-        return local, send_ok & received_ok, len(got), missing
+        return local, self._sent_ok(r) & received_ok, len(got), missing
 
     async def _tail_round(self, run_id: str, r: int):
-        # barrier: wait for both heads' round-r packets (skip neighbours known to be down)
-        expected = {m for m in self.pos.neighbours if self._peer_alive[m]}
-        got = await self._wait(run_id, r, expected)
+        # barrier: wait for both heads' round-r packets (a silent head holds the round: it is never skipped)
+        got = await self._wait(run_id, r)
         current = await self._apply(run_id, r, self._take(run_id, r))
         received_ok = self._counted(r, got) & current
         local = await asyncio.to_thread(self.engine.train_round, r)
-        send_ok, _ = await self._send_all(run_id, r)
+        await self._send_all(run_id, r)
+        # the round closes only once each owed head has answered whether it took my packet on time, so both ends
+        # of every edge make the same dual-update decision even after a head was unreachable for a while
+        await self._hold(run_id, r, recv=False)
         missing = sorted(set(self.pos.neighbours) - set(got))
-        return local, send_ok & received_ok, len(got), missing
+        return local, self._sent_ok(r) & received_ok, len(got), missing
 
     async def _send_all(self, run_id: str, r: int) -> tuple[set[str], set[str]]:
         pkg = await asyncio.to_thread(self.engine.package_update, r)
@@ -425,7 +464,13 @@ class ChainRoundScheduler(Runner):
         relay = self.stop_at if self.stop_at is not None else self._stop_offer  # each receiver verifies it itself
         if relay is not None:
             extra[wire.H_STOP] = str(relay)
-        # no quantized packet on a link whose full snapshot exchange has not happened yet
+        # no quantized packet on a link whose full snapshot exchange has not happened yet: it is kept, and sent once
+        # that exchange succeeds (_retry_deliveries)
+        for n in self.neighbours:
+            if n.id in self._needs_link:
+                self._undelivered[n.id] = (r, pkg, extra)
+        for old in [k for k in self._delivery if k < r]:
+            self._delivery.pop(old)
         sent = await asyncio.gather(*(self._post_update(n, pkg, run_id, r, extra) for n in self.neighbours
                                       if n.id not in self._needs_link))
         for n, participating, _ in sent:
@@ -437,36 +482,16 @@ class ChainRoundScheduler(Runner):
         return json.dumps({str(k): {e: round(v, 12) for e, v in self.view[k].items()} for k in keep},
                           separators=(",", ":"))
 
-    async def _wait(self, run_id: str, r: int, expected: set[str]) -> dict[str, NeighborUpdate]:
-        """Wait (bounded) for the round-r packets of `expected`, then close round r's window for everyone.
-
-        A neighbour that has already moved past round r will never send its round-r packet, so it is not
-        waited for. Time spent paused does not count against the timeout.
-        """
-        loop = asyncio.get_running_loop()
-        timeout = self.cfg.timing.round_timeout_s
-        deadline = loop.time() + timeout
+    async def _wait(self, run_id: str, r: int) -> dict[str, NeighborUpdate]:
+        """Hold until every owed neighbour's round-r packet is here (Runner._hold), then close round r's window
+        for everyone. A neighbour that has already moved past round r will never send its round-r packet, so it
+        is not waited for. A packet that lands between the last check and the close is still in the inbox, so
+        every packet answered on_time is exactly one returned here."""
+        await self._hold(run_id, r)
         async with self._cond:
-            while True:
-                got = self._inbox.get((run_id, r), {})
-                pending = {m for m in expected if m not in got and self._peer_round[m] <= r}
-                if not pending:
-                    break
-                if self.state == "paused":
-                    deadline = loop.time() + timeout
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    break
-                try:
-                    await asyncio.wait_for(self._cond.wait(), min(remaining, 0.5))
-                except asyncio.TimeoutError:
-                    pass
             got = {s: u for s, u in self._inbox.get((run_id, r), {}).items() if s in self._closed_upto}
             for m in self._closed_upto:
                 self._closed_upto[m] = max(self._closed_upto[m], r)
-            late = {m for m in expected - got.keys() if self._peer_round[m] <= r}
-        if late:
-            log.warning("round %d: no packet from %s within %.1fs; reusing the stale mirror", r, sorted(late), timeout)
         return got
 
     def _counted(self, r: int, got: Mapping[str, NeighborUpdate]) -> set[str]:
@@ -517,10 +542,11 @@ class ChainRoundScheduler(Runner):
         degraded = bool(missing)
         stale = sorted(edge_key(self.pos.edge_with(m)) for m in self.pos.neighbours if m not in completed)
         if degraded:
+            why = {m: self._not_owed_because(m, r) for m in missing}
             self.db.audit(node_id=self.cfg.node_id, event="round_degraded", run_id=run_id, round_num=r,
                           detail={"missing": missing, "phase": self.pos.group, "stale_edges": stale,
-                                  "reason": "no packet within round_timeout_s or neighbour down; reused the stale mirror",
-                                  "engine": self.engine.label})
+                                  "reason": "no packet from a neighbour the round no longer waits for; reused the "
+                                            "stale mirror", "why": why, "engine": self.engine.label})
         if self.converged_round is None and self._detect_consensus():
             # the lead covers the gossip hops plus a fresh streak, so a neighbour whose residuals wobble at the
             # noise floor can still confirm the stop with its own evidence before the agreed round
@@ -674,6 +700,7 @@ class ChainRoundScheduler(Runner):
         total = max(int(s.get("total_rounds") or 0) for s in peers.values())
         self.run_id, self.total_rounds, self.current_round = run_id, total, rejoin_round - 1
         self.history = []
+        self._reset_wait()
         self._reset_run_state(start_round=rejoin_round)
         self.epoch_start_round = rejoin_round
         self._needs_link = set(added)

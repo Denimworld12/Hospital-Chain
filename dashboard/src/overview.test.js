@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attention, configuredEngines, keyNumbers, nextAction, offerStartAnyway, onlineHospitals, runStateLabel,
+import { attention, clock, configuredEngines, keyNumbers, nextAction, offerStartAnyway, onlineHospitals, runStateLabel,
   startReadiness } from "./overview.js";
 
 const node = (id, extra = {}) => ({
@@ -180,4 +180,22 @@ test("Start anyway is offered for a down hospital, or when the server found a me
   assert.equal(offerStartAnyway(fine), false);
   assert.equal(offerStartAnyway(fine, true), true, "the server's 409 said force_available");
   assert.equal(offerStartAnyway(startReadiness(snap({ nodes: [node("a")] })), true), false);
+});
+
+test("R15: a run waiting for a hospital that dropped says for whom, since when, and that it goes on by itself", () => {
+  const waiting = { for: ["st-marys"], names: { "st-marys": "St Mary's" }, since: 1797500000, gives_up_at: 1797507200,
+    round: 186, wait_limit_s: 7200, reported_by: ["hospital-a", "hospital-c"] };
+  const s = snap({ nodes: [node("a"), node("c")], run: { run_id: "r-13", state: "running", total_rounds: 400, waiting } });
+  const next = nextAction(s);
+  assert.equal(next.kind, "waiting");
+  assert.equal(next.title, "Run r-13 is waiting for St Mary's");
+  assert.equal(next.body, `Paused at round 186 since ${clock(1797500000)}; nothing is lost. It continues by itself when it `
+    + `is back, and ends without agreement at ${clock(1797507200)} if not. To go on without it, remove it on Nodes; or `
+    + "stop the run.");
+  assert.equal(next.to, "/app/nodes");
+  // a run with no open wait reads as before
+  assert.equal(nextAction(snap({ nodes: [node("a"), node("c")],
+    run: { run_id: "r-13", state: "running", total_rounds: 400, waiting: null } })).kind, "running");
+  // Start stays refused while it waits: the run is still in progress
+  assert.equal(startReadiness(s).ok, false);
 });

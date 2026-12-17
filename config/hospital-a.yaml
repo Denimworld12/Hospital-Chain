@@ -63,5 +63,6 @@ training:
 
 timing:
   heartbeat_interval_s: 5
-  round_timeout_s: 6
+  round_timeout_s: 6   # a neighbour's update this late: the run waits for that hospital (never trains on without it)
+  wait_limit_s: 7200  # total waiting one run allows before it ends without agreement (README: a hospital drops out)
   round_pause_s: 0.2
