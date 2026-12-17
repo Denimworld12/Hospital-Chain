@@ -175,6 +175,21 @@ test("one client cannot take every place: a few viewers per address, and the nex
   for (const m of mine.slice(1)) m.ws.close();
 });
 
+test("malformed upgrades do not use up an address's places", async () => {
+  const { base: at } = await startHub({ maxClients: 50, maxPerAddress: 2 });
+  for (let i = 0; i < 4; i++) {
+    await new Promise((resolve) => {
+      const c = net.connect(Number(at.split(":")[1]), "127.0.0.1", () => c.write(`GET ${DEMO_WS} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`));
+      c.on("error", () => {});
+      c.on("close", resolve);
+      c.resume();
+    });
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  const v = await open(DEMO_WS, at);
+  v.ws.close();
+});
+
 test("behind a trusted proxy the viewer's address is the one the proxy appended; otherwise the header is ignored", () => {
   const req = { headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.7" }, socket: { remoteAddress: "127.0.0.1" } };
   assert.equal(clientAddress(req, true), "203.0.113.7");

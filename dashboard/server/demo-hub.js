@@ -108,15 +108,15 @@ export function startDemoHub({
     if ((perAddress.get(address) || 0) >= maxPerAddress) return refuse(socket, "429 Too Many Requests");
     if (wss.clients.size >= maxClients) return refuse(socket, "503 Service Unavailable");
     perAddress.set(address, (perAddress.get(address) || 0) + 1);
+    socket.once("close", () => {
+      const left = (perAddress.get(address) || 1) - 1;
+      if (left > 0) perAddress.set(address, left);
+      else perAddress.delete(address);
+    });
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.alive = true;
       ws.slowSince = null;
       ws.on("pong", () => (ws.alive = true));
-      ws.on("close", () => {
-        const left = (perAddress.get(address) || 1) - 1;
-        if (left > 0) perAddress.set(address, left);
-        else perAddress.delete(address);
-      });
       ws.on("error", () => {}); // an oversized frame is reported as an error: the socket is closed, the hub carries on
       ws.on("message", () => {}); // viewers have nothing to say: anything sent is dropped
       ws.send(JSON.stringify({ type: "snapshot", data: loop.snapshotAt(elapsed()) }));
