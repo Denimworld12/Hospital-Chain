@@ -219,7 +219,8 @@ their containers see.
 ![Network topology: three hospital nodes in a chain, all alive (gossip-baseline MVP dashboard)](docs/screenshots/topology.png)
 
 This shows the hospitals in chain order. Each node has a status dot: green means
-the node sent a heartbeat recently, and orange means it is down. Under each
+the node sent a heartbeat recently, gold means it is reconnecting (7 to 60 seconds
+without one), and orange means it is offline. Under each
 hospital is its patient count and the last round it finished. The current
 dashboard draws whatever chain the nodes report (any number of hospitals, in
 chain order, each labelled with its position and head/tail group), lists
