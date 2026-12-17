@@ -196,7 +196,7 @@ describe("the Network page, rendered", () => {
 
   test("without the live connection, Remove is disabled and says why; live, it is enabled", () => {
     const off = render({ snapshot: mixed, connection: "reconnecting" });
-    const removes = (out) => [...out.matchAll(/<button[^>]*data-testid="remove-[^>]*>/g)].map((m) => m[0]);
+    const removes = (out) => [...out.matchAll(/<button[^>]*data-testid="remove-(?!confirm)[^>]*>/g)].map((m) => m[0]);
     assert.equal(removes(off).length, 4);
     assert.ok(removes(off).every((b) => /aria-disabled="true"/.test(b)));
     assert.match(text(off), /Remove is off\. Needs the live connection to your hub/);

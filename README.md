@@ -1832,14 +1832,13 @@ enrolls). It refuses a message that does not verify, comes from a hospital with 
 on record or is a replay, and writes each refusal to the
 audit log (`proof_rejected`, at most once per hospital and reason every 5 minutes).
 Freshness is judged by arrival order (the boot id and sequence), not by the sender's
-clock, which on a laptop's Docker VM drifts after sleep; the page shows the clock skew
-when it exceeds a minute. A caller without that hospital's observer token (or the
+clock, which on a laptop's Docker VM drifts after sleep. A caller without that hospital's observer token (or the
 network's, on the single-machine stack, for a hospital that has no token of its own) is refused before any of this and only logged, so it cannot mark someone
 else's hospital rejected. The dashboard's **Signed check-ins** page (Security tab) shows each hospital's check-in
 with a **Signature verified** badge and the key's fingerprint, or **Rejected** with the
 reason. This is in addition to the Start/Pause controls. Each signed message also carries the
-hospital's host facts (computer name, operating system, uptime); the organiser console no longer shows them,
-as they are the hospital's own business. The round-trip times and data rows are always live.
+hospital's host facts (computer name, operating system, uptime) and its round-trip times; the organiser console
+no longer shows them, as they are the hospital's own business.
 
 ### Prove it
 
