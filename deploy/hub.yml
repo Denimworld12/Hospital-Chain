@@ -115,6 +115,8 @@ services:
       HUB_DIRECTORY_PORT: ${DIRECTORY_PORT:-8100}
       # the release tag the install commands fetch the install scripts from (a test tag before a release)
       INSTALLER_VERSION: ${INSTALLER_VERSION:-v1.1.0}
+      # 1 once that release carries the native node bundles: the Join codes page then leads with the native commands
+      NATIVE_BUNDLES: ${NATIVE_BUNDLES:-}
     volumes:
       - ${HUB_KIT}/pki/ca.crt:/pki/ca.crt:ro
       - hub-secrets:/hub:ro

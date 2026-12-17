@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { PillButton, SectionHeading } from "../components/ui.jsx";
 import { notAuthorized } from "../auth.js";
+import { SYSTEMS, installCommands } from "../installCommands.js";
 
 // Join codes (directory/enroll.py): each one lets one hospital enroll itself, once, before it expires.
 // The full code is shown only right after it is created; the hub keeps only its hash.
-
-const RAW = "https://raw.githubusercontent.com/Denimworld12/Hospital-Chain";
 
 // navigator.clipboard exists only in a secure context (https, or localhost): a dashboard opened at the hub's
 // Tailscale IP over http falls back to the older selection copy
@@ -50,23 +49,61 @@ function CopyButton({ text, label = "Copy", testId }) {
   );
 }
 
-// The one command a friend runs (Docker Desktop and Tailscale already installed, on this tailnet).
-function InstallCommands({ install }) {
+// The one command a hospital runs, for its own system. The hub says whether its release carries the native downloads
+// (install.native): then they lead and Docker is the alternative; otherwise Docker leads.
+function CommandList({ commands, id, systems, lead }) {
+  return systems.map((s) => (
+    <div key={s.id} data-testid={`${id}-${s.id}`}>
+      <p>{lead(s)}</p>
+      <pre className="join-code__cmd">{commands[s.id]}</pre>
+      <CopyButton text={commands[s.id]} label={`Copy the ${s.label} command`} testId={`copy-${id}-${s.id}`} />
+    </div>
+  ));
+}
+
+export function InstallCommands({ install }) {
   if (!install) return null;
-  const hub = install.hub || "<this hub's Tailscale IP>";
-  const base = `${RAW}/${install.version}/deploy/install`;
-  const windows = `$env:MEDCHAIN_HUB = "${hub}"; irm ${base}/install.ps1 | iex`;
-  const unix = `curl -fsSL ${base}/install.sh | MEDCHAIN_HUB=${hub} bash`;
+  const commands = installCommands(install);
+  const dockerSystems = SYSTEMS.filter((s) => s.id !== "linux");
+  const native = (
+    <CommandList commands={commands.native} id="install" systems={SYSTEMS} lead={(s) => `${s.label} (${s.where}):`} />
+  );
+  const docker = (
+    <CommandList
+      commands={commands.docker}
+      id="install-docker"
+      systems={dockerSystems}
+      lead={(s) => `${s.id === "macos" ? "macOS or Linux" : s.label}, with Docker running:`}
+    />
+  );
   return (
     <div className="card join-code">
-      <p className="field__label">On the hospital's laptop</p>
-      <p>Windows (PowerShell):</p>
-      <pre className="join-code__cmd" data-testid="install-windows">{windows}</pre>
-      <CopyButton text={windows} label="Copy the Windows command" testId="copy-install-windows" />
-      <p>macOS or Linux (Terminal):</p>
-      <pre className="join-code__cmd">{unix}</pre>
-      <CopyButton text={unix} label="Copy the macOS/Linux command" testId="copy-install-unix" />
-      <p>It asks for the hospital&apos;s name and the join code, checks Docker, Tailscale, this hub and disk space, and starts the hospital.</p>
+      <p className="field__label">On the hospital's computer</p>
+      {install.native ? (
+        <>
+          {native}
+          <p>
+            It asks for the hospital&apos;s name and the join code; checks Tailscale, this hub and disk space;
+            downloads MedChain for that computer (no Docker or Python needed) and starts the hospital.
+          </p>
+          <details>
+            <summary>With Docker instead</summary>
+            {docker}
+          </details>
+        </>
+      ) : (
+        <>
+          {docker}
+          <p>
+            It asks for the hospital&apos;s name and the join code, checks Tailscale, this hub and Docker, and starts
+            the hospital.
+          </p>
+          <details data-testid="native-later">
+            <summary>Available once your hub&apos;s release includes native downloads</summary>
+            {native}
+          </details>
+        </>
+      )}
     </div>
   );
 }

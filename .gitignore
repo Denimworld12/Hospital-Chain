@@ -18,3 +18,5 @@ kits/
 .venv-node/
 # Framingham teaching extract fetched by data/prepare_framingham.py (licence unknown, so not committed)
 data/cardio/framingham_cardiovascular.csv
+# native node bundles from packaging/bundle/build_bundle.py (its default --out)
+/dist/
