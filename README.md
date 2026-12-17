@@ -368,7 +368,8 @@ recently (a laptop that ran Stop and was closed counts as a crash, not a
 departure), names it and how long it has been silent, and offers **Start
 anyway**; the dashboard's `/api/round/start` takes `{"force": true}` for that.
 A forced start is recorded in the audit log of the node that took it
-(`run_start_forced`: who forced it and which members were stale), and every
+(`run_start_forced`: who forced it and which members were stale, as the caller
+reports it: a start sent straight to a node can set these fields itself), and every
 node's `run_started` says `initiated_by: dashboard (forced)`. A run started
 anyway waits for that hospital at every round and usually ends without
 agreement. A `POST /round/start` sent straight to a node, as above, does not

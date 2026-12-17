@@ -46,7 +46,7 @@ export default function ConsensusModel({ runId }) {
       <div className="card consensus__card">
         <div className="consensus__head">
           <h3 className="consensus__title">Consensus model</h3>
-          {card?.available && card.converged_round != null && (
+          {card?.available && card.converged_round != null && card.run_state !== "ended_without_consensus" && (
             <Pill className="status-pill--sage">Consensus at round {card.converged_round}</Pill>
           )}
           {card?.available && card.run_state === "ended_without_consensus" && (

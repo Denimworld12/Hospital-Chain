@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { relayTo, silentFor, startRefusal } from "./relay.js";
+import { prepareStart, relayTo, silentFor, startRefusal } from "./relay.js";
 
 const CHAIN = ["a", "b", "c"].map((id) => ({ node_id: id, url: `https://${id}:8000` }));
 
@@ -75,9 +75,7 @@ test("start is refused while a chain member is stale, naming it and how long it 
   assert.equal(out.body.force_available, true);
 });
 
-test("forcing the start, or a chain whose members are all fresh, lets it through", () => {
-  const stale = [member("hospital-a", 1), member("hospital-b", 2), member("hospital-c", 900)];
-  assert.equal(startRefusal(stale, 7, { force: true }), null);
+test("a chain whose members are all fresh lets the start through", () => {
   assert.equal(startRefusal([member("hospital-a", 1), member("hospital-b", 7), member("hospital-c", 0.2)], 7), null);
 });
 
@@ -110,4 +108,19 @@ test("a forced start tells the node who forced it past which stale members, so i
   calls.length = 0;
   await relayTo("start", { rounds: 5 }, CHAIN, post);
   assert.deepEqual(calls[0].payload, { rounds: 5, initiated_by: "dashboard" }, "an ordinary start carries no override");
+});
+
+test("prepareStart: refused past a stale member unless forced; a forced start says who forced it past whom", () => {
+  const nodes = [member("hospital-a", 1), member("hospital-b", 2), member("hospital-c", 900, { display_name: "St Mary's" })];
+  const refused = prepareStart(nodes, 7, { rounds: 5 }, "admin");
+  assert.equal(refused.refused.status, 409);
+  assert.equal(refused.body, undefined);
+  assert.equal(prepareStart(nodes, 7, { rounds: 5, force: "yes" }, "admin").refused.status, 409, "only force: true forces");
+  const forced = prepareStart(nodes, 7, { rounds: 5, force: true }, "admin");
+  assert.equal(forced.refused, undefined);
+  assert.deepEqual(forced.body.forced, { by: "admin",
+    stale: [{ node_id: "hospital-c", display_name: "St Mary's", seconds_since_heartbeat: 900 }] });
+  const fresh = [member("hospital-a", 1), member("hospital-b", 2), member("hospital-c", 3)];
+  assert.deepEqual(prepareStart(fresh, 7, { rounds: 5, force: true }, "admin"), { body: { rounds: 5, force: true } },
+    "nothing was overridden, so nothing is recorded as forced");
 });

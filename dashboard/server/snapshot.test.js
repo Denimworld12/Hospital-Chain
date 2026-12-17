@@ -273,8 +273,10 @@ test("a run that ended without consensus is shown as such, not as completed (RV-
 
 test("a run that ended without agreement never shows Consensus reached, even if its last round dipped below epsilon", () => {
   // the last round's residual is below epsilon, but the nodes need 3 rounds in a row: they ended without agreement
-  const c = { reached: true, latest_max: 5e-4, epsilon: 1e-3, converged_round: null, edges: ["a|b"] };
-  assert.deepEqual(settleConsensus(c, "ended_without_consensus"), { ...c, reached: false, ended_without_consensus: true });
+  // ...and one hospital's consensus_detected (converged_round) does not make it agreement either
+  const c = { reached: true, latest_max: 5e-4, epsilon: 1e-3, converged_round: 398, edges: ["a|b"] };
+  assert.deepEqual(settleConsensus(c, "ended_without_consensus"),
+    { ...c, reached: false, converged_round: null, ended_without_consensus: true });
   assert.equal(settleConsensus(c, "completed"), c);
   assert.equal(settleConsensus(c, "running"), c);
 });

@@ -201,7 +201,7 @@ async function proofRows(pool) {
 // screen may say "Consensus reached" for it (RV-U7).
 export function settleConsensus(consensus, state) {
   if (state !== "ended_without_consensus") return consensus;
-  return { ...consensus, reached: false, ended_without_consensus: true };
+  return { ...consensus, reached: false, converged_round: null, ended_without_consensus: true };
 }
 
 // The chain's hospitals that were registered before a run started but never took part in it (no round logged,

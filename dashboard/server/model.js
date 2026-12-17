@@ -34,14 +34,16 @@ export async function consensusModel(nodes, get) {
     return n ? rows.reduce((s, m) => s + m.held_out[key] * m.held_out.n_test, 0) / n : null;
   };
   const rounds = same.map((m) => m.round).filter((r) => r != null);
+  // one hospital that ended without agreement means the copies never became one model (RV-U7): then no hospital's
+  // consensus round counts either (a run whose agreement came in its last rounds can end split this way)
+  const ended = same.some((m) => m.run_state === "ended_without_consensus");
   return {
     available: true,
     run_id: runId,
-    // one hospital that ended without agreement means the copies never became one model (RV-U7)
-    run_state: same.some((m) => m.run_state === "ended_without_consensus") ? "ended_without_consensus" : same[0].run_state,
+    run_state: ended ? "ended_without_consensus" : same[0].run_state,
     engine: same[0].engine,
     round: rounds.length ? Math.min(...rounds) : null,
-    converged_round: same.map((m) => m.converged_round).find((r) => r != null) ?? null,
+    converged_round: ended ? null : same.map((m) => m.converged_round).find((r) => r != null) ?? null,
     hospitals: same.length,
     features: same[0].features || [],
     weights: mean,

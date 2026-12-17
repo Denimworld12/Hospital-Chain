@@ -23,7 +23,7 @@ import { Auth, sameOrigin, sessionCookie } from "./auth.js";
 import { directoryAdmin } from "./admin.js";
 import { callNode } from "./control.js";
 import { consensusModel } from "./model.js";
-import { relayTo, startRefusal } from "./relay.js";
+import { prepareStart, relayTo } from "./relay.js";
 
 const PORT = Number(process.env.PORT || 8080);
 const DIST = process.env.DASHBOARD_DIST || fileURLToPath(new URL("../dist", import.meta.url));
@@ -64,7 +64,7 @@ async function readJson(req) {
 
 // Relay a button press to the alive chain members (server/relay.js decides which ones).
 // (A hospital that left the chain has no neighbours to flood to, so it is skipped.)
-// Start is refused while a chain member is stale, unless the organiser forces it (startRefusal). A forced start
+// Start is refused while a chain member is stale, unless the organiser forces it (prepareStart). A forced start
 // is logged here and carried to the nodes (forced_by, forced_past), whose audit log records it durably.
 async function relay(action, body, user) {
   const { rows: nodes } = await pool.query(
@@ -73,11 +73,11 @@ async function relay(action, body, user) {
        FROM nodes ORDER BY node_id`,
   );
   if (action === "start") {
-    const refused = startRefusal(nodes, STALE_AFTER_S);
-    if (refused && !body.force) return refused;
-    if (refused) {
-      body = { ...body, forced: { by: user, stale: refused.body.stale } };
-      console.warn(`start forced by ${user} past stale members:`, refused.body.stale.map((n) => n.node_id).join(", "));
+    const prepared = prepareStart(nodes, STALE_AFTER_S, body, user);
+    if (prepared.refused) return prepared.refused;
+    body = prepared.body;
+    if (body.forced) {
+      console.warn(`start forced by ${user} past stale members:`, body.forced.stale.map((n) => n.node_id).join(", "));
     }
   }
   const rows = nodes.filter((n) => n.seconds_since_heartbeat != null && n.seconds_since_heartbeat < STALE_AFTER_S

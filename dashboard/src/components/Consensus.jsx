@@ -26,7 +26,7 @@ export default function ConsensusPanel({ snapshot }) {
           <>
             <p className="consensus__meta">
               Latest round {c.latest_round ?? "-"}: largest edge residual <strong>{sci(c.latest_max)}</strong>, epsilon {c.epsilon}
-              {c.converged_round != null && <> / below epsilon on every edge for 3 rounds by round {c.converged_round}</>}
+              {c.converged_round != null && snapshot?.run?.state !== "ended_without_consensus" && <> / below epsilon on every edge for 3 rounds by round {c.converged_round}</>}
             </p>
             {c.epoch_start_round != null && c.epoch_start_round > 1 && (
               <p className="consensus__meta" data-testid="consensus-epoch">

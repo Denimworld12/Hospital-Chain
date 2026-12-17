@@ -18,8 +18,7 @@ export function silentFor(seconds) {
 // limit without the hospitals ever agreeing. So Start is refused while any chain member is stale, unless the
 // organiser forces it. `nodes` are rows of the nodes table with seconds_since_heartbeat; returns null when the
 // start may go ahead, else { status, body } to answer with.
-export function startRefusal(nodes, staleAfter, { force = false } = {}) {
-  if (force) return null;
+export function startRefusal(nodes, staleAfter) {
   const { chain } = currentTopology(nodes);
   const stale = chain
     .map((id) => nodes.find((n) => n.node_id === id) || { node_id: id, seconds_since_heartbeat: null })
@@ -39,6 +38,16 @@ export function startRefusal(nodes, staleAfter, { force = false } = {}) {
       force_available: true,
     },
   };
+}
+
+// A Start press, before it is relayed: { refused } (the 409 to answer with) while a chain member is stale and the
+// organiser did not force it; else { body } to relay, which for a forced start says who forced it past which stale
+// members (`user` is the logged-in admin, from the session), so the node that takes it records that in its audit log.
+export function prepareStart(nodes, staleAfter, body, user) {
+  const refused = startRefusal(nodes, staleAfter);
+  if (!refused) return { body };
+  if (body.force !== true) return { refused };
+  return { body: { ...body, forced: { by: user, stale: refused.body.stale } } };
 }
 
 export async function relayTo(action, body, nodes, post) {

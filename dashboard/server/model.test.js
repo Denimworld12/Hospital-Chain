@@ -63,3 +63,15 @@ test("a run any hospital ended without agreement is shown as such on the card (R
   const agreed = await consensusModel([node("a")], async () => model("a", [1, 2]));
   assert.equal(agreed.run_state, "completed");
 });
+
+test("a split end (one hospital agreed at round 398, one ended without) shows no consensus round on the card", async () => {
+  const models = {
+    a: model("a", [1, 2], { run_state: "completed", converged_round: 398, round: 400 }),
+    b: model("b", [3, 4], { run_state: "ended_without_consensus", converged_round: null, round: 400 }),
+  };
+  const out = await consensusModel([node("a"), node("b")], async (n) => models[n.node_id]);
+  assert.equal(out.run_state, "ended_without_consensus");
+  assert.equal(out.converged_round, null, "no green 'Consensus at round 398' beside 'Ended without agreement'");
+  const agreed = await consensusModel([node("a")], async () => models.a);
+  assert.equal(agreed.converged_round, 398);
+});
