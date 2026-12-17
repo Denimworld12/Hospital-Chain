@@ -1,4 +1,4 @@
-// What the Overview and the Start button make of a snapshot: who is online, whether a run can start (and if
+// What the Network tab and the Start button make of a snapshot: who is online, whether a run can start (and if
 // not, why), the next thing for the organiser to do, and what needs attention. Pure functions only: no React,
 // no window, so node --test covers them. Every sentence names hospitals and says what will happen and what the
 // organiser can do; member status words come from memberStatus.js ("Offline since 09:12 (3 h ago)").
@@ -133,13 +133,13 @@ export function nextAction(snapshot, connection = "live") {
   if (run?.state === "running") {
     return { kind: "running", title: `Training: round ${round} of ${run.total_rounds}`,
       body: `Run ${run.run_id} is training. Watch how close the hospitals are to agreeing on the training monitor.`,
-      to: "/app/training", cta: "Open the training monitor" };
+      to: "/app/runs", cta: "Open Runs" };
   }
   if (run?.state === "paused") {
     return { kind: "paused", title: `Run ${run.run_id} is paused`,
       body: `It stopped at round ${round} of ${run.total_rounds} and keeps its progress. Resume or stop it from `
-        + "the bar above.",
-      to: "/app/training", cta: "Open the training monitor" };
+        + "Runs.",
+      to: "/app/runs", cta: "Open Runs" };
   }
   const registered = (snapshot.nodes || []).length;
   const online = onlineHospitals(snapshot);
@@ -147,7 +147,7 @@ export function nextAction(snapshot, connection = "live") {
     return { kind: "invite-first", title: "Invite your first hospital",
       body: "Create a one-time join code and send it to the hospital with the install command. "
         + "The hospital appears here about 5 minutes after its installer starts.",
-      to: "/app/join-codes", cta: "Create a join code" };
+      to: "/app/network/join-codes", cta: "Create a join code" };
   }
   const down = downHospitals(snapshot);
   if (down.length) {
@@ -160,13 +160,13 @@ export function nextAction(snapshot, connection = "live") {
       : `Wait for ${itThem(down)} to ${verb}, or remove ${itThem(down)} from the network. ${ready.reason || ""}`.trim();
     return { kind: "wait", title: `Waiting for ${named(down)} to ${verb === "connect" ? "connect" : `${verb} online`}`,
       body: `${whoIsMissing(snapshot, down)}. A run started now would wait for ${itThem(down)} at every round. ${ways}`,
-      to: "/app/nodes", cta: "See the hospitals", forceable: ready.forceable === true };
+      forceable: ready.forceable === true };
   }
   if (online.length < MIN_HOSPITALS) {
     return { kind: "invite-more", title: "Invite one more hospital",
       body: `A run needs at least ${MIN_HOSPITALS} hospitals online; ${online.length ? name(online[0]) : "none"} `
         + `${online.length === 1 ? "is" : "are"} online so far.`,
-      to: "/app/join-codes", cta: "Create a join code" };
+      to: "/app/network/join-codes", cta: "Create a join code" };
   }
   const ready = startReadiness(snapshot, connection);
   const last = run ? `The last run, ${run.run_id}, ${runStateLabel(run.state)}. ` : "";
@@ -182,48 +182,34 @@ export function attention(snapshot) {
   const items = [];
   const run = snapshot.run;
   if (run && ["failed", "stalled"].includes(run.state)) {
-    items.push({ key: "run", to: "/app/audit", text: run.state === "failed"
+    items.push({ key: "run", to: "/app/security", text: run.state === "failed"
       ? `Run ${run.run_id} failed. The activity log says where it stopped.`
       : `Run ${run.run_id} stalled: no online hospital is working on it any more.` });
   }
   if (run?.state === "ended_without_consensus") {
     items.push({ key: "run", text: `Run ${run.run_id} ended without agreement: it used all ${run.total_rounds} rounds `
-      + "and the hospitals still hold different models.", to: "/app/training" });
+      + "and the hospitals still hold different models.", to: "/app/runs" });
   }
   for (const n of run?.missing || []) {
     items.push({ key: `missing-${n.node_id}`, text: `${name(n)} never took part in run ${run.run_id}, so the model `
-      + "did not learn from its patients.", to: "/app/training" });
+      + "did not learn from its patients.", to: "/app/runs" });
   }
   const now = snapshotTime(snapshot);
   for (const n of chainHospitals(snapshot)) {
     if (n.status !== "alive") {
-      items.push({ key: `down-${n.node_id}`, text: `${name(n)} ${memberStatus(n, now).sentence}.`, to: "/app/nodes" });
+      items.push({ key: `down-${n.node_id}`, text: `${name(n)} ${memberStatus(n, now).sentence}.`, to: "/app/network" });
     }
   }
   for (const p of snapshot.proofs || []) {
     if (p.status === "rejected") {
       items.push({ key: `proof-${p.node_id}`, text: `${name(p)}'s signed check-in was refused${p.rejection ? `: ${p.rejection}` : "."}`,
-        to: "/app/nodes" });
+        to: "/app/security/check-ins" });
     }
   }
   const failed = snapshot.comm?.failed_this_round || 0;
   if (runActive(snapshot) && failed > 0) {
     items.push({ key: "failed", text: `${failed} update${failed === 1 ? "" : "s"} did not arrive in round ${snapshot.comm.round}.`,
-      to: "/app/communication" });
+      to: "/app/runs/communication" });
   }
   return items;
-}
-
-// The four numbers at the top of the Overview.
-export function keyNumbers(snapshot) {
-  const online = onlineHospitals(snapshot).length;
-  const chain = chainHospitals(snapshot).length;
-  const loss = snapshot?.network_loss?.at(-1)?.loss;
-  const proofs = snapshot?.proofs || [];
-  return [
-    { key: "online", label: "Hospitals online", value: `${online} / ${chain}` },
-    { key: "loss", label: "Network loss", value: loss == null ? "-" : loss.toFixed(3) },
-    { key: "bytes", label: runActive(snapshot) ? "Bytes this round" : "Bytes, last round", value: (snapshot?.comm?.bytes_this_round || 0).toLocaleString("en-US") },
-    { key: "proofs", label: "Proofs verified", value: `${proofs.filter((p) => p.status === "verified").length} / ${proofs.length}` },
-  ];
 }

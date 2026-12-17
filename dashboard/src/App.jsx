@@ -3,12 +3,12 @@ import favicon from "@assets/favicon.svg";
 import Topology from "./components/Topology.jsx";
 import StartDialog from "./components/StartDialog.jsx";
 import { PillButton } from "./components/ui.jsx";
-import Overview from "./pages/Overview.jsx";
+import Network from "./pages/Network.jsx";
 import TrainingMonitor from "./pages/TrainingMonitor.jsx";
 import Communication from "./pages/Communication.jsx";
 import AuditLog from "./pages/AuditLog.jsx";
 import Assessment from "./pages/Assessment.jsx";
-import Nodes from "./pages/Nodes.jsx";
+import CheckIns from "./pages/CheckIns.jsx";
 import JoinCodes from "./pages/JoinCodes.jsx";
 import Models from "./pages/Models.jsx";
 import Settings from "./pages/Settings.jsx";
@@ -116,7 +116,8 @@ function DemoNav({ route }) {
 // Its frame is the five tabs (components/ConsoleShell.jsx); a path that is no console page shows the not-found page.
 // Start, Pause and Stop live on the Runs tab; every page's header carries the run chip.
 // With demo, the pages that show the run under /demo (DEMO_ROUTES), read-only, fed by the demo hub's stream
-// (server/demo-hub.js): no Overview (its next steps are the organiser's), no Start, no organiser pages.
+// (server/demo-hub.js): the animated topology is its home; no Network tab (its next steps and Remove are the
+// organiser's), no Start, no organiser pages.
 export default function App({ route, username, onLogout, demo = false }) {
   const { snapshot, connection } = useSnapshot({ demo });
   const [starting, setStarting] = useState(false);
@@ -151,11 +152,13 @@ export default function App({ route, username, onLogout, demo = false }) {
       {!demo && <StartDialog open={starting} snapshot={snapshot} connection={connection} onClose={() => setStarting(false)} />}
       <main hidden={waiting} className={demo ? undefined : "console-main"}>
         {!demo && !page && <NotFound path={route} to={APP_HOME} label="Go to Network" />}
-        {!demo && page === "overview" && <Overview snapshot={snapshot} connection={connection} onStart={start} />}
-        {page === "topology" && <Topology snapshot={snapshot} />}
+        {!demo && page === "network" && (
+          <Network snapshot={snapshot} connection={connection} username={username} onStart={start} />
+        )}
+        {demo && page === "topology" && <Topology snapshot={snapshot} />}
         {page === "training" && <TrainingMonitor snapshot={snapshot} />}
         {page === "communication" && <Communication snapshot={snapshot} />}
-        {page === "nodes" && <Nodes snapshot={snapshot} />}
+        {page === "check-ins" && <CheckIns snapshot={snapshot} />}
         {page === "audit" && <AuditLog snapshot={snapshot} />}
         {!demo && page === "assessment" && <Assessment snapshot={snapshot} />}
         {!demo && page === "join-codes" && <JoinCodes />}

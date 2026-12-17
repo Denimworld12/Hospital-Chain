@@ -86,7 +86,7 @@ describe("the console header", () => {
   test("marks the tab of the page shown as current, on its home and on its other pages", () => {
     const current = (route) => links(section(header(route), "console-tabs")).filter((t) => t.current);
     assert.deepEqual(current("/app/network"), [{ href: "/app/network", current: "page", tab: "network", text: "Network" }]);
-    assert.deepEqual(current("/app/network/nodes").map((t) => [t.tab, t.current]), [["network", "true"]]);
+    assert.deepEqual(current("/app/network/join-codes").map((t) => [t.tab, t.current]), [["network", "true"]]);
     assert.deepEqual(current("/app/runs/communication").map((t) => [t.tab, t.current]), [["runs", "true"]]);
     assert.deepEqual(current("/app/security").map((t) => [t.tab, t.current]), [["security", "page"]]);
     assert.deepEqual(current("/app/settings").map((t) => [t.tab, t.current]), [["settings", "page"]]);
@@ -154,7 +154,7 @@ describe("the phone's bottom bar", () => {
 
   test("marks the current tab like the header does", () => {
     assert.deepEqual(bar("/app/runs").filter((t) => t.current).map((t) => [t.tab, t.current]), [["runs", "page"]]);
-    assert.deepEqual(bar("/app/network/topology").filter((t) => t.current).map((t) => [t.tab, t.current]),
+    assert.deepEqual(bar("/app/network/join-codes").filter((t) => t.current).map((t) => [t.tab, t.current]),
       [["network", "true"]]);
     assert.deepEqual(bar("/app/nope").filter((t) => t.current), []);
   });
@@ -162,12 +162,15 @@ describe("the phone's bottom bar", () => {
 
 describe("a tab's pages", () => {
   test("show under the header for a tab of more than one page, the current one marked", () => {
-    const sub = links(section(html(shell.TabPages, { route: "/app/network/nodes" }), "tab-pages"));
+    const sub = links(section(html(shell.TabPages, { route: "/app/network/join-codes" }), "tab-pages"));
     assert.deepEqual(sub.map((l) => [l.text, l.href, l.current]), [
-      ["Overview", "/app/network", undefined], ["Topology", "/app/network/topology", undefined],
-      ["Nodes", "/app/network/nodes", "page"], ["Join codes", "/app/network/join-codes", undefined],
+      ["Members", "/app/network", undefined], ["Join codes", "/app/network/join-codes", "page"],
     ]);
-    assert.equal(html(shell.TabPages, { route: "/app/security" }), "");
+    const security = links(section(html(shell.TabPages, { route: "/app/security/check-ins" }), "tab-pages"));
+    assert.deepEqual(security.map((l) => [l.text, l.href, l.current]), [
+      ["Audit log", "/app/security", undefined], ["Signed check-ins", "/app/security/check-ins", "page"],
+    ]);
+    assert.equal(html(shell.TabPages, { route: "/app/settings" }), "");
     assert.equal(html(shell.TabPages, { route: "/app/nope" }), "");
   });
 });

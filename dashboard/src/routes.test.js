@@ -34,15 +34,17 @@ test("the console has five tabs, Network first and home", () => {
   for (const t of APP_TABS) assert.equal(t.pages[0].path, t.path, t.key);
 });
 
-test("every console page lives under its tab, and today's pages are all still there", () => {
+test("every console page lives under its tab; Network replaces the Overview, Topology and Nodes pages", () => {
   assert.deepEqual(APP_ROUTES.map((r) => [r.path, r.page]), [
-    ["/app/network", "overview"], ["/app/network/topology", "topology"], ["/app/network/nodes", "nodes"],
-    ["/app/network/join-codes", "join-codes"],
+    ["/app/network", "network"], ["/app/network/join-codes", "join-codes"],
     ["/app/runs", "training"], ["/app/runs/communication", "communication"],
     ["/app/models", "models"], ["/app/models/assessment", "assessment"],
-    ["/app/security", "audit"],
+    ["/app/security", "audit"], ["/app/security/check-ins", "check-ins"],
     ["/app/settings", "settings"],
   ]);
+  for (const retired of ["overview", "topology", "nodes"]) {
+    assert.ok(!APP_ROUTES.some((r) => r.page === retired), `no console page "${retired}"`);
+  }
   for (const r of APP_ROUTES) {
     assert.ok(r.path.startsWith(`/app/${r.tab}`), r.path);
     assert.deepEqual(resolve(r.path), { kind: "app", path: r.path });
@@ -56,8 +58,10 @@ test("every console page lives under its tab, and today's pages are all still th
 test("every old console address goes to the page's new home", () => {
   assert.deepEqual(MOVED, {
     "/app": "/app/network",
-    "/app/topology": "/app/network/topology",
-    "/app/nodes": "/app/network/nodes",
+    "/app/topology": "/app/network",
+    "/app/nodes": "/app/network",
+    "/app/network/topology": "/app/network",
+    "/app/network/nodes": "/app/network",
     "/app/join-codes": "/app/network/join-codes",
     "/app/training": "/app/runs",
     "/app/communication": "/app/runs/communication",
@@ -73,11 +77,16 @@ test("every old console address goes to the page's new home", () => {
   assert.equal(pageOf(MOVED["/app/training"]), "training");
   assert.equal(pageOf(MOVED["/app/audit"]), "audit");
   assert.equal(pageOf(MOVED["/app/join-codes"]), "join-codes");
+  // the retired pages' addresses, old and R2's, all open the Network tab
+  for (const old of ["/app", "/app/topology", "/app/nodes", "/app/network/topology", "/app/network/nodes"]) {
+    assert.equal(pageOf(MOVED[old]), "network", old);
+  }
 });
 
 test("the active tab is the tab of the page shown, its sub-pages included", () => {
   assert.equal(tabOf("/app/network").key, "network");
-  assert.equal(tabOf("/app/network/topology").key, "network");
+  assert.equal(tabOf("/app/security/check-ins").key, "security");
+  assert.equal(tabOf("/app/network/topology"), null, "a retired page has no tab of its own (it redirects)");
   assert.equal(tabOf("/app/network/join-codes").key, "network");
   assert.equal(tabOf("/app/runs").key, "runs");
   assert.equal(tabOf("/app/runs/communication").key, "runs");
@@ -93,9 +102,10 @@ test("the active tab is the tab of the page shown, its sub-pages included", () =
 test("the read-only demo is public, under /demo, with only the pages that show the run", () => {
   assert.deepEqual(DEMO_ROUTES.map((r) => r.path), ["/demo", "/demo/nodes", "/demo/training", "/demo/communication", "/demo/audit"]);
   for (const { path } of DEMO_ROUTES) assert.deepEqual(resolve(path), { kind: "demo", path });
-  // each stands for the console page it replays: the topology is the demo's home, and there is no Overview
-  assert.deepEqual(DEMO_ROUTES.map((r) => r.page), ["topology", "nodes", "training", "communication", "audit"]);
-  for (const r of DEMO_ROUTES) assert.ok(APP_ROUTES.some((a) => a.page === r.page), r.page);
+  // the animated topology is the demo's home (the console has the quiet training order instead), /demo/nodes shows
+  // the signed check-ins, and there is no Network tab
+  assert.deepEqual(DEMO_ROUTES.map((r) => r.page), ["topology", "check-ins", "training", "communication", "audit"]);
+  for (const r of DEMO_ROUTES.slice(1)) assert.ok(APP_ROUTES.some((a) => a.page === r.page), r.page);
   assert.deepEqual(resolve("/demo/"), { kind: "demo", path: "/demo" });
   // signing in never sends the browser on to the demo
   assert.equal(safeNext("/demo/nodes"), APP_HOME);
@@ -123,7 +133,8 @@ test("a not-found page leads back into the demo under /demo, and to the landing 
 });
 
 test("a bookmark of an old hash page opens that page's new home", () => {
-  assert.deepEqual(resolve("/", "#/"), { redirect: "/app/network/topology" }); // #/ was the topology page
+  assert.deepEqual(resolve("/", "#/"), { redirect: "/app/network" }); // #/ was the topology page
+  assert.deepEqual(resolve("/", "#/nodes"), { redirect: "/app/network" });
   assert.deepEqual(resolve("/", "#/training"), { redirect: "/app/runs" });
   assert.deepEqual(resolve("/", "#/join-codes"), { redirect: "/app/network/join-codes" });
   assert.deepEqual(resolve("/", "#/audit"), { redirect: "/app/security" });
@@ -131,10 +142,11 @@ test("a bookmark of an old hash page opens that page's new home", () => {
 });
 
 test("after signing in the browser only goes on to a console page, never another site", () => {
-  assert.equal(safeNext("/app/network/nodes"), "/app/network/nodes");
+  assert.equal(safeNext("/app/network/join-codes"), "/app/network/join-codes");
+  assert.equal(safeNext("/app/network/nodes"), "/app/network");
   assert.equal(safeNext("/app/runs?x=1#y"), "/app/runs");
   // an old address goes on to its new home
-  assert.equal(safeNext("/app/nodes"), "/app/network/nodes");
+  assert.equal(safeNext("/app/nodes"), "/app/network");
   assert.equal(safeNext("/app/audit/"), "/app/security");
   for (const bad of [null, undefined, "", "/", "/signin", "//evil.example/app", "https://evil.example/app",
     "/app/../signin", "/appx", "/app/nope", "javascript:alert(1)"]) {
