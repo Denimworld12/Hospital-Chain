@@ -80,7 +80,7 @@ const COMM = ["round", "bytes_this_round", "full_precision_bytes_this_round", "r
   "failed_this_round", "hospitals_this_round", "total_bytes", "ref32_total_bytes", "coordinate_bytes_total", "messages_total",
   "d", "bits", "hospitals", "links", "packets_per_round"];
 const MODEL = ["available", "run_id", "run_state", "engine", "round", "converged_round", "hospitals", "features", "weights",
-  "max_distance", "max_residual", "all_done", "final", "older_versions"];
+  "max_residual", "all_done", "final", "older_versions"];
 
 export function publicSnapshot(s) {
   if (!isObject(s)) return s;
