@@ -419,6 +419,12 @@ public static class MedChainAcceptAnyCert {
     $dockerExe = Get-Command docker -ErrorAction SilentlyContinue
     $nodeYml = [IO.Path]::Combine($Dir, "deploy", "node.yml")
     if ($dockerExe -and (Test-Path $nodeYml)) {
+        & docker info *> $null
+        if ($LASTEXITCODE -ne 0) {
+            # its container (restart: unless-stopped) would come back next to this one when Docker starts
+            Say "  [!] Docker is not running, so a hospital this laptop ran in Docker could not be checked. If it ran one,"
+            Say "      run this once Docker is up: docker compose --project-directory `"$Dir`" -f `"$nodeYml`" down"
+        }
         $inDocker = @(& docker compose --project-directory $Dir -f $nodeYml ps -q 2>$null | Where-Object { "$_".Trim() })
         if ($inDocker.Count -gt 0) {
             Say "This laptop runs the hospital in Docker: stopping that one, so the native program replaces it..."

@@ -89,7 +89,8 @@ PRUNE_DIRS = {"__pycache__", "tests", "test", "idlelib", "tkinter", "turtledemo"
 PRUNE_TOP = ["share", "include", "lib/tcl8.6", "lib/tk8.6", "lib/itcl4.2.4", "lib/thread2.8.10", "tcl"]
 KEEP_TESTS = {"numpy/_core/tests", "numpy/testing"}  # importable modules numpy loads at runtime (keep them)
 # wheel folders no node imports: onnxruntime's model-conversion tools and torch's experimental pruning code hold
-# the bundle's longest paths
+# the bundle's longest paths. Code that imports from one of them (onnxruntime.tools, onnxruntime.quantization's
+# tools, torch.ao.pruning._experimental) fails inside the bundle only: smoke_bundle.py imports the node to catch it
 PRUNE_SITE = ["onnxruntime/tools", "torch/ao/pruning/_experimental"]
 # the longest path inside a Windows bundle, relative to its folder: Windows refuses paths over 259 characters, and the
 # installer (install-native.ps1) unpacks under the hospital's own folder

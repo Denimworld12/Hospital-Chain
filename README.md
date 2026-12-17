@@ -1397,18 +1397,18 @@ on the computer.
 
 | System | Release file | Download | Unpacked |
 | --- | --- | ---: | ---: |
-| macOS 14+, Apple Silicon | `medchain-node-<release>-macos-arm64.tar.gz` | 258 MB | 766 MB |
-| macOS 13+, Intel | `medchain-node-<release>-macos-x64.tar.gz` | measured by CI | |
+| macOS 14+, Apple Silicon | `medchain-node-<release>-macos-arm64.tar.gz` | 258 MB | 765 MB |
+| macOS 13+, Intel | `medchain-node-<release>-macos-x64.tar.gz` | 349 MB | 1076 MB |
 | Windows 10/11, x64 | `medchain-node-<release>-windows-x64.zip` | 351 MB | 873 MB |
-| Linux (glibc 2.28+), x64 | `medchain-node-<release>-linux-x64.tar.gz` (`.deb` 274 MB) | 385 MB | 1187 MB |
-| Linux (glibc 2.28+), arm64 | `medchain-node-<release>-linux-arm64.tar.gz` (`.deb` 222 MB) | 320 MB | 968 MB |
+| Linux (glibc 2.28+), x64 | `medchain-node-<release>-linux-x64.tar.gz` (`.deb` 274 MB) | 384 MB | 1186 MB |
+| Linux (glibc 2.28+), arm64 | `medchain-node-<release>-linux-arm64.tar.gz` (`.deb` 222 MB) | 320 MB | 967 MB |
 
-The macOS arm64 figures are from a local build (torch alone is 260 MB unpacked,
-onnxruntime 75 MB and scipy 67 MB); the Windows and Linux figures are from the CI build of
-pull request 49, before `onnxruntime/tools` was pruned from the bundles (each is a little
-smaller now); the macOS Intel figure is measured by CI. Each workflow run writes every
-bundle's sizes to its summary. Compare the 2 GB node image. Intel Macs get torch 2.2.2, numpy 1.26.4 and
-onnxruntime 1.23.2, the last versions with Intel macOS wheels; the unit tests pass on those
+All figures are from the CI build of pull request 49 (every workflow run writes each
+bundle's sizes to its summary). torch is the largest part of every bundle (260 MB unpacked
+on Apple Silicon, 513 MB on Intel macOS, 626 MB on Linux x64), then scipy, onnxruntime and
+scikit-learn. Compare the 2 GB node image. Intel Macs get torch 2.2.2, numpy 1.26.4 and
+onnxruntime 1.23.2, the last versions with Intel macOS wheels, and xgboost 3.0.5, the last
+whose OpenMP needs are met by the libomp scikit-learn ships; the unit tests pass on those
 versions too.
 
 **Release step:** the hub's Join codes page leads with the Docker command until the hub is
@@ -1429,8 +1429,10 @@ alternative. Each one:
    even that is too long and Windows long paths are off). It runs the new program's `version` first and keeps the
    previous release until the new one is running; if the new one starts and then stops, it puts the hospital
    back on the previous one and says so. A hospital this computer ran with the Docker installer is stopped
-   (`docker compose down` on its kit) before the native one starts, so the two never share a port and keys;
-   switching back to Docker is running `install.sh` again;
+   (`docker compose down` on its kit) before the native one starts, so the two never share a port and keys.
+   The Docker installers do not do the reverse: to switch back to Docker, first stop the native node and
+   remove its autostart (the **Uninstall** steps below, keeping `~/MedChain`), then run `install.sh` or
+   `install.ps1` again;
 4. enrolls with `medchain-node enroll`;
 5. starts the node in the background, so it starts again when you log in:
    - macOS: a launchd agent, `~/Library/LaunchAgents/org.medchain.node.plist`;

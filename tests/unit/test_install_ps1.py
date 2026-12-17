@@ -38,6 +38,8 @@ STUBS = {
         {{ printf '%s{SEP}' "$@"; printf '\\n'; }} >>"$STUB_LOG"
         case " $* " in *" exec "*) echo "${{REGISTER_LINE:-registration}}"; exit "${{REGISTER_EXIT:-0}}" ;; esac
         case " $* " in *" down "*) exit 0 ;; esac
+        # DOCKER_DOWN=1: the Docker daemon does not answer
+        [ "$1" = info ] && [ "${{DOCKER_DOWN:-0}}" = 1 ] && exit 1
         # `compose ps --status running -q node`: the container's id while it runs (NODE_RUNNING=0: it stopped)
         case " $* " in *" ps "*) [ "${{NODE_RUNNING:-1}}" = 1 ] && echo 3f9a0c1d2e; exit 0 ;; esac
         case " $* " in *" logs "*) printf 'node-1  | starting hospital\\nnode-1  | config error: NODE_PORT is not a number\\n'; exit 0 ;; esac

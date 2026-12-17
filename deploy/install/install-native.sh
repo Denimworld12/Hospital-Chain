@@ -309,6 +309,13 @@ if command -v docker >/dev/null 2>&1 && [ -f "$DIR/deploy/node.yml" ] &&
             "Run: docker compose --project-directory \"$DIR\" -f \"$DIR/deploy/node.yml\" down , then run the same command again." \
             "This computer is enrolled; its keys are in $DIR."
 fi
+# Docker not running now: its container (restart: unless-stopped) would come back next to this one when Docker starts
+if command -v docker >/dev/null 2>&1 && [ -f "$DIR/deploy/node.yml" ] && ! docker info >/dev/null 2>&1 </dev/null; then
+  printf '  [!] Docker is not running, so a hospital this computer ran in Docker could not be checked. If it ran one,
+'
+  printf '      run this once Docker is up: docker compose --project-directory "%s" -f "%s/deploy/node.yml" down
+' "$DIR" "$DIR"
+fi
 # the node checks in with the hub only when it starts: a running one is restarted, so step 10 sees the hub's answer of now
 SERVICE=${MEDCHAIN_SERVICE:-auto}
 if [ "$SERVICE" = auto ]; then

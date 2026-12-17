@@ -59,8 +59,9 @@ or newer (Apple Silicon) or 13 or newer (Intel), or Linux with glibc 2.28 or new
    keeps your keys. A new release replaces the old one only once it is running (if it
    starts and then stops, you are put back on the old one). macOS and Linux restart a
    crashed hospital; Windows does not until you next sign in. If this laptop ran the
-   hospital with the Docker way below, this command stops that container first; to go back
-   to Docker, run the Docker command again.
+   hospital with the Docker way below, this command stops that container first. The Docker command does not
+   stop a native hospital: to go back to Docker, first stop the native one and remove its autostart
+   (README, "Uninstall", keeping the MedChain folder), then run the Docker command again.
 
 At the end it prints three commands with their full paths: **Watch it**
 (`medchain-node logs --kit ~/MedChain -f`), **Leave** (`medchain-node leave --kit

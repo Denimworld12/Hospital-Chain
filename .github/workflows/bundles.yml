@@ -37,8 +37,11 @@ on:
   pull_request:
     paths:
       - packaging/**
-      - node/native.py
-      - node/requirements.txt
+      - node/**
+      - directory/**
+      - scripts/pki.py
+      - scripts/preflight.py
+      - deploy/node.yml
       - .github/workflows/bundles.yml
 
 env:

@@ -79,6 +79,7 @@ STUBS = {
     "docker": """\
         echo "docker $*" >>"$STUB_LOG.docker"
         case "$*" in
+          info) [ "${DOCKER_DOWN:-0}" = 1 ] && exit 1; exit 0 ;;
           *"ps -q"*) [ "${DOCKER_RUNNING:-0}" = 1 ] && echo abc123; exit 0 ;;
         esac
         exit 0""",
@@ -347,6 +348,25 @@ def test_no_docker_command_runs_when_no_docker_hospital_is_running(tmp_path):
     r, _ = run_installer(tmp_path, **UNATTENDED)
     assert r.returncode == 0, r.stdout + r.stderr
     assert " down" not in read(tmp_path / "calls.log.docker")
+
+
+def test_a_docker_kit_with_docker_not_running_gets_a_hint_to_stop_it_later(tmp_path):
+    kit = tmp_path / "MedChain"
+    (kit / "deploy").mkdir(parents=True)
+    (kit / "deploy" / "node.yml").write_text("services: {}\n")
+    r, _ = run_installer(tmp_path, DOCKER_DOWN="1", **UNATTENDED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Docker is not running" in r.stdout
+    assert f'compose --project-directory "{kit}" -f "{kit}/deploy/node.yml" down' in r.stdout
+
+
+def test_no_docker_hint_when_docker_answers(tmp_path):
+    kit = tmp_path / "MedChain"
+    (kit / "deploy").mkdir(parents=True)
+    (kit / "deploy" / "node.yml").write_text("services: {}\n")
+    r, _ = run_installer(tmp_path, **UNATTENDED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Docker is not running" not in r.stdout
 
 
 def test_the_release_is_fetched_over_https_only(tmp_path):

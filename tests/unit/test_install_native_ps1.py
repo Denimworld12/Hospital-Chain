@@ -221,6 +221,16 @@ def test_a_hospital_left_running_in_docker_is_stopped_before_the_native_one_star
     assert any(a[:1] == ["compose"] and "down" in a for a in argvs)
 
 
+def test_a_docker_kit_with_docker_not_running_gets_a_hint_to_stop_it_later(tmp_path, hub):
+    kit = tmp_path / "MedChain"
+    (kit / "deploy").mkdir(parents=True)
+    (kit / "deploy" / "node.yml").write_text("services: {}\n")
+    r, _ = run_installer(tmp_path, hub, DOCKER_DOWN="1", **UNATTENDED)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "Docker is not running" in out and " down" in out
+
+
 def test_an_http_release_address_is_refused(tmp_path, hub):
     r, argvs = run_installer(tmp_path, hub, bundle=None, MEDCHAIN_RELEASES="http://releases.invalid", **UNATTENDED)
     assert r.returncode == 1 and "only over https" in r.stdout + r.stderr, r.stdout + r.stderr
@@ -236,9 +246,15 @@ def long_paths_enabled():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the MAX_PATH refusal applies on Windows only")
-@pytest.mark.skipif(long_paths_enabled(), reason="Windows long paths are on here, so no folder is too long")
 def test_a_folder_too_long_for_windows_paths_is_refused_before_anything_is_unpacked(tmp_path, hub):
+    if long_paths_enabled():
+        # CI's Windows job turns long paths off and sets this, so the refusal is proven there, not skipped
+        if os.environ.get("MEDCHAIN_TEST_REQUIRE_SHORT_PATHS"):
+            pytest.fail("Windows long paths are on here: this test cannot prove the refusal (turn LongPathsEnabled off)")
+        pytest.skip("Windows long paths are on here, so no folder is too long")
     long_dir = tmp_path / ("a" * 60) / ("b" * 60)
+    # the folder alone fits, but the program's longest file under it would not: only the refusal stops the unpack
+    assert len(str(long_dir)) < 259
     r, argvs = run_installer(tmp_path, hub, MEDCHAIN_DIR=str(long_dir), **UNATTENDED)
     out = r.stdout + r.stderr
     assert r.returncode == 1 and "too long a folder" in out and "shorter folder" in out, out
