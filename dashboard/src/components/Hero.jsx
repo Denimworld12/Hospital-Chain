@@ -19,9 +19,10 @@ export default function Hero({ engine, hospitals }) {
         </h1>
         <p className="script hero__tagline">learning together, data stays home</p>
         <p className="hero__body">
-          {count} hospital{hospitals === 1 ? "" : "s"} train one heart-disease model together, and hospitals
-          can join or leave while they do. Patient records never leave the building: only model updates
-          travel between neighbouring nodes.
+          {hospitals === 1
+            ? "One hospital trains the heart-disease model so far, and more hospitals can join while it does."
+            : `${count} hospitals train one heart-disease model together, and hospitals can join or leave while they do.`}{" "}
+          Patient records never leave the building: only model updates travel between neighbouring nodes.
         </p>
         <p className="tag">Engine: {engine}</p>
       </div>
