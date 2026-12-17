@@ -6,8 +6,10 @@
 // assessment requests to the hospital node the user picks (inference only; the
 // patient inputs pass straight through and are not stored).
 //
-// Everything but the login screen needs the admin's session (server/auth.js): the snapshot
-// WebSocket, the buttons, the relay and the admin page's join codes (server/admin.js).
+// The UI's pages (the public landing and sign-in pages, and the dashboard under /app) are static files
+// anyone can load: every path that is not /api answers with index.html. Everything with data needs the
+// admin's session (server/auth.js): the snapshot WebSocket, the buttons, the relay and the admin page's
+// join codes (server/admin.js).
 
 import http from "node:http";
 import fs from "node:fs";

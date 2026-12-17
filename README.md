@@ -115,8 +115,8 @@ command fetches everything it needs.
    - **Mac or Linux:** `export MEDCHAIN_ADMIN_PASSWORD='choose-at-least-10-characters'`
 4. Start it: `docker compose up -d --build --wait` (or `make up`). This starts three
    hospitals, the directory, the observer, Postgres and the dashboard.
-5. Open <http://localhost:8080>, log in as `admin` with that password and press **START
-   TRAINING ROUND**. `docker compose down` stops it.
+5. Open <http://localhost:8080>, press **SIGN IN**, log in as `admin` with that password
+   and press **START TRAINING ROUND**. `docker compose down` stops it.
 
 **Next:** [Running it](#running-it) explains each step. [Windows step by step](#windows-step-by-step-docker-and-tailscale-only)
 sets up a hub that hospitals on other laptops join. [Running on separate machines](#running-on-separate-machines)
@@ -372,15 +372,25 @@ model weights can say something about the data they were trained on.
 
 ### 2. Open the dashboard
 
-Open <http://localhost:8080> in a browser and log in. The dashboard has one admin
-account and shows nothing, not even the live snapshot, to anyone without its session
-(`dashboard/server/auth.js`). The account (user `admin`) is created on first run from
+Open <http://localhost:8080> in a browser. It opens on MedChain's public landing page;
+**SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
+opens under `/app` (`/app/training`, `/app/nodes`, `/app/join-codes` and so on: each page
+has its own address, so a reload or a bookmark comes back to it, and a bookmark from before
+`/app` is sent on to its page). The landing and sign-in pages are only the UI's static
+files: they show no live data. Everything with data needs the admin's session: every
+`/api` route and the live snapshot WebSocket refuse a browser without one, on any page
+(`dashboard/server/auth.js`), and a signed-out visit to an `/app` page goes to the
+sign-in page first and back to that page after.
+
+![The public landing page at the hub's address: MedChain, collaborative training network, and SIGN IN](docs/screenshots/landing.png)
+
+The dashboard has one admin account (user `admin`), created on first run from
 `MEDCHAIN_ADMIN_PASSWORD` (at least 10 characters): set it before `make up`, or in
-`hub.env` for `make hub`. Without it nobody can log in, and the login screen says to
+`hub.env` for `make hub`. Without it nobody can log in, and the sign-in page says to
 set it and restart the dashboard.
 
 The password is stored as a bcrypt hash. The session is an httpOnly, SameSite=Strict
-cookie (12 hours; **LOG OUT** in the top bar ends it), and Postgres keeps only its
+cookie (12 hours; **LOG OUT** in the top bar ends it and goes back to the landing page), and Postgres keeps only its
 SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN CODES**
 (admin) creates and revokes the one-time codes hospitals enroll with (see
 [Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **NODES**
@@ -1034,7 +1044,7 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
    ```
 
 7. **Make a join code.**
-   - Open <http://localhost:8080> and log in as `admin` with that password.
+   - Open <http://localhost:8080>, press **SIGN IN** and log in as `admin` with that password.
    - Click **JOIN CODES**, then **CREATE A JOIN CODE**.
    - Send the friend the code and the **Windows (PowerShell)** command shown under it,
      which already has your hub address. Select the text and copy it (there is no Copy

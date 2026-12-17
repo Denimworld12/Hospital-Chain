@@ -1,0 +1,49 @@
+// node --test: the UI's routes (src/routes.js): public pages, the dashboard under /app, the old hash links.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { APP_ROUTES, resolve, safeNext, signInFor } from "./routes.js";
+
+test("the landing page and the sign-in page are public pages", () => {
+  assert.deepEqual(resolve("/"), { kind: "landing", path: "/" });
+  assert.deepEqual(resolve("/signin"), { kind: "signin", path: "/signin" });
+  assert.deepEqual(resolve("/signin/"), { kind: "signin", path: "/signin" });
+});
+
+test("every dashboard page lives under /app", () => {
+  assert.deepEqual(APP_ROUTES.map((r) => r.path), [
+    "/app", "/app/training", "/app/communication", "/app/nodes", "/app/audit", "/app/assessment", "/app/join-codes",
+  ]);
+  for (const { path } of APP_ROUTES) assert.deepEqual(resolve(path), { kind: "app", path });
+  assert.deepEqual(resolve("/app/"), { kind: "app", path: "/app" });
+  assert.deepEqual(resolve("/app/nodes/"), { kind: "app", path: "/app/nodes" });
+});
+
+test("an unknown page goes to the dashboard's home under /app and to the landing page elsewhere", () => {
+  assert.deepEqual(resolve("/app/nope"), { redirect: "/app" });
+  assert.deepEqual(resolve("/application"), { redirect: "/" });
+  assert.deepEqual(resolve("/nodes"), { redirect: "/" });
+  assert.deepEqual(resolve(""), { kind: "landing", path: "/" });
+});
+
+test("a bookmark of an old hash page opens that page under /app", () => {
+  assert.deepEqual(resolve("/", "#/"), { redirect: "/app" });
+  assert.deepEqual(resolve("/", "#/training"), { redirect: "/app/training" });
+  assert.deepEqual(resolve("/", "#/join-codes"), { redirect: "/app/join-codes" });
+  assert.deepEqual(resolve("/", "#/something-else"), { kind: "landing", path: "/" });
+});
+
+test("after signing in the browser only goes on to a dashboard page, never another site", () => {
+  assert.equal(safeNext("/app/nodes"), "/app/nodes");
+  assert.equal(safeNext("/app/nodes?x=1#y"), "/app/nodes");
+  for (const bad of [null, undefined, "", "/", "/signin", "//evil.example/app", "https://evil.example/app",
+    "/app/../signin", "/appx", "/app/nope", "javascript:alert(1)"]) {
+    assert.equal(safeNext(bad), "/app", String(bad));
+  }
+});
+
+test("a signed-out visit to a dashboard page goes to sign in, and comes back to that page", () => {
+  assert.equal(signInFor("/app"), "/signin");
+  assert.equal(signInFor("/app/join-codes"), "/signin?next=%2Fapp%2Fjoin-codes");
+  assert.equal(safeNext(new URLSearchParams("next=%2Fapp%2Fjoin-codes").get("next")), "/app/join-codes");
+});
