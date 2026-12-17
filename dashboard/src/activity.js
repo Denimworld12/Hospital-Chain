@@ -88,6 +88,33 @@ export function describe(e, names = {}, now = Date.now()) {
     case "rejoin_refused":
       return { text: `${name(e.sender)} tried to come back and was refused`, who: name(e.sender), tag: CHECK,
         detail: d.reason || null };
+    case "stop_accepted":
+      return { text: `The hospitals agreed to stop the run${where ? ` at ${where}` : ""}`, who: "Network",
+        detail: d.stop_at != null ? `Stopping at round ${d.stop_at}` : null };
+    case "run_waiting": {
+      const waitingFor = (d.for || []).map((id) => d.names?.[id] || name(id));
+      return { text: `The run is waiting for ${list(waitingFor) || "a hospital"}${where ? ` at ${where}` : ""}`,
+        who: "Network",
+        detail: "It goes on by itself when they are back, and ends without agreement if the wait runs out" };
+    }
+    case "run_wait_ended": {
+      const waited = (d.waited_for || []).map(name);
+      const verb = d.outcome === "removed" ? "went on without" : "stopped waiting for";
+      return { text: `The run ${verb} ${list(waited) || "a hospital"}${where ? ` at ${where}` : ""}`, who: "Network",
+        detail: d.how || null };
+    }
+    case "snapshot_rejected":
+      return { text: `${name(e.receiver)} refused a catch-up copy from ${name(e.sender)}`, who: name(e.sender),
+        tag: CHECK, detail: d.reason || null };
+    case "round_rolled_back":
+      return { text: `${node} threw away a bad training step${where ? ` at ${where}` : ""} and kept its previous model`,
+        who: node, detail: null };
+    case "checkpoint_not_resumed":
+      return { text: `${node} restarted and could not continue from its saved progress`, who: node,
+        detail: d.reason || null };
+    case "rejoined_from_checkpoint":
+      return { text: `${node} restarted and rejoined the run from its saved progress${where ? ` at ${where}` : ""}`,
+        who: node };
     case "model_released":
       return { text: `${node} released its final model of the run`, who: node };
     case "update_received":
@@ -151,7 +178,8 @@ export function activityLog(entries, names = {}, now = Date.now()) {
     const s = describe(e, names, now);
     const span = rounds(e);
     const repeat = e.times > 1 && !["run_started", "run_paused", "run_resumed", "run_stopped", "run_completed",
-      "consensus_detected", "membership_changed", "run_start_forced", "membership_equivocation"].includes(e.event)
+      "consensus_detected", "membership_changed", "run_start_forced", "membership_equivocation", "stop_accepted",
+      "run_waiting", "run_wait_ended"].includes(e.event)
       ? `${e.times} times${span && span.startsWith("rounds") ? `, ${span}` : ""}` : null;
     return { id: e.id, when: whenText(e.ts, now), ts: e.ts, text: s.text, who: s.who, tag: s.tag || null,
       detail: s.detail || null, repeat, run: e.run_id || null };

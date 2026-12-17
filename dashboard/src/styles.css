@@ -1616,6 +1616,27 @@ a.pill {
   overflow-wrap: anywhere;
 }
 
+.check-ins__id {
+  display: block;
+  color: var(--mc-text-3);
+  font-family: var(--font-journal);
+  font-size: 12px;
+}
+
+.check-ins__facts {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--mc-text-3);
+  font-size: 12.5px;
+}
+
+.check-ins__facts [data-fact="fingerprint"] {
+  font-family: var(--font-journal);
+  overflow-wrap: anywhere;
+}
+
 .check-ins__why {
   flex-basis: 100%;
   color: var(--mc-ink-orange);

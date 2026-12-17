@@ -277,6 +277,50 @@ def test_the_dashboard_needs_the_admins_login():
     assert client.get("/api/snapshot").status_code == 401
 
 
+def test_the_activity_log_hides_routine_traffic_and_groups_one_fact_into_one_entry():
+    """The Security tab's query (dashboard/server/activity.js ACTIVITY_SQL) against the stack's real Postgres: rows
+    seeded under a run of their own, read back through /api/activity as the organiser, then removed."""
+    run = f"activity-check-{int(time.time() * 1000)}"
+    seed = [
+        # routine traffic: verified updates and catch-up copies served are never entries
+        *[("act-a", "update_received", r, "act-b", "act-a", {"verified": True}) for r in range(1, 6)],
+        ("act-a", "update_received", 6, "act-b", "act-a", {}),
+        ("act-b", "snapshot_served", 7, "act-b", "act-a", {}),
+        ("act-b", "snapshot_resync", 7, "act-b", "act-a", {}),
+        # a tampered update is not routine: it stays
+        ("act-a", "update_received", 8, "act-b", "act-a", {"verified": False}),
+        # a refusal repeated every round is one entry, with how often and over which rounds
+        *[("act-a", "neighbour_unreachable", r, "act-a", "act-c", {"error": "timeout"}) for r in (9, 10, 11)],
+        # a fact every hospital logs is one entry for the network
+        ("act-a", "run_started", None, None, None, {"initiated_by": "dashboard"}),
+        ("act-b", "run_started", None, None, None, {"initiated_by": "dashboard"}),
+        ("act-a", "stop_accepted", 12, None, None, {"stop_at": 14}),
+        ("act-b", "stop_accepted", 12, None, None, {"stop_at": 14}),
+        # a refused catch-up copy repeats like a refused update
+        *[("act-a", "snapshot_rejected", None, "act-b", "act-a", {"reason": "bad signature"}) for _ in range(2)],
+    ]
+    with psycopg.connect(DB_URL) as conn:
+        for node_id, event, rnd, sender, receiver, detail in seed:
+            conn.execute("INSERT INTO audit_logs (node_id, event, run_id, round, sender, receiver, detail) "
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                         (node_id, event, run, rnd, sender, receiver, json.dumps(detail)))
+    try:
+        entries = [e for e in dash().get("/api/activity").json()["entries"] if e["run_id"] == run]
+    finally:
+        with psycopg.connect(DB_URL) as conn:
+            conn.execute("DELETE FROM audit_logs WHERE run_id = %s", (run,))
+    got = sorted((e["event"], e["times"], e["first_round"], e["round"], e["nodes"]) for e in entries)
+    assert got == sorted([
+        ("update_received", 1, 8, 8, ["act-a"]),
+        ("neighbour_unreachable", 3, 9, 11, ["act-a"]),
+        ("run_started", 2, None, None, ["act-a", "act-b"]),
+        ("stop_accepted", 2, 12, 12, ["act-a", "act-b"]),
+        ("snapshot_rejected", 2, None, None, ["act-a"]),
+    ]), got
+    tampered = next(e for e in entries if e["event"] == "update_received")
+    assert tampered["detail"] == {"verified": False}
+
+
 def test_websocket_pushes_live_snapshots():
     with ws_connect() as ws:
         first = json.loads(ws.recv(timeout=5))

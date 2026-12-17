@@ -16,7 +16,9 @@ export const ROUTINE_EVENTS = ["snapshot_served", "snapshot_resync"];
 // Facts about the whole network that every member logs once: grouped across hospitals.
 export const NETWORK_EVENTS = [
   "run_started", "run_start_forced", "run_paused", "run_resumed", "run_stopped", "run_completed",
-  "consensus_detected", "membership_changed", "membership_equivocation",
+  "consensus_detected", "membership_changed", "membership_equivocation", "stop_accepted",
+  // a run held for an offline hospital (PR 52's run-wait engine): every waiting hospital logs it
+  "run_waiting", "run_wait_ended",
 ];
 
 // Things that repeat (every round, every check-in): grouped however often they happened, with the count and the
@@ -24,7 +26,7 @@ export const NETWORK_EVENTS = [
 export const REPEATING_EVENTS = [
   "update_received", "update_rejected", "neighbour_unreachable", "round_degraded", "tls_pin_mismatch",
   "call_refused", "leave_refused", "proof_rejected", "membership_late", "membership_rejected", "rejoin_refused",
-  "enroll_rejected",
+  "enroll_rejected", "snapshot_rejected",
 ];
 
 export const ACTIVITY_ROWS = 60;

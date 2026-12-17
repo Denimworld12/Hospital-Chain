@@ -65,6 +65,38 @@ test("joins, invites and removals by the hub read as sentences with the person w
     "398 usable patient rows on its own computer");
 });
 
+test("every training event a hospital logs reads as a sentence; a refused catch-up copy is a Check", () => {
+  const read = (event, extra) => describe(entry(event, extra), names);
+  const refused = read("snapshot_rejected", { sender: "hospital-b", receiver: "hospital-a", times: 3,
+    detail: { reason: "bad signature" } });
+  assert.deepEqual([refused.text, refused.tag, refused.detail],
+    ["Harbour General refused a catch-up copy from St Mary's", "check", "bad signature"]);
+  const stop = read("stop_accepted", { nodes: ["hospital-a", "hospital-b"], times: 2, round: 212, first_round: 212,
+    detail: { stop_at: 214 } });
+  assert.deepEqual([stop.text, stop.who, stop.detail], ["The hospitals agreed to stop the run at round 212", "Network",
+    "Stopping at round 214"]);
+  assert.equal(read("round_rolled_back", { round: 40, first_round: 40 }).text,
+    "Harbour General threw away a bad training step at round 40 and kept its previous model");
+  const notResumed = read("checkpoint_not_resumed", { detail: { reason: "no neighbour is still in this run" } });
+  assert.deepEqual([notResumed.text, notResumed.detail],
+    ["Harbour General restarted and could not continue from its saved progress", "no neighbour is still in this run"]);
+  assert.equal(read("rejoined_from_checkpoint", { round: 88, first_round: 88 }).text,
+    "Harbour General restarted and rejoined the run from its saved progress at round 88");
+  // PR 52's run-wait rows
+  assert.equal(read("run_waiting", { round: 30, first_round: 30, detail: { for: ["hospital-c"], names: { "hospital-c": "Northfield Clinic" } } }).text,
+    "The run is waiting for Northfield Clinic at round 30");
+  assert.equal(read("run_wait_ended", { round: 31, first_round: 31, detail: { waited_for: ["hospital-c"], outcome: "ended" } }).text,
+    "The run stopped waiting for Northfield at round 31");
+  assert.equal(read("run_wait_ended", { detail: { waited_for: ["hospital-c"], outcome: "removed" } }).text,
+    "The run went on without Northfield");
+  const log = activityLog(["snapshot_rejected", "stop_accepted", "round_rolled_back", "checkpoint_not_resumed",
+    "rejoined_from_checkpoint", "run_waiting", "run_wait_ended"].map((ev) => entry(ev, { times: 2 })), names, NOON);
+  for (const row of log) assert.doesNotMatch(row.text, /_|: [a-z]+ [a-z]+$/, row.text);
+  // a stop every hospital accepted is one fact, not "2 times"; a repeated refusal is counted
+  assert.equal(log.find((r) => r.text.startsWith("The hospitals agreed to stop")).repeat, null);
+  assert.equal(log[0].repeat, "2 times");
+});
+
 test("an event the page has no words for is still shown, by hospital, never dropped", () => {
   const e = describe(entry("run_waiting_for_member", { nodes: ["hospital-b"] }), names);
   assert.equal(e.text, "St Mary's: run waiting for member");

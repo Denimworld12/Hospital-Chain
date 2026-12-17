@@ -24,7 +24,7 @@ import { callNode } from "./control.js";
 import { CHAIN_MEMBERS_SQL, consensusModel, nodeStatus } from "./model.js";
 import { prepareStart, relayTo } from "./relay.js";
 import { listRuns } from "./runs.js";
-import { hubSettings } from "./settings.js";
+import { hubSettings, settingsBody } from "./settings.js";
 import { send, serveStatic as serveFile } from "./static.js";
 
 const PORT = Number(process.env.PORT || 8080);
@@ -110,7 +110,7 @@ async function modelCard() {
 async function settings(user) {
   const codes = await directoryAdmin("GET", "/join-codes");
   const minutes = codes.status === 200 && Number.isFinite(codes.body?.ttl_minutes) ? codes.body.ttl_minutes : null;
-  return { ...hubSettings(), signed_in_as: user, invite_minutes: minutes };
+  return settingsBody(user, minutes);
 }
 
 const serveStatic = (req, res) => serveFile(DIST, req, res);
