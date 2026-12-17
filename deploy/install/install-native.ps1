@@ -30,7 +30,7 @@
 # (irm ... | iex) it sets $LASTEXITCODE to it instead, so that window stays open.
 
 function Install-MedChainNative($Outcome) {
-    $InstallerVersion = "1.1.0"
+    $InstallerVersion = "1.2.0"
     $Version = if ($env:MEDCHAIN_VERSION) { $env:MEDCHAIN_VERSION } else { "v$InstallerVersion" }
     $Releases = if ($env:MEDCHAIN_RELEASES) { $env:MEDCHAIN_RELEASES } else { "https://github.com/Denimworld12/Hospital-Chain/releases/download" }
     $Dir = if ($env:MEDCHAIN_DIR) { $env:MEDCHAIN_DIR } else { Join-Path $HOME "MedChain" }

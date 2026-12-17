@@ -28,7 +28,7 @@
 
 set -u
 
-INSTALLER_VERSION=1.1.0
+INSTALLER_VERSION=1.2.0
 VERSION=${MEDCHAIN_VERSION:-v$INSTALLER_VERSION}
 RELEASES=${MEDCHAIN_RELEASES:-https://github.com/Denimworld12/Hospital-Chain/releases/download}
 DIR=${MEDCHAIN_DIR:-$HOME/MedChain}

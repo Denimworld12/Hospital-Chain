@@ -107,7 +107,7 @@ test("without a session the snapshot WebSocket is refused", async () => {
 test("the public guide may ask whether the hub's release has native downloads: off unless NATIVE_BUNDLES says so, with no session", async () => {
   const off = await fetch(`${base}/api/install-info`);
   assert.equal(off.status, 200);
-  assert.deepEqual(await off.json(), { native: false, version: "v1.1.0" });
+  assert.deepEqual(await off.json(), { native: false, version: "v1.2.0" });
   for (const [value, native] of [["1", true], ["true", true], ["0", false], ["no", false]]) {
     const { child, url } = await startServer({ NATIVE_BUNDLES: value, INSTALLER_VERSION: "v1.2.0" });
     try {
