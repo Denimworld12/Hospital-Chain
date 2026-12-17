@@ -833,8 +833,9 @@ it is not once hospitals run on separate machines. So:
   round proposed by another hospital is adopted only once this node has
   detected chain-wide consensus itself: 3 consecutive rounds with every edge
   below epsilon, its own edges counted only on rounds whose update exchange
-  completed. A proposed round that has already passed is dropped. `run_completed`
-  says `converged: true` only when the node detected consensus itself
+  completed. A proposed round that has already passed is dropped. A node that
+  did not detect consensus itself ends `ended_without_consensus` and audits
+  `run_ended_without_consensus` (`converged: false`), never `run_completed`
   (`tests/unit/test_hostile_peer.py`). Known limits:
   - **Steering within the caps.** The checks stop NaN, inf, malformed packets,
     one-shot jumps and runaway magnitudes. They do not stop a neighbour from
