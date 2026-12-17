@@ -16,8 +16,11 @@ STUBS = {
         echo "docker $*" >>"$STUB_LOG"
         # `docker compose exec -T` forwards its stdin to the container, as the real one does: under `curl | bash`
         # that stdin is the rest of the script, so a call without </dev/null swallows it
-        case " $* " in *" exec "*) cat >/dev/null; echo "registration"; exit "${REGISTER_EXIT:-0}" ;; esac
+        case " $* " in *" exec "*) cat >/dev/null; echo "${REGISTER_LINE:-registration}"; exit "${REGISTER_EXIT:-0}" ;; esac
         case " $* " in *" down "*) exit "${DOWN_EXIT:-0}" ;; esac
+        # `compose ps --status running -q node`: the container's id while it runs (NODE_RUNNING=0: it stopped)
+        case " $* " in *" ps "*) cat >/dev/null; [ "${NODE_RUNNING:-1}" = 1 ] && echo 3f9a0c1d2e; exit 0 ;; esac
+        case " $* " in *" logs "*) cat >/dev/null; printf 'node-1  | starting hospital\\nnode-1  | config error: NODE_PORT is not a number\\n'; exit 0 ;; esac
         case "$1" in
           run)
             kit=$(printf '%s\\n' "$@" | sed -n 's/:\\/kit$//p')
@@ -36,10 +39,13 @@ STUBS = {
 }
 
 
-def run_installer(tmp_path, piped=False, **env):
+def run_installer(tmp_path, piped=False, stub_curl=True, **env):
+    """stub_curl=False: the real curl asks a real (stub) hub's /health, at MEDCHAIN_HUB."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     for name, body in STUBS.items():
+        if name == "curl" and not stub_curl:
+            continue
         (bin_dir / name).write_text("#!/usr/bin/env bash\n" + textwrap.dedent(body) + "\n")
         (bin_dir / name).chmod(0o755)
     log = tmp_path / "calls.log"
@@ -153,6 +159,45 @@ def test_a_hospital_the_organiser_removed_is_told_so_instead_of_done(tmp_path):
     r, _ = run_installer(tmp_path, REGISTER_EXIT="3", DOWN_EXIT="1")
     assert r.returncode == 1 and "Done" not in r.stdout
     assert "organiser removed this computer" in r.stderr
-    # one that is simply slow to reach the hub still finishes, saying it keeps trying
+    # one that is simply slow to reach the hub is started, not connected: its own exit code, and no "Done"
     r, _ = run_installer(tmp_path, REGISTER_EXIT="1", MEDCHAIN_REGISTER_TRIES="1")
-    assert r.returncode == 0 and "keeps trying" in r.stdout and "Done" in r.stdout
+    assert r.returncode == 2 and "keeps trying" in r.stdout and "Done" not in r.stdout
+
+
+NOT_YET = "not registered yet (directory unreachable: [Errno 111] Connection refused)"
+
+
+@pytest.mark.parametrize("piped", [False, True])
+def test_a_hospital_the_hub_never_placed_says_why_and_exits_started_not_connected(tmp_path, piped):
+    """RV-U8: the node runs but never registered. No "Done" and no exit 0; it prints node.registered's reason."""
+    r, calls = run_installer(tmp_path, piped=piped, MEDCHAIN_DISPLAY_NAME="St Mary's",
+                             MEDCHAIN_JOIN_CODE="ABCD-EFGH-JKMN-PQRS-TVWX", REGISTER_EXIT="1", REGISTER_LINE=NOT_YET,
+                             MEDCHAIN_REGISTER_TRIES="2")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "Done" not in r.stdout + r.stderr
+    assert "Started, but not connected yet: the hub has not placed hospital st-marys-3f9a" in r.stdout
+    assert f"The hospital says: {NOT_YET}" in r.stdout
+    assert len([c for c in calls.splitlines() if "node.registered" in c]) == 2, "it asked every try"
+    assert any(" ps --status running -q node" in c for c in calls.splitlines()), "it checked the container runs"
+    for command in ("Watch it:", "Leave:", "Stop:"):  # it keeps trying: the commands to watch or stop it still help
+        assert command in r.stdout
+
+
+def test_a_hospital_whose_program_stopped_fails_with_its_last_log_lines(tmp_path):
+    """RV-U8: a container that is not running (a crash on start) is a failure, shown with its logs, not "Done"."""
+    r, calls = run_installer(tmp_path, MEDCHAIN_DISPLAY_NAME="St Mary's", MEDCHAIN_JOIN_CODE="ABCD-EFGH-JKMN-PQRS-TVWX",
+                             REGISTER_EXIT="1", REGISTER_LINE="the node is not answering yet (connection refused)",
+                             NODE_RUNNING="0", MEDCHAIN_REGISTER_TRIES="1")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Done" not in r.stdout + r.stderr and "Started, but" not in r.stdout
+    assert "its program is not running" in r.stderr
+    assert "config error: NODE_PORT is not a number" in r.stderr, "the node's own last words are shown"
+    assert any(" logs --no-color --tail 20 node" in c for c in calls.splitlines())
+    assert (tmp_path / "MedChain" / ".env").exists(), "the enrolled kit is kept: a re-run needs no new code"
+
+
+def test_a_placed_hospital_says_done_without_reading_its_logs(tmp_path):
+    r, calls = run_installer(tmp_path, MEDCHAIN_DISPLAY_NAME="St Mary's", MEDCHAIN_JOIN_CODE="ABCD-EFGH-JKMN-PQRS-TVWX")
+    assert r.returncode == 0 and "Done. This computer is running hospital st-marys-3f9a" in r.stdout
+    assert "Started, but" not in r.stdout
+    assert not any(" logs " in c for c in calls.splitlines())

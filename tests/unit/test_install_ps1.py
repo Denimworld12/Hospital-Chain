@@ -12,13 +12,13 @@ character at a time therefore fails here exactly as it does on a real laptop.
 
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
 
 import pytest
+from stub_hub import StubHub
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "deploy" / "install" / "install.ps1"
@@ -36,8 +36,11 @@ SEP = "\x1f"
 STUBS = {
     "docker": f"""\
         {{ printf '%s{SEP}' "$@"; printf '\\n'; }} >>"$STUB_LOG"
-        case " $* " in *" exec "*) echo "registration"; exit "${{REGISTER_EXIT:-0}}" ;; esac
+        case " $* " in *" exec "*) echo "${{REGISTER_LINE:-registration}}"; exit "${{REGISTER_EXIT:-0}}" ;; esac
         case " $* " in *" down "*) exit 0 ;; esac
+        # `compose ps --status running -q node`: the container's id while it runs (NODE_RUNNING=0: it stopped)
+        case " $* " in *" ps "*) [ "${{NODE_RUNNING:-1}}" = 1 ] && echo 3f9a0c1d2e; exit 0 ;; esac
+        case " $* " in *" logs "*) printf 'node-1  | starting hospital\\nnode-1  | config error: NODE_PORT is not a number\\n'; exit 0 ;; esac
         if [ "$1" = compose ]; then
           seen_up=""
           for a in "$@"; do
@@ -65,13 +68,16 @@ STUBS = {
 
 
 @pytest.fixture
-def hub():
-    """Something listening where the hub would be: the installer only checks that it answers a TCP connect."""
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    s.listen(16)
-    yield f"127.0.0.1:{s.getsockname()[1]}"
-    s.close()
+def stub_hub(tmp_path_factory):
+    """The hub's GET /health over HTTPS, as the installer asks it (install.sh asks the same)."""
+    h = StubHub(tmp_path_factory.mktemp("hub"))
+    yield h
+    h.close()
+
+
+@pytest.fixture
+def hub(stub_hub):
+    return stub_hub.address
 
 
 def stub_env(tmp_path, hub, env):
@@ -181,3 +187,70 @@ def test_pasted_into_an_open_window_it_sets_lastexitcode_instead_of_closing_it(t
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     assert "No join code given" in r.stdout + r.stderr
     assert "still open, LASTEXITCODE=1" in r.stdout, r.stdout + r.stderr
+
+
+NOT_YET = "not registered yet (directory unreachable: [Errno 111] Connection refused)"
+
+
+def test_a_hospital_the_hub_never_placed_says_why_and_exits_started_not_connected(tmp_path, hub):
+    """RV-U8: the node runs but never registered. No "Done" and no exit 0; it prints node.registered's reason."""
+    r, argvs = run_installer(tmp_path, hub, MEDCHAIN_DISPLAY_NAME="St Mary's", MEDCHAIN_JOIN_CODE=CODE,
+                             REGISTER_EXIT="1", REGISTER_LINE=NOT_YET)
+    out = r.stdout + r.stderr
+    assert r.returncode == 2, out
+    assert "Done" not in out
+    assert "Started, but not connected yet: the hub has not placed hospital st-marys-3f9a" in out
+    assert f"The hospital says: {NOT_YET}" in out
+    assert any(a[-5:] == ["ps", "--status", "running", "-q", "node"] for a in argvs), "it checked the container runs"
+    for command in ("Watch it:", "Leave:", "Stop:"):
+        assert command in out
+
+
+def test_a_hospital_whose_program_stopped_fails_with_its_last_log_lines(tmp_path, hub):
+    """RV-U8: a container that is not running (a crash on start) is a failure, shown with its logs, not "Done"."""
+    r, argvs = run_installer(tmp_path, hub, MEDCHAIN_DISPLAY_NAME="St Mary's", MEDCHAIN_JOIN_CODE=CODE,
+                             REGISTER_EXIT="1", NODE_RUNNING="0")
+    out = r.stdout + r.stderr
+    assert r.returncode == 1, out
+    assert "Done" not in out and "Started, but" not in out
+    assert "its program is not running" in out
+    assert "config error: NODE_PORT is not a number" in out, "the node's own last words are shown"
+    assert any(a[-5:] == ["logs", "--no-color", "--tail", "20", "node"] for a in argvs)
+
+
+def test_started_not_connected_in_an_open_window_sets_lastexitcode_2(tmp_path, hub):
+    r = subprocess.run([POWERSHELL, "-NoProfile", "-NoExit", "-Command",
+                        f"Get-Content -Raw '{INSTALLER}' | Invoke-Expression; Write-Host \"still open, LASTEXITCODE=$LASTEXITCODE\""],
+                       env=stub_env(tmp_path, hub, {"MEDCHAIN_DISPLAY_NAME": "St Mary's", "MEDCHAIN_JOIN_CODE": CODE,
+                                                    "REGISTER_EXIT": "1"}),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    assert "still open, LASTEXITCODE=2" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_refused_laptop_is_told_the_hubs_reason(tmp_path, hub):
+    enrolled_kit(tmp_path)
+    r, _ = run_installer(tmp_path, hub, REGISTER_EXIT="3",
+                         REGISTER_LINE="the hub refuses this hospital: this hospital was removed by the organiser")
+    assert r.returncode == 1
+    assert "the hub refuses its keys (this hospital was removed by the organiser)" in r.stdout + r.stderr
+
+
+def test_a_service_that_is_not_the_hub_fails_before_the_download(tmp_path, stub_hub):
+    """RV-U11: any service listening on the port passed a bare TCP check; now /health must say it is the directory."""
+    stub_hub.health = '{"status": "ok", "service": "something else"}'
+    r, argvs = run_installer(tmp_path, stub_hub.address, MEDCHAIN_DISPLAY_NAME="St Mary's", MEDCHAIN_JOIN_CODE=CODE)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "does not answer" in r.stdout + r.stderr
+    assert not any(a[:1] in (["pull"], ["run"]) for a in argvs), "nothing is downloaded or enrolled"
+
+
+@pytest.mark.parametrize("minutes, says", [(240, "for 4 hours after"), (60, "for 1 hour after"),
+                                           (90, "for 90 minutes after"), (None, "for a limited time after")])
+def test_it_says_how_long_a_join_code_lasts_as_the_hub_says(tmp_path, stub_hub, minutes, says):
+    """RV-U11: the hub's /health gives its join codes' lifetime; the installer says that, not "4 hours" of its own."""
+    stub_hub.health = '{"status": "ok", "service": "directory"' + (f', "code_ttl_minutes": {minutes}' if minutes else "") + "}"
+    r, _ = run_installer(tmp_path, stub_hub.address, MEDCHAIN_DISPLAY_NAME="St Mary's", MEDCHAIN_JOIN_CODE=CODE)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"join code (it works once, {says} they make it)" in r.stdout, r.stdout
+    if minutes != 240:
+        assert "4 hours" not in r.stdout
