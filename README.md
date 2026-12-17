@@ -102,7 +102,9 @@ command fetches everything it needs. The same steps are on the dashboard's publi
    It checks Docker, Tailscale, the hub and disk space, then starts the hospital.
 4. Type the hospital's name, then paste the join code.
 5. Wait until it says `Done`: about 5 minutes the first time (a 2 GB download). There is
-   nothing else to set up.
+   nothing else to set up. If it ends with `Started, but not connected yet` instead (exit
+   code 2), the hospital runs but the hub has not placed it: send the organiser the line
+   after `The hospital says:`.
 
 **3. Or run the whole network on one computer** (to try it, or as the organiser).
 
@@ -1250,7 +1252,9 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
 2. Type the hospital's name, then paste the join code (it is hidden as you type).
 3. **Wait.** About 5 minutes the first time (the 2 GB download), then a few seconds. It
    checks Docker, Tailscale, the hub and disk space, enrolls, starts the hospital and ends with
-   `Done. This laptop is running hospital <id>`.
+   `Done. This laptop is running hospital <id>` once the hub has placed it. If it ends with
+   `Started, but not connected yet`, the hospital runs and keeps trying: send the organiser
+   the line after `The hospital says:`.
 4. **If Windows asks** whether Docker Desktop Backend may use the network, tick
    **Private networks** and click Allow.
 

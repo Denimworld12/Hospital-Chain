@@ -16,6 +16,10 @@
 # Optional settings (environment): MEDCHAIN_HUB, MEDCHAIN_DIR (default ~/MedChain), MEDCHAIN_PORT
 # (8000), MEDCHAIN_IMAGE (ghcr.io/denimworld12/medchain-node), MEDCHAIN_IMAGE_VERSION (this installer's).
 # MEDCHAIN_DISPLAY_NAME and MEDCHAIN_JOIN_CODE, if set, are used instead of asking (unattended runs).
+#
+# Exit codes: 0 the hub placed the hospital ("Done"); 1 something failed (it says what, and what to do),
+# including a hospital whose program stopped right after starting; 2 started, but not connected yet: the
+# hospital runs and keeps trying, but the hub has not placed it (it prints the hospital's own reason).
 
 set -u
 
@@ -27,6 +31,7 @@ PORT=${MEDCHAIN_PORT:-8000}
 DIRECTORY_PORT=8100
 NEED_GB=5
 REGISTER_TRIES=${MEDCHAIN_REGISTER_TRIES:-20}  # x 3 s: how long to wait for the hub to place the hospital
+NOT_CONNECTED=2  # exit code: the hospital runs, but the hub has not placed it yet
 
 ok() { printf '  [ok] %s\n' "$1"; }
 CREATED_DIR=""
@@ -210,6 +215,7 @@ UP="docker compose --project-directory \"$DIR\" -f \"$DIR/deploy/node.yml\""
 # ---- 10. Did the hub let it in? -------------------------------------------------------------------
 printf '\nWaiting for the hub to place this hospital (up to %ss)...\n' "$((REGISTER_TRIES * 3))"
 registered=""
+line=""
 for _ in $(seq 1 "$REGISTER_TRIES"); do
   line=$(docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" exec -T node python -m node.registered 2>/dev/null </dev/null)
   code=$?
@@ -222,9 +228,29 @@ for _ in $(seq 1 "$REGISTER_TRIES"); do
   }
   sleep 3
 done
-[ -n "$registered" ] || printf '  (it has not reached the hub yet; it keeps trying by itself. If this lasts, check the hub address with the organiser.)\n'
-printf '\nDone. This computer is running hospital %s.\n' "$NODE_ID"
+# node.registered prints one line; keep its last, so an answer from a slow node is not lost
+line=$(printf '%s\n' "$line" | sed '/^[[:space:]]*$/d' | tail -n 1)
+if [ -z "$registered" ]; then
+  # not placed: a hospital whose program is not even running (it crashed, or Docker stopped it) is a failure,
+  # with the program's own last words; one that runs but has not reached the hub yet is "started, not connected"
+  if [ -z "$(docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" ps --status running -q node 2>/dev/null </dev/null)" ]; then
+    printf "\n  The hospital's last 20 log lines:\n" >&2
+    docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" logs --no-color --tail 20 node </dev/null 2>&1 | sed 's/^/    /' >&2
+    problem "The hospital started, then stopped: its program is not running (its last log lines are just above)." \
+      "Send those lines to the organiser. Restarting Docker and running the same command again (no new join code needed) fixes a one-off hiccup." \
+      "This computer is enrolled; its keys are in $DIR."
+  fi
+  printf '\nStarted, but not connected yet: the hub has not placed hospital %s.\n' "$NODE_ID"
+  printf '  The hospital says: %s\n' "${line:-nothing (it did not answer)}"
+  printf '  - It keeps trying by itself. If this lasts, send that line to the organiser and check the hub address with them.\n'
+  printf '  - Run the same command again to check (no new join code needed).\n'
+else
+  printf '\nDone. This computer is running hospital %s.\n' "$NODE_ID"
+  printf "  - The organiser sees this computer's name and live numbers on the dashboard's Nodes page within a minute.\n"
+fi
 printf '  - Keep it plugged in and awake, with Docker and Tailscale running.\n'
-printf "  - The organiser sees this computer's name and live numbers on the dashboard's Nodes page within a minute.\n"
 printf "  - Your hospital's files and keys are in %s (don't share that folder).\n\n" "$DIR"
 printf '  Watch it:  %s logs -f\n  Leave:     %s exec node python -m node.leave\n  Stop:      %s down\n' "$UP" "$UP" "$UP"
+# a hospital that started but has not reached the hub ends with its own code, so a script can tell it from both
+# success (0) and failure (1)
+[ -n "$registered" ] || exit "$NOT_CONNECTED"

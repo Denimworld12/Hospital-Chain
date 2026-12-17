@@ -67,6 +67,10 @@ export default function JoinGuide() {
                 It checks Docker, Tailscale, the hub and your disk space. Then type your hospital&apos;s name and
                 paste the join code, and wait until it says <b>Done</b> (about 5 minutes the first time).
               </p>
+              <p>
+                If it ends with <b>Started, but not connected yet</b> instead, your hospital is running but the hub
+                has not let it in: send the line after <b>The hospital says:</b> to your organiser.
+              </p>
             </li>
             <li className="card guide__step" data-testid="join-step">
               <h3 className="guide__step-title">You&apos;re in</h3>

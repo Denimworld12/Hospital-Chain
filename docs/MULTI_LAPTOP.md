@@ -49,9 +49,14 @@ plugged in.
    starts your hospital. It finds your laptop's Tailscale address by itself.
 
 Your hospital's folder is `MedChain` in your home folder. It holds your keys: don't
-share it. It ends by waiting up to a minute for the hub to place your hospital. If the organiser
+share it. It ends by waiting up to a minute for the hub to place your hospital, and says
+"Done" only once the hub has. If the organiser
 removed your laptop from the network, it says so instead of "Done": delete the `MedChain`
-folder, ask for a new join code and run the command again.
+folder, ask for a new join code and run the command again. If your hospital's program stopped
+right after starting, it fails and shows its last 20 log lines: send them to the organiser. If
+it runs but the hub has not placed it yet, it ends with "Started, but not connected yet" (exit
+code 2) and the hospital's own reason after "The hospital says:": it keeps trying by itself;
+send that line to the organiser if it lasts.
 Running the command again is safe: it keeps your keys and enrollment,
 refreshes your address, and restarts the hospital (do that after a reboot, too, so the
 dashboard shows the right uptime). Then do step 4 of the kit way (keep the laptop

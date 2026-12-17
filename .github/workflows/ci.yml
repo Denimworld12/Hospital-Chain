@@ -40,7 +40,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest==8.3.4
+      # cryptography: the stub hub's throwaway TLS certificate (tests/unit/stub_hub.py)
+      - run: pip install pytest==8.3.4 cryptography==44.0.0
       - run: powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       - run: python -m pytest tests/unit/test_install_ps1.py -v -rs
 

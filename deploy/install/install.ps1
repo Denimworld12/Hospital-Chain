@@ -17,9 +17,12 @@
 # MEDCHAIN_DISPLAY_NAME and MEDCHAIN_JOIN_CODE, if set, are used instead of asking (unattended runs).
 # Works in Windows PowerShell 5.1 and PowerShell 7.
 #
-# A failure exits 1 when run as a file (powershell -File install.ps1) or as a one-off
-# `powershell -Command`; pasted into an open window (irm ... | iex) it sets $LASTEXITCODE to 1
-# instead, so that window stays open.
+# Exit codes, as install.sh: 0 the hub placed the hospital ("Done"); 1 something failed (it says what,
+# and what to do), including a hospital whose program stopped right after starting; 2 started, but not
+# connected yet: the hospital runs and keeps trying, but the hub has not placed it (it prints the
+# hospital's own reason). It exits with that code when run as a file (powershell -File install.ps1) or
+# as a one-off `powershell -Command`; pasted into an open window (irm ... | iex) it sets $LASTEXITCODE
+# to it instead, so that window stays open.
 
 function Install-MedChain($Outcome) {
     $InstallerVersion = "1.1.0"
@@ -33,7 +36,7 @@ function Install-MedChain($Outcome) {
     function Say($text) { Write-Host $text }
     function Ok($text) { Write-Host "  [ok] $text" -ForegroundColor Green }
     function Problem($what, $fix, $after = "Fix that, then run the same command again. Nothing has been changed on this laptop.") {
-        $Outcome.Failed = $true
+        $Outcome.Code = 1
         # a folder this run created and left empty goes again, so "nothing has been changed" stays true
         if ($createdDir -and (Test-Path $Dir) -and -not (Get-ChildItem -Force $Dir)) { Remove-Item $Dir }
         Write-Host ""
@@ -109,17 +112,43 @@ function Install-MedChain($Outcome) {
     }
     $hubHost = $hub; $hubPort = $DirectoryPort
     if ($hub -match '^(.+):(\d+)$') { $hubHost = $Matches[1]; $hubPort = [int]$Matches[2] }
-    $reachable = $false
-    $tcp = New-Object System.Net.Sockets.TcpClient
+    # the hub's /health, as install.sh asks it: it must say it is the directory (any other service on that port
+    # is the wrong address). Its certificate is the network's own, so it is not checked here, as `curl -k` does not;
+    # enrollment proves the hub's key later.
+    $health = ""
+    $healthUrl = "https://${hubHost}:${hubPort}/health"
     try {
-        $wait = $tcp.BeginConnect($hubHost, $hubPort, $null, $null)
-        if ($wait.AsyncWaitHandle.WaitOne(5000) -and $tcp.Connected) { $reachable = $true }
-    } catch { } finally { $tcp.Close() }
-    if (-not $reachable) {
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            $health = [string](Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 6 -SkipCertificateCheck).Content
+        } else {
+            # Windows PowerShell 5.1: no -SkipCertificateCheck; switch the check off for this one call, and allow TLS 1.2
+            $oldCheck = [Net.ServicePointManager]::ServerCertificateValidationCallback
+            $oldProtocols = [Net.ServicePointManager]::SecurityProtocol
+            try {
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+                [Net.ServicePointManager]::SecurityProtocol = $oldProtocols -bor [Net.SecurityProtocolType]::Tls12
+                $health = [string](Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 6).Content
+            } finally {
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = $oldCheck
+                [Net.ServicePointManager]::SecurityProtocol = $oldProtocols
+            }
+        }
+    } catch { }
+    if ($health -notmatch '"directory"') {
         Problem "The organiser's hub at ${hubHost}:${hubPort} does not answer." "Check the address with the organiser, check that their hub is running, and that their laptop shows as connected in your Tailscale menu. A work VPN can block Tailscale: disconnect it."
         return
     }
     Ok "The hub at ${hubHost}:${hubPort} answers"
+    # how long a join code lasts on this hub, in words: its /health says (a hub from before v1.1.1 does not)
+    $codeLasts = "a limited time"
+    if ($health -match '"code_ttl_minutes":\s*(\d+)') {
+        $ttl = [int]$Matches[1]
+        if ($ttl -ge 60 -and $ttl % 60 -eq 0) {
+            $codeLasts = "$($ttl / 60) hour" + $(if ($ttl -gt 60) { "s" } else { "" })
+        } else {
+            $codeLasts = "$ttl minute" + $(if ($ttl -gt 1) { "s" } else { "" })
+        }
+    }
 
     # ---- 4. Disk space ----------------------------------------------------------------------------
     $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Dir))
@@ -145,7 +174,7 @@ function Install-MedChain($Outcome) {
         Ok "This laptop is already enrolled ($id); keeping its keys"
     } else {
         Say ""
-        Say "Enrolling this laptop. The organiser gives you a join code (it works once, and expires a few hours after they make it: 4 hours unless they chose otherwise)."
+        Say "Enrolling this laptop. The organiser gives you a join code (it works once, for $codeLasts after they make it)."
         # unattended (the name given in MEDCHAIN_DISPLAY_NAME): never fall back to asking, as install.sh
         $unattended = [bool]$env:MEDCHAIN_DISPLAY_NAME
         $name = if ($env:MEDCHAIN_DISPLAY_NAME) { [string]$env:MEDCHAIN_DISPLAY_NAME } else { "" }
@@ -273,23 +302,46 @@ function Install-MedChain($Outcome) {
     Say ""
     Say "Waiting for the hub to place this hospital (up to $($tries * 3)s)..."
     $registered = $false
+    $line = ""
     for ($i = 1; $i -le $tries; $i++) {
-        $line = docker compose --project-directory $Dir -f $compose exec -T node python -m node.registered 2>$null
+        # node.registered prints one line; keep its last, so an answer from a slow node is not lost
+        $line = [string](@(docker compose --project-directory $Dir -f $compose exec -T node python -m node.registered 2>$null) |
+            Where-Object { "$_".Trim() } | Select-Object -Last 1)
         $code = $LASTEXITCODE
         if ($code -eq 0) { $registered = $true; break }
         if ($code -eq 3) {
             docker compose --project-directory $Dir -f $compose down *> $null  # it would only retry, refused, forever
-            Problem "The organiser removed this laptop from the network: the hub refuses its keys." "Delete the folder $Dir, ask the organiser for a new join code, then run the same command again." "This laptop's hospital has been stopped; nothing else was changed."
+            $why = $line -replace '^the hub refuses this hospital: ', ''
+            Problem "The organiser removed this laptop from the network: the hub refuses its keys ($why)." "Delete the folder $Dir, ask the organiser for a new join code, then run the same command again." "This laptop's hospital has been stopped; nothing else was changed."
             return
         }
         Start-Sleep -Seconds 3
     }
-    if (-not $registered) { Say "  (it has not reached the hub yet; it keeps trying by itself. If this lasts, check the hub address with the organiser.)" }
-    Say ""
-    Write-Host "Done. This laptop is running hospital $id." -ForegroundColor Green
+    if (-not $registered) {
+        # not placed: a hospital whose program is not even running (it crashed, or Docker stopped it) is a failure,
+        # with the program's own last words; one that runs but has not reached the hub yet is "started, not connected"
+        $running = @(docker compose --project-directory $Dir -f $compose ps --status running -q node 2>$null) | Where-Object { "$_".Trim() }
+        if (-not $running) {
+            Say ""
+            Say "  The hospital's last 20 log lines:"
+            docker compose --project-directory $Dir -f $compose logs --no-color --tail 20 node 2>&1 | ForEach-Object { Say "    $_" }
+            Problem "The hospital started, then stopped: its program is not running (its last log lines are just above)." "Send those lines to the organiser. Restarting Docker Desktop and running the same command again (no new join code needed) fixes a one-off hiccup." "This laptop is enrolled; its keys are in $Dir."
+            return
+        }
+        $Outcome.Code = 2
+        $says = if ($line) { $line } else { "nothing (it did not answer)" }
+        Say ""
+        Write-Host "Started, but not connected yet: the hub has not placed hospital $id." -ForegroundColor Yellow
+        Say "  The hospital says: $says"
+        Say "  - It keeps trying by itself. If this lasts, send that line to the organiser and check the hub address with them."
+        Say "  - Run the same command again to check (no new join code needed)."
+    } else {
+        Say ""
+        Write-Host "Done. This laptop is running hospital $id." -ForegroundColor Green
+        Say "  - The organiser sees this laptop's name and live numbers on the dashboard's Nodes page within a minute."
+    }
     Say "  - If Windows asks whether Docker Desktop Backend may use the network, tick 'Private networks' and Allow."
     Say "  - Keep the laptop plugged in, awake, and Docker Desktop and Tailscale running."
-    Say "  - The organiser sees this laptop's name and live numbers on the dashboard's Nodes page within a minute."
     Say "  - Your hospital's files and keys are in $Dir (don't share that folder)."
     Say ""
     $up = "docker compose --project-directory `"$Dir`" -f `"$compose`""
@@ -298,13 +350,13 @@ function Install-MedChain($Outcome) {
     Say "  Stop:      $up down"
 }
 
-$medchainOutcome = @{ Failed = $false }
+$medchainOutcome = @{ Code = 0 }  # 1 failed, 2 started but not connected yet
 Install-MedChain $medchainOutcome
-if ($medchainOutcome.Failed) {
-    # exit (so a caller sees the failure) unless this runs in a window someone keeps using: `exit` would close it
+if ($medchainOutcome.Code -ne 0) {
+    # exit (so a caller sees the outcome) unless this runs in a window someone keeps using: `exit` would close it
     $cli = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1)
     $oneShot = @($cli | Where-Object { $_ -match '^[-/]{1,2}(c|com\w*|e|ec|enc\w*|f|fi\w*|noni\w*)$' }).Count -gt 0
     $keepOpen = @($cli | Where-Object { $_ -match '^[-/]{1,2}noe\w*$' }).Count -gt 0
-    if ($PSCommandPath -or ($oneShot -and -not $keepOpen)) { exit 1 }
-    $global:LASTEXITCODE = 1
+    if ($PSCommandPath -or ($oneShot -and -not $keepOpen)) { exit $medchainOutcome.Code }
+    $global:LASTEXITCODE = $medchainOutcome.Code
 }
