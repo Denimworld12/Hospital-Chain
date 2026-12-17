@@ -27,9 +27,7 @@ export const APP_TABS = [
   {
     key: "network", label: "Network", path: "/app/network",
     pages: [
-      { path: "/app/network", page: "overview", label: "Overview" },
-      { path: "/app/network/topology", page: "topology", label: "Topology" },
-      { path: "/app/network/nodes", page: "nodes", label: "Nodes" },
+      { path: "/app/network", page: "network", label: "Members" },
       { path: "/app/network/join-codes", page: "join-codes", label: "Join codes" },
     ],
   },
@@ -47,7 +45,13 @@ export const APP_TABS = [
       { path: "/app/models/assessment", page: "assessment", label: "Risk assessment (demo)" },
     ],
   },
-  { key: "security", label: "Security", path: "/app/security", pages: [{ path: "/app/security", page: "audit", label: "Audit log" }] },
+  {
+    key: "security", label: "Security", path: "/app/security",
+    pages: [
+      { path: "/app/security", page: "audit", label: "Audit log" },
+      { path: "/app/security/check-ins", page: "check-ins", label: "Signed check-ins" },
+    ],
+  },
   { key: "settings", label: "Settings", path: "/app/settings", pages: [{ path: "/app/settings", page: "settings", label: "Settings" }] },
 ];
 
@@ -58,11 +62,14 @@ export const APP_HOME = APP_TABS[0].path;
 export const APP_ROUTES = APP_TABS.flatMap((t) => t.pages.map((p) => ({ ...p, tab: t.key })));
 
 // The console's addresses before the five tabs, each sent on to the page's new home, so a bookmark, a shared
-// link or a link inside a page keeps working.
+// link or a link inside a page keeps working. The Overview, Topology and Nodes pages are retired into the Network
+// tab (its member table, training order and Remove; signed check-ins moved to Security), so their addresses open it.
 export const MOVED = {
   "/app": "/app/network",
-  "/app/topology": "/app/network/topology",
-  "/app/nodes": "/app/network/nodes",
+  "/app/topology": "/app/network",
+  "/app/nodes": "/app/network",
+  "/app/network/topology": "/app/network",
+  "/app/network/nodes": "/app/network",
   "/app/join-codes": "/app/network/join-codes",
   "/app/training": "/app/runs",
   "/app/communication": "/app/runs/communication",
@@ -83,19 +90,20 @@ export function pageOf(path) {
   return routeAt(path)?.page || null;
 }
 
-// The demo's pages: the console's pages that only show the run, each by the page key it replays (page).
-// The topology is its home; no Overview (its next steps are the organiser's), no join codes and no risk
-// assessment (patient inputs go to a live hospital node): a demo hub has none of them.
+// The demo's pages, each by the page key it shows (page). The animated topology is its home: the console's quiet
+// training-order diagram replaced it, and its flying envelopes are a showcase, kept for the demo only. No Network
+// tab (its next steps and Remove are the organiser's), no join codes and no risk assessment (patient inputs go to
+// a live hospital node): a demo hub has none of them. /demo/nodes keeps its address for links already shared.
 export const DEMO_ROUTES = [
   { path: DEMO, page: "topology", label: "Topology" },
-  { path: `${DEMO}/nodes`, page: "nodes", label: "Nodes" },
+  { path: `${DEMO}/nodes`, page: "check-ins", label: "Signed check-ins" },
   { path: `${DEMO}/training`, page: "training", label: "Training monitor" },
   { path: `${DEMO}/communication`, page: "communication", label: "Communication" },
   { path: `${DEMO}/audit`, page: "audit", label: "Audit log" },
 ];
 
 // The old hash routes (#/training, ...), so a bookmark from before /app keeps working: each opens the page's
-// new home. (#/ was the topology page before the Overview took /app.)
+// new home. (#/ was the topology page before the Overview took /app; both are the Network tab now.)
 const LEGACY_HASH = {
   ...Object.fromEntries(Object.entries(MOVED).map(([old, now]) => [`#${old.slice(APP.length) || "/"}`, now])),
   "#/": MOVED["/app/topology"],

@@ -1,12 +1,11 @@
-import { useState } from "react";
-import { PillButton, SectionHeading } from "../components/ui.jsx";
-import { notAuthorized } from "../auth.js";
-import { useReadOnly } from "../capabilities.js";
+import { SectionHeading } from "../components/ui.jsx";
 import { checkInStatus, snapshotTime } from "../memberStatus.js";
 
-// Proof of origin: what each hospital's own machine says about itself, in messages signed with the
-// key that signs its training updates and checked by the observer against the key the directory has
-// on record (node/proof.py). Nothing here comes from the dashboard or from a button press.
+// Signed check-ins (Security tab, /app/security/check-ins; also the demo's /demo/nodes): proof of origin, what each
+// hospital's own machine says about itself, in messages signed with the key that signs its training updates and
+// checked by the observer against the key the directory has on record (node/proof.py). Nothing here comes from the
+// dashboard or from a button press. Removing a member is on the Network tab; a hospital's host facts (computer
+// name, operating system, uptime) are its own business and are not shown to the organiser.
 
 // the pill colour per check-in status; the words come from checkInStatus ("None since 09:12")
 const BADGE = { verified: "status-pill--sage", rejected: "status-pill--orange", stale: "status-pill--grey",
@@ -34,23 +33,7 @@ function Rtts({ rtts, names }) {
   ));
 }
 
-// The organiser takes a hospital out of the chain on its behalf (a laptop that is off or gone cannot leave by
-// itself); its neighbours bridge, and an enrolled hospital's name is freed (directory: /admin/members/<id>/remove).
-async function removeMember(id) {
-  const res = await fetch(`/api/admin/members/${encodeURIComponent(id)}/remove`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-  });
-  notAuthorized(res);
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok, ...data };
-}
-
-export default function Nodes({ snapshot }) {
-  const [message, setMessage] = useState("");
-  // the read-only demo: no Remove, and no host facts (its recording has none: server/replay.js publicSnapshot)
-  const readOnly = useReadOnly();
+export default function CheckIns({ snapshot }) {
   const now = snapshotTime(snapshot);
   const chain = snapshot?.topology?.chain || [];
   const names = Object.fromEntries((snapshot?.nodes || []).map((n) => [n.node_id, n.display_name]));
@@ -61,41 +44,25 @@ export default function Nodes({ snapshot }) {
   const proofs = [...new Set([...chain, ...outside])].map((id) => byId[id] || {
     node_id: id, display_name: names[id] || id, status: "none", message: null, seconds_since_proof: null,
   });
-  const remove = async (id) => {
-    if (!window.confirm(`Take ${names[id] || id} out of the chain? Its neighbours connect to each other instead.`)) return;
-    setMessage("");
-    const out = await removeMember(id);
-    setMessage(out.ok ? `${names[id] || id} is being taken out of the chain.` : out.detail || "Could not remove it.");
-  };
   return (
     <section className="section">
       <div className="page">
         <SectionHeading
           eyebrow="Signed by each hospital's own key, checked by the hub"
-          title="Nodes"
+          title="Signed check-ins"
           tagline="proof that each hospital is a real machine"
         />
         <p>
           Every node sends the observer a status message every 10 seconds, signed with the Ed25519 key that signs its
           training updates. The observer checks the signature against the key the directory has on record for that
-          hospital and refuses (and audits) anything else. Host facts come from the install script on that computer;
-          round-trip times and uptime are measured live.
+          hospital and refuses (and audits) anything else. Round-trip times are measured live.
         </p>
-        {message && <p className="assess-message" role="status">{message}</p>}
         <div className="journal-wrap">
           <table className="journal" data-testid="proofs">
             <thead>
               <tr>
                 <th>Hospital</th>
                 <th>Signed check-ins</th>
-                {!readOnly && (
-                  <>
-                    <th>Computer</th>
-                    <th>Operating system</th>
-                    <th className="num">Uptime</th>
-                    <th>Tailscale device</th>
-                  </>
-                )}
                 <th>Round trip to neighbours</th>
                 <th className="num">Data rows</th>
                 <th>Last signed message</th>
@@ -105,7 +72,6 @@ export default function Nodes({ snapshot }) {
             <tbody>
               {proofs.map((p) => {
                 const m = p.message || {};
-                const host = m.host || {};
                 const badge = { cls: BADGE[p.status] || BADGE.none, text: checkInStatus(p, now).label };
                 return (
                   <tr key={p.node_id} data-node={p.node_id} data-proof={p.status}>
@@ -118,14 +84,6 @@ export default function Nodes({ snapshot }) {
                       {p.key_fingerprint && <div className="checksum">key {p.key_fingerprint}</div>}
                       {p.rejection && <div className="bad">{p.rejection}</div>}
                     </td>
-                    {!readOnly && (
-                      <>
-                        <td title={host.source || ""}>{host.hostname || "-"}</td>
-                        <td>{host.os || "-"}</td>
-                        <td className="num">{duration(host.uptime_s)}</td>
-                        <td>{host.tailscale_device || "-"}</td>
-                      </>
-                    )}
                     <td>
                       <Rtts rtts={m.neighbours_rtt_ms} names={names} />
                     </td>
@@ -138,21 +96,13 @@ export default function Nodes({ snapshot }) {
                         </div>
                       )}
                     </td>
-                    <td>
-                      {chain.includes(p.node_id) && readOnly ? (
-                        "in the chain"
-                      ) : chain.includes(p.node_id) ? (
-                        <PillButton variant="secondary" onClick={() => remove(p.node_id)}>Remove</PillButton>
-                      ) : (
-                        "not in the chain"
-                      )}
-                    </td>
+                    <td>{chain.includes(p.node_id) ? "in the training order" : "not in the training order"}</td>
                   </tr>
                 );
               })}
               {proofs.length === 0 && (
                 <tr>
-                  <td colSpan={readOnly ? 6 : 10} className="journal__empty">
+                  <td colSpan={6} className="journal__empty">
                     No signed status message yet. A node sends its first one about 10 seconds after it starts.
                   </td>
                 </tr>

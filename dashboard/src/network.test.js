@@ -1,0 +1,194 @@
+// node --test: the Network tab (src/network.js, pages/Network.jsx), which replaces the Overview, Topology and Nodes
+// pages. The pure parts are checked directly; the page is rendered for real through Vite's SSR loader (the project's
+// own JSX transform and aliases), so the words a person reads are checked, not just the numbers behind them.
+
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import { attentionBanner, expiresText, memberRows, networkTiles, openInvites, removeConsequences, rowStatusText,
+  staleNote, trainingOrder } from "./network.js";
+
+// 12:00 on the test machine's own clock, so "Offline since 09:00" reads the same in any timezone
+const NOON = new Date(2026, 11, 17, 12, 0, 0);
+const chain = ["hospital-a", "hospital-b", "hospital-c", "hospital-d"];
+const node = (id, status, age, extra = {}) => ({ node_id: `hospital-${id}`, display_name: `Hospital ${id.toUpperCase()}`,
+  status, seconds_since_heartbeat: age, in_chain: true, chain, epoch: 1, current_round: 4, patients: 100, ...extra });
+
+function snap({ nodes, run = null, left = [], order = chain, ...rest } = {}) {
+  return { generated_at: NOON.toISOString(), nodes, topology: { chain: order, links: [], left, epoch: 1 }, run, proofs: [],
+    network_loss: [], comm: { round: 0, bytes_this_round: 0, failed_this_round: 0 }, ...rest };
+}
+
+// a: online, b: reconnecting, c: offline 3 h, d: listed in the chain but never reported; e: left the network
+const mixed = snap({
+  nodes: [node("a", "alive", 2), node("b", "down", 8), node("c", "down", 3 * 3600, { patients: 0 }),
+    node("e", "down", 9000, { in_chain: false })],
+  left: ["hospital-e"],
+});
+const allOnline = snap({ nodes: chain.map((id) => node(id.slice(-1), "alive", 1)) });
+
+describe("the member table", () => {
+  test("lists the chain in training order with plain statuses, then who left", () => {
+    const rows = memberRows(mixed);
+    assert.deepEqual(rows.map((r) => [r.name, rowStatusText(r), r.position, r.removable]), [
+      ["Hospital A", "Online (last heard 2 s ago)", 1, true],
+      ["Hospital B", "Reconnecting (8 s)", 2, true],
+      ["Hospital C", "Offline since 09:00 (3 h ago)", 3, true],
+      ["hospital-d", "Joined, not connected yet", 4, true],
+      ["Hospital E", "Left or removed", null, false],
+    ]);
+    assert.equal(rows[0].of, 4);
+  });
+
+  test("shows the round only for online members while a run is in progress", () => {
+    const running = { ...allOnline, run: { run_id: "r-1", state: "running", total_rounds: 20 } };
+    assert.deepEqual(memberRows(running).map((r) => r.round), [4, 4, 4, 4]);
+    assert.deepEqual(memberRows(allOnline).map((r) => r.round), [null, null, null, null]);
+  });
+});
+
+describe("the tiles", () => {
+  test("count who is online, who is ready to train and the open invites", () => {
+    const invites = openInvites({ codes: [{ code_id: "AB12", state: "active" }, { code_id: "CD34", state: "used" }] });
+    const tiles = Object.fromEntries(networkTiles(mixed, invites).map((t) => [t.key, [t.value, t.detail]]));
+    assert.deepEqual(tiles, {
+      online: ["1 of 4", "3 not online"],
+      ready: ["1", "online with its data ready"],
+      invites: ["1", "join codes not used yet"],
+    });
+  });
+
+  test("say the invites are loading, or that they didn't load, rather than show zero", () => {
+    assert.equal(networkTiles(allOnline, null).find((t) => t.key === "invites").loading, true);
+    assert.deepEqual(networkTiles(allOnline, undefined).find((t) => t.key === "invites").value, "Not known");
+    assert.deepEqual(networkTiles(snap({ nodes: [], order: [] }), []).find((t) => t.key === "online").detail, "No hospitals yet");
+  });
+});
+
+test("the training order dashes every link that touches a member not online", () => {
+  const order = trainingOrder(mixed);
+  assert.deepEqual(order.members.map((m) => [m.name, m.label]), [
+    ["Hospital A", "Online"], ["Hospital B", "Reconnecting (8 s)"], ["Hospital C", "Offline since 09:00"],
+    ["hospital-d", "Not connected yet"],
+  ]);
+  assert.deepEqual(order.links.map((l) => l.down), [true, true, true]);
+  assert.deepEqual(trainingOrder(allOnline).links.map((l) => l.down), [false, false, false]);
+});
+
+describe("removing a member", () => {
+  test("names the neighbours that bridge, what the hospital keeps, and that it is recorded under your name", () => {
+    assert.deepEqual(removeConsequences(mixed, "hospital-b", "arao").lines, [
+      "Hospital A and Hospital C will exchange updates with each other instead.",
+      "Hospital B keeps its own data and any model it has already received. To come back it needs a new invite.",
+      "This is recorded in the activity log under your name (arao).",
+    ]);
+  });
+
+  test("at either end of the order, the next one in becomes the end; during a run, the run carries on", () => {
+    assert.equal(removeConsequences(mixed, "hospital-a").bridge, "Hospital B becomes the first in the training order.");
+    assert.equal(removeConsequences(mixed, "hospital-d").bridge, "Hospital C becomes the last in the training order.");
+    const running = { ...mixed, run: { run_id: "r-7", state: "running", total_rounds: 20 } };
+    assert.ok(removeConsequences(running, "hospital-c", "arao").lines.includes("Run r-7 carries on without Hospital C."));
+  });
+});
+
+describe("the attention banner", () => {
+  test("leads with the first problem, offers to remove the first member not online, and Runs", () => {
+    const banner = attentionBanner(mixed);
+    assert.equal(banner.title, "Hospital B is reconnecting (connection lost 8 s ago).");
+    assert.equal(banner.to, null, "the member is in the table on this page: no link away");
+    assert.deepEqual(banner.more.map((i) => i.text), ["Hospital C has been offline since 09:00 (3 h ago).",
+      "hospital-d has joined but has not connected yet."]);
+    assert.deepEqual(banner.remove, { node_id: "hospital-b", name: "Hospital B", state: "reconnecting" });
+    assert.equal(banner.runs, true);
+  });
+
+  test("is absent when nothing needs attention, and links elsewhere for a refused check-in", () => {
+    assert.equal(attentionBanner(allOnline), null);
+    const refused = { ...allOnline, proofs: [{ node_id: "hospital-a", display_name: "Hospital A", status: "rejected" }] };
+    const banner = attentionBanner(refused);
+    assert.equal(banner.to, "/app/security/check-ins");
+    assert.equal(banner.remove, null);
+  });
+});
+
+test("open invites are the active codes, newest first, with when they expire", () => {
+  const listing = { codes: [
+    { code_id: "OLD1", state: "active", created_at: 100 }, { code_id: "USED", state: "used", created_at: 300 },
+    { code_id: "NEW1", state: "active", created_at: 200 }, { code_id: "GONE", state: "revoked", created_at: 400 },
+  ] };
+  assert.deepEqual(openInvites(listing).map((c) => c.code_id), ["NEW1", "OLD1"]);
+  assert.deepEqual(openInvites(null), []);
+  const at = new Date(2026, 11, 17, 16, 20).getTime() / 1000;
+  assert.equal(expiresText(at, NOON.getTime()), "Expires today at 16:20");
+  assert.equal(expiresText(at + 86400, NOON.getTime()), "Expires 18 Dec at 16:20");
+});
+
+test("without the live connection the page says it shows the last-known data, and when that was", () => {
+  assert.equal(staleNote(mixed, "live"), null);
+  assert.equal(staleNote(null, "reconnecting"), null);
+  assert.equal(staleNote(mixed, "reconnecting"),
+    "Lost the live connection to your hub. Showing what it last sent, at 12:00. This reconnects by itself.");
+});
+
+describe("the Network page, rendered", () => {
+  let server;
+  let Network;
+
+  before(async () => {
+    server = await createServer({
+      configFile: new URL("../vite.config.js", import.meta.url).pathname,
+      server: { middlewareMode: true },
+      appType: "custom",
+      logLevel: "silent",
+    });
+    Network = (await server.ssrLoadModule("/src/pages/Network.jsx")).default;
+  });
+
+  after(() => server?.close());
+
+  const render = (props) => renderToStaticMarkup(createElement(Network, { connection: "live", username: "arao",
+    onStart() {}, ...props }));
+  const text = (markup) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+
+  test("shows the banner, the next step, the tiles, the members with Remove, the training order and the invites", () => {
+    const out = render({ snapshot: mixed });
+    const words = text(out);
+    assert.match(words, /Needs attention: Hospital B is reconnecting \(connection lost 8 s ago\)\./);
+    assert.match(out, /data-testid="attention-remove"[^>]*>Remove Hospital B\.\.\./);
+    assert.match(out, /data-testid="next-action" data-kind="wait"/);
+    assert.match(words, /Online now 1 of 4/);
+    assert.match(words, /Ready to train 1/);
+    // the members table: one row each, status as dot plus words, a Remove for each chain member only
+    const members = [...out.matchAll(/<tr data-node="([^"]+)" data-member="([^"]+)"/g)].map((m) => [m[1], m[2]]);
+    assert.deepEqual(members, [["hospital-a", "online"], ["hospital-b", "reconnecting"], ["hospital-c", "offline"],
+      ["hospital-d", "not-connected"], ["hospital-e", "left"]]);
+    assert.match(words, /Hospital C Offline since 09:00 3 h ago Not reported yet 3 of 4/);
+    assert.deepEqual([...out.matchAll(/data-testid="remove-(hospital-[^"]+)"/g)].map((m) => m[1]),
+      ["hospital-a", "hospital-b", "hospital-c", "hospital-d"]);
+    // the training order: offline and unconnected members, and the links to them, drawn dashed
+    assert.deepEqual([...out.matchAll(/class="order__item order__item--([a-z-]+)"/g)].map((m) => m[1]),
+      ["online", "reconnecting", "offline", "not-connected"]);
+    assert.equal([...out.matchAll(/order__link order__link--down/g)].length, 3);
+    assert.match(out, /data-testid="open-invites"/);
+    // the old pages' words are gone: no "stale", no "down", no "Nodes" page to go to
+    assert.doesNotMatch(words, /\bstale\b|\bdown\b|on Nodes/i);
+  });
+
+  test("with nobody joined, says so and offers to invite a hospital", () => {
+    const words = text(render({ snapshot: snap({ nodes: [], order: [] }) }));
+    assert.match(words, /No hospitals yet/);
+    assert.match(words, /Invite a hospital/);
+  });
+
+  test("before the first snapshot, says it is connecting; without the live connection, greys the last-known data", () => {
+    assert.match(text(render({ snapshot: null, connection: "connecting" })), /Connecting to your hub/);
+    const out = render({ snapshot: mixed, connection: "reconnecting" });
+    assert.match(out, /class="section network network--stale"/);
+    assert.match(text(out), /Showing what it last sent, at 12:00/);
+    // no Remove offered from a banner built on data that may be out of date
+    assert.doesNotMatch(out, /data-testid="attention-remove"/);
+  });
+});

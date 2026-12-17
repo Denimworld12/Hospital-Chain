@@ -205,9 +205,11 @@ The same sequence (the starting hospitals, D joining, a middle hospital leaving,
 consensus, and each dashboard page following it) is an automated test against
 the live stack (`tests/integration/test_stack.py`).
 
-### Nodes: proof of origin
+### Signed check-ins: proof of origin
 
-The **NODES** page from the same run as the screenshot at the top. Each hospital's signed
+The signed check-ins (today the **SIGNED CHECK-INS** page on the Security tab; the screenshot is the older
+**NODES** page from the same run as the screenshot at the top, which also showed each computer's host facts:
+those are now the hospital's own business and not shown to the organiser). Each hospital's signed
 status message is checked against the key the directory has on record. Leeds General
 joined with a join code. The others were started by the compose stack, so they show what
 their containers see.
@@ -215,6 +217,10 @@ their containers see.
 ![Nodes page: four hospitals, each SIGNATURE VERIFIED with its key fingerprint, computer, operating system, uptime, round trip to neighbours and data rows](docs/screenshots/nodes.png)
 
 ### Topology
+
+The animated topology is now the read-only demo's home page (`/demo`). In the organiser console the
+**NETWORK** tab draws the same chain as a quiet training-order diagram: each hospital with its status in words,
+and a hospital that is not online, and the links to it, dashed orange.
 
 ![Network topology: three hospital nodes in a chain, all alive (gossip-baseline MVP dashboard)](docs/screenshots/topology.png)
 
@@ -421,11 +427,12 @@ landing page has no form: a hospital's join code goes only into the installer on
 computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens on its **NETWORK** tab at `/app/network`. The organiser console has five tabs: **Network**
-(`/app/network`, with the topology, nodes and join codes under it), **Runs** (`/app/runs`, the training monitor
+(`/app/network`: the members, their status, the training order, open invites and Remove, with the join codes
+under it), **Runs** (`/app/runs`, the training monitor
 and communication, and where a run is started, paused or stopped), **Models**, **Security** (`/app/security`, the
-audit log) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
+audit log and the signed check-ins) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
 bar at the bottom of the screen. Each page has its own address, so a reload or a bookmark comes back to it; an
-older address (`/app`, `/app/training`, `/app/nodes`, `/app/join-codes` and so on, or a bookmark from before
+older address (`/app`, `/app/training`, `/app/nodes`, `/app/topology`, `/app/join-codes` and so on, or a bookmark from before
 `/app`) is sent on to the page's new home, and an address that is no page shows a not-found page with the way
 back. The public pages (landing, sign-in and the two guides below) are only the UI's static
 files: they show no live data. Everything with data needs the admin's session: every
@@ -556,21 +563,26 @@ The password is stored as a bcrypt hash. The session is an httpOnly, SameSite=St
 cookie (12 hours; **LOG OUT** in the top bar ends it and goes back to the landing page), and Postgres keeps only its
 SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN CODES**
 (admin) creates and revokes the one-time codes hospitals enroll with (see
-[Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **NODES**
-shows each hospital's signed proof of origin.
+[Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **SIGNED CHECK-INS**
+(Security) shows each hospital's signed proof of origin.
 
-- The **OVERVIEW** says what the network is doing and the one thing to do next: invite the
+- The **NETWORK** tab says who is in, who is online and who is ready. An attention banner leads with
+  what needs attention, with **REMOVE...** for the first hospital that is not online and **GO TO RUNS**; a
+  next-step card says the one thing to do next: invite the
   first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is not
   online (with **START ANYWAY...** beside the wait),
-  start a run, or watch the run that is going. Under it are the four numbers that matter
-  (hospitals online, network training loss, bytes this round, proofs verified), the chain with
-  each hospital's status (Online, Reconnecting, Offline since HH:MM), the network loss chart, and
+  start a run, or watch the run that is going. Under it are three tiles (online now, ready to train, open
+  invites), the member table (each hospital's status in words: Online with when it was last heard,
+  Reconnecting, Offline since HH:MM, Joined but not connected yet, or Left or removed; its usable patient
+  count and its place in the training order; **REMOVE...** opens a dialog that names the neighbours that will
+  bridge, says the hospital keeps its data and needs a new invite to come back, and that the removal is
+  recorded under your name), the training-order diagram, and the open invites with **CANCEL**. The banner lists
   what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
-- The five tabs are **NETWORK** (**OVERVIEW**, **TOPOLOGY**, **NODES**, **JOIN CODES**), **RUNS**
+- The five tabs are **NETWORK** (**MEMBERS**, **JOIN CODES**), **RUNS**
   (**TRAINING MONITOR**, **COMMUNICATION**), **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
-  **SECURITY** (the audit log) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
-- **START A RUN** (in the bar under the navigation on **RUNS**, and on the Overview) opens
+  **SECURITY** (**AUDIT LOG**, **SIGNED CHECK-INS**) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
+- **START A RUN** (in the bar under the navigation on **RUNS**, and on the Network tab's next step) opens
   a dialog that shows the engine every hospital is configured with (`engine:` and `bits:` in
   `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
   node's config and restarting them) and the hospitals that will train, before anything starts.
@@ -589,7 +601,7 @@ shows each hospital's signed proof of origin.
   `engine: qgadmm`, watch the consensus panel ("disagreement between
   neighbours") collapse and the **CONSENSUS REACHED** pill fire, the network
   training loss fall, the communication counters fill with measured packet
-  sizes, and envelopes fly along the chain on each `/update`.
+  sizes, and (on the demo's topology) envelopes fly along the chain on each `/update`.
 - **TRAINING MONITOR** opens with the **consensus model** card: the run and
   round, the largest residual between neighbouring hospitals, the held-out
   ROC-AUC and accuracy (each hospital scores its copy on its own held-out
@@ -609,8 +621,8 @@ shows each hospital's signed proof of origin.
   the card says the run is "mixed" and shows no model.
 - **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
 
-The Overview on a fresh hub, and during a run, and the Start dialog. (These three were
-captured from the dashboard UI fed a sample snapshot, not from a live stack.)
+The Overview (the console's home before the Network tab replaced it) on a fresh hub, and during a run, and the
+Start dialog. (These three were captured from the dashboard UI fed a sample snapshot, not from a live stack.)
 
 ![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "A run needs at least 2 hospitals online; none are online now."](docs/screenshots/overview-empty.png)
 
@@ -802,7 +814,7 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
   single start/pause/resume request to one node in the chain, which floods it to the
   others (Stop goes to every alive node, so it gets past a dead one); it learns about each `/update` from the `updates_meta` rows the nodes
   report. Killing the dashboard does not affect a run (tested). It follows
-  membership from what the nodes write: the topology page draws the current chain
+  membership from what the nodes write: the Network tab's training order draws the current chain
   in order, the consensus panel shows only the current links and resets with each
   change, the network training loss averages over the members of each round's
   chain, and the communication page shows the current hospital and link count and
@@ -1823,14 +1835,11 @@ Freshness is judged by arrival order (the boot id and sequence), not by the send
 clock, which on a laptop's Docker VM drifts after sleep; the page shows the clock skew
 when it exceeds a minute. A caller without that hospital's observer token (or the
 network's, on the single-machine stack, for a hospital that has no token of its own) is refused before any of this and only logged, so it cannot mark someone
-else's hospital rejected. The dashboard's **Nodes** page shows each hospital's facts
+else's hospital rejected. The dashboard's **Signed check-ins** page (Security tab) shows each hospital's check-in
 with a **Signature verified** badge and the key's fingerprint, or **Rejected** with the
-reason. This is in addition to the Start/Pause controls. One limit: the host's uptime
-counts from the boot time the install script saw, so after a reboot, run the installer
-again to refresh it. Another: a hospital started from a kit (such as the organiser's own)
-had no install script to read the laptop's facts, so it shows what its container sees,
-the container's hostname and the Docker VM's Linux. The round-trip times and data rows
-are always live.
+reason. This is in addition to the Start/Pause controls. Each signed message also carries the
+hospital's host facts (computer name, operating system, uptime); the organiser console no longer shows them,
+as they are the hospital's own business. The round-trip times and data rows are always live.
 
 ### Prove it
 

@@ -1416,7 +1416,7 @@ a.pill {
   margin-bottom: 0;
 }
 
-/* ---- Grouped navigation, Overview and the Start dialog -------------------- */
+/* ---- Grouped navigation, the next step and the Start dialog ------------- */
 
 /* a disabled Start is not a live button (a running one keeps its colour: it shows the round) */
 .pill--primary:disabled:not([aria-busy="true"]) {
@@ -1459,12 +1459,7 @@ a.pill {
   color: #b4501a;
 }
 
-.overview .section-heading {
-  margin-bottom: var(--spacing-32);
-}
-
 .next-action {
-  margin-bottom: var(--spacing-32);
   border-left: 6px solid var(--color-honey-gold);
 }
 
@@ -1473,74 +1468,38 @@ a.pill {
 }
 
 .next-action--wait,
+.next-action--waiting,
 .next-action--paused {
   border-left-color: var(--color-burnt-orange);
 }
 
-.next-action__title {
+.next-action .ui-card__head {
+  margin-bottom: var(--spacing-8);
+}
+
+.next-action .ui-card__title {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 36px;
-  line-height: 1;
+  font-size: 30px;
+  line-height: 1.05;
   letter-spacing: var(--tracking-heading);
   text-transform: uppercase;
   color: var(--color-deep-indigo);
-  margin: 0;
 }
 
 .next-action__body {
-  margin: var(--spacing-8) 0 var(--spacing-16);
+  margin: 0 0 var(--spacing-16);
+}
+
+.next-action__body:last-child {
+  margin-bottom: 0;
 }
 
 .next-action__actions {
   display: flex;
-  gap: var(--spacing-16);
+  gap: var(--spacing-12);
   flex-wrap: wrap;
   align-items: center;
-}
-
-.key-numbers {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--spacing-24);
-  margin: 0 0 var(--spacing-32);
-}
-
-.key-number dd {
-  margin: 0;
-}
-
-.key-number .display-number {
-  font-size: 48px;
-}
-
-.overview__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--spacing-24);
-}
-
-.overview__grid > .card {
-  display: flex;
-  flex-direction: column;
-}
-
-.overview__more {
-  margin-top: auto;
-  padding-top: var(--spacing-16);
-  font-size: var(--text-body-sm);
-}
-
-.chain-list,
-.attention-list {
-  margin: 0;
-  padding-left: var(--spacing-24);
-  display: grid;
-  gap: var(--spacing-8);
-}
-
-.chain-list .note {
-  margin: 0;
 }
 
 .start-dialog {
@@ -1726,6 +1685,194 @@ a.pill {
   font-size: var(--text-body-sm);
 }
 
+/* ---- Network tab (/app/network): banner, next step, tiles, members, training order, invites ------------ */
+.network__stack {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* the live connection is gone: the last-known data stays readable, greyed, until it is back */
+.network--stale .network__tiles,
+.network--stale .network__members,
+.network--stale [data-testid="training-order"] {
+  opacity: 0.6;
+}
+
+.network__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.network-attention__more {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.network__error {
+  margin: 0 0 12px;
+  color: var(--mc-ink-orange);
+  font-weight: 500;
+}
+
+.members-wrap {
+  overflow-x: auto;
+}
+
+.members {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.members th,
+.members td {
+  padding: 10px 12px 10px 0;
+  border-top: 1px solid var(--mc-line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.members thead th {
+  border-top: 0;
+  font-family: var(--font-label);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: var(--mc-nav-tracking);
+  text-transform: uppercase;
+  color: var(--mc-text-3);
+}
+
+.members tbody th {
+  font-weight: 400;
+}
+
+.members__name {
+  display: block;
+  font-weight: 600;
+}
+
+.members__note {
+  color: var(--mc-text-3);
+  font-size: 13px;
+}
+
+.members__actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.members tr[data-member="left"] .members__name {
+  color: var(--mc-text-2);
+}
+
+.order {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.order__item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.order__link {
+  flex: none;
+  width: 28px;
+  border-top: 2px solid var(--mc-status-ok);
+}
+
+.order__link--down {
+  border-top: 2px dashed var(--mc-status-attention);
+}
+
+.order__box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--mc-line-strong);
+  border-radius: var(--radius-cards);
+  background: var(--mc-card);
+}
+
+.order__item--offline .order__box,
+.order__item--reconnecting .order__box,
+.order__item--not-connected .order__box {
+  border: 1.5px dashed var(--mc-status-attention);
+}
+
+.order__pos {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--mc-tint-indigo-strong);
+  color: var(--color-deep-indigo);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.order__text {
+  display: grid;
+  min-width: 0;
+}
+
+.order__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.invites {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.invites__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--mc-line);
+}
+
+.invites__what {
+  display: grid;
+  min-width: 0;
+}
+
+.invites__code {
+  font-family: var(--font-journal);
+  font-weight: 600;
+}
+
+.invites__note {
+  margin: 12px 0 0;
+}
+
+.remove-dialog__lines {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.remove-dialog__lines + .network__error {
+  margin: 12px 0 0;
+}
+
 /* a narrow desktop: the name gives way to the avatar before the tabs get squeezed */
 @media (max-width: 1000px) {
   .console-user__name {
@@ -1804,6 +1951,108 @@ a.pill {
   .console-bottom-bar .console-tabs__item--active {
     color: var(--color-deep-indigo);
     font-weight: 600;
+  }
+
+  /* Network: tiles one under another, the member table as stacked rows, the order top to bottom */
+  .network__tiles {
+    gap: 8px;
+  }
+
+  .network__tiles .ui-tile {
+    padding: 10px;
+  }
+
+  .network__tiles .ui-tile__label {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+
+  .network__tiles .ui-tile__value {
+    font-size: 20px;
+  }
+
+  .network__tiles .ui-tile__detail {
+    font-size: 11.5px;
+  }
+
+  .members thead {
+    display: none;
+  }
+
+  .members,
+  .members tbody,
+  .members th,
+  .members td {
+    display: block;
+    width: auto;
+  }
+
+  /* one member: name, then status, then data and order side by side, then Remove */
+  .members tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--mc-line);
+  }
+
+  .members tr > th,
+  .members tr > td:nth-child(2),
+  .members tr > .members__actions {
+    grid-column: 1 / -1;
+  }
+
+  .members th,
+  .members td {
+    padding: 3px 0;
+    border-top: 0;
+  }
+
+  .members td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    color: var(--mc-text-3);
+    text-transform: uppercase;
+    letter-spacing: var(--mc-nav-tracking);
+  }
+
+  .members__actions {
+    text-align: left;
+    padding-top: 6px;
+  }
+
+  .order {
+    flex-direction: column;
+    align-items: stretch;
+    row-gap: 0;
+  }
+
+  .order__item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .order__link {
+    width: 0;
+    height: 16px;
+    margin-left: 23px;
+    border-top: 0;
+    border-left: 2px solid var(--mc-status-ok);
+  }
+
+  .order__link--down {
+    border-top: 0;
+    border-left: 2px dashed var(--mc-status-attention);
+  }
+
+  .order__box {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .invites__item {
+    flex-wrap: wrap;
   }
 
   /* room under the last thing on the page for the bar */
