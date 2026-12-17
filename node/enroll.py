@@ -24,7 +24,9 @@ show; the hub refuses one another hospital already has. The hub answers with: a
 certificate for this node's TLS key, signed by the network CA; the
 CA certificate; the directory's document key and TLS certificate (pinned from then on); the
 observer's TLS certificate and port and an ingest token for this hospital alone; the engine settings
-every hospital shares; the data slice the organiser assigned; and a generated node id. The
+every hospital shares; on a public-data demo hub, the data slice the organiser assigned (a real
+hub sends no data: the hospital puts its own export at data/<node id>.csv and checks it with
+`python -m node.data validate`); and a generated node id. The
 node id, not the display name, is the hospital's identity on the wire. It does not get the
 network's shared secret: its peers know it by its pinned certificate.
 
@@ -273,6 +275,11 @@ def kit_env(answer: dict, hub_host: str, hub_port: int, advertise: str, port: in
     return "\n".join(lines) + "\n"
 
 
+def slice_name(answer: dict) -> str | None:
+    """The demo slice the hub handed out, or None: an empty name (or none at all) means no data from the hub."""
+    return (answer.get("data_slice") or {}).get("name") or None
+
+
 def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
     """The same layout as a scripts/provision.py kit, so deploy/node.yml runs it unchanged."""
     node_id = answer["node_id"]
@@ -287,7 +294,16 @@ def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
     _write(pki / "directory" / "tls.crt", answer["directory"]["tls_certificate"])
     _write(pki / "observer" / "tls.crt", answer["observer"]["tls_certificate"])
     _write(pki / "observer" / "token", answer["observer"]["token"] + "\n", private=True)
-    _write(out / "data" / f"{node_id}.csv", answer["data_slice"]["csv"])
+    has_slice = slice_name(answer) is not None
+    if has_slice:  # a public-data demo hub hands out a slice; a real hub sends no data
+        _write(out / "data" / f"{node_id}.csv", answer["data_slice"]["csv"])
+    else:
+        (out / "data").mkdir(parents=True, exist_ok=True)
+    data_note = ("The node trains on `data/{id}.csv`, which never leaves this computer." if has_slice
+                 else "Put this hospital's data export at `data/{id}.csv` (it never leaves this computer) and check it\n"
+                      "first: `docker compose --project-directory . -f deploy/node.yml run --rm node python -m node.data "
+                      "validate /data/{id}.csv`\n(add `--mapping` if its columns or codes differ from the schema; "
+                      "`python -m node.data schema` lists them).").format(id=node_id)
     engine = {"display_name": answer["display_name"], **answer["engine"]}
     _write(out / "config" / "node.yaml", f"# {answer['display_name']} ({node_id}): the engine settings every hospital "
                                          "of this network shares, from the hub.\n" + yaml.safe_dump(engine, sort_keys=False))
@@ -297,7 +313,7 @@ def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
         # MedChain hospital: {answer['display_name']} (`{node_id}`)
 
         Enrolled with a join code. This folder holds this hospital's private keys: don't share it.
-        The node trains on `data/{node_id}.csv`, which never leaves this computer.
+        {data_note}
 
         ```sh
         docker compose --project-directory . -f deploy/node.yml up -d     # start (or restart)
@@ -368,7 +384,9 @@ def main(argv: list[str] | None = None) -> int:
             "tailscale_device": args.tailscale_device}
     write_kit(args.out, answer, keys, kit_env(answer, hub_host, hub_port, advertise, args.port, args.image_version,
                                               args.image, host))
-    print(f"enrolled {answer['display_name']} as {answer['node_id']} (data: {answer['data_slice']['name']})")
+    data = (slice_name(answer) if slice_name(answer) is not None
+            else f"none from the hub: put this hospital's export at {args.out / 'data' / (answer['node_id'] + '.csv')}")
+    print(f"enrolled {answer['display_name']} as {answer['node_id']} (data: {data})")
     return 0
 
 

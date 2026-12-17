@@ -24,6 +24,7 @@ pins, signatures and chain placement are keyed on the id and its keys, never the
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import secrets
 import time
@@ -43,6 +44,8 @@ from node.config import engine_settings
 
 from .store import Store
 
+log = logging.getLogger("medchain.directory")
+
 # long enough for the first install's download (about 2 GB, which can take over half an hour) to finish before
 # the hospital enrolls; the code is still single use, and five wrong tries revoke it (Store.code_failure)
 DEFAULT_TTL_MINUTES = 4 * 60
@@ -58,18 +61,29 @@ class EnrollmentConfig:
     ca_cert: str
     ca_key: str
     observer_cert: str  # the observer's TLS certificate: enrolled nodes pin its key
-    slices_dir: str  # the data slices a code may hand out (*.csv)
     node_template: str  # a node config: its engine settings are the ones every hospital of this network shares
     observer_port: int = 8200
     code_ttl_minutes: int = DEFAULT_TTL_MINUTES
+    # Public-data demo only: hand each enrolling hospital a CSV slice from slices_dir. Off, a hospital brings its
+    # own data (node/data.py) and the hub never holds or sends patient rows.
+    demo_data: bool = False
+    slices_dir: str | None = None  # the data slices a code may hand out (*.csv), with demo_data
 
     @classmethod
     def from_yaml(cls, raw: dict | None) -> "EnrollmentConfig | None":
         if not raw:
             return None
-        missing = [k for k in ("ca_cert", "ca_key", "observer_cert", "slices_dir", "node_template") if not raw.get(k)]
+        if "demo_data" in raw and not isinstance(raw["demo_data"], bool):
+            # the privacy switch: a quoted "false" (or no, 0) must never read as on
+            raise ValueError("directory enrollment block: demo_data must be true or false, unquoted")
+        missing = [k for k in ("ca_cert", "ca_key", "observer_cert", "node_template") if not raw.get(k)]
+        if raw.get("demo_data") is True and not raw.get("slices_dir"):
+            missing.append("slices_dir (demo_data hands out slices from it)")
         if missing:
             raise ValueError(f"directory enrollment block: missing {missing}")
+        if raw.get("slices_dir") and "demo_data" not in raw:
+            log.warning("enrollment: slices in slices_dir will NOT be handed out because demo_data is off; hospitals "
+                        "must bring their own data. Set demo_data: true for the public-data demo.")
         return cls(**{k: raw[k] for k in cls.__dataclass_fields__ if k in raw})
 
 
@@ -104,6 +118,9 @@ class Enroller:
 
     # -- join codes -----------------------------------------------------------------------------
     def slices(self) -> list[str]:
+        """The demo slices a code can hand out (none unless demo_data is on)."""
+        if not self.cfg.demo_data:
+            return []
         return sorted(p.name for p in Path(self.cfg.slices_dir).glob("*.csv"))
 
     def create_code(self, created_by: str | None, ttl_minutes: int | None = None,
@@ -112,6 +129,9 @@ class Enroller:
         ttl = int(ttl_minutes or self.cfg.code_ttl_minutes)
         if not 1 <= ttl <= MAX_TTL_MINUTES:
             raise EnrollmentError(400, f"a join code lasts 1 to {MAX_TTL_MINUTES} minutes")
+        if data_slice and not self.cfg.demo_data:
+            raise EnrollmentError(400, "this hub hands out no data: demo_data is off in the enrollment block (set demo_data: true for the "
+                                       "public-data demo); each hospital brings its own data")
         if data_slice and data_slice not in self.slices():
             raise EnrollmentError(400, f"no data slice {data_slice!r} on the hub (have {self.slices()})")
         expires_at = time.time() + 60 * ttl
@@ -202,7 +222,7 @@ class Enroller:
         """(the answer for the node, the hospital's enrolled record). Raises EnrollmentError."""
         code_row, key, csr, addresses = self.check(req)
         name = " ".join(str(req["display_name"]).split())
-        data_slice = self.pick_slice(code_row["data_slice"])
+        data_slice = self.pick_slice(code_row["data_slice"]) if self.cfg.demo_data else ""
         ca_cert = x509.load_pem_x509_certificate(Path(self.cfg.ca_cert).read_bytes())
         ca_key = serialization.load_pem_private_key(Path(self.cfg.ca_key).read_bytes(), password=None)
         node_id = self.new_node_id(name)
@@ -229,7 +249,11 @@ class Enroller:
             "observer": {"port": self.cfg.observer_port, "tls_certificate": Path(self.cfg.observer_cert).read_text(),
                          "token": token},
             "engine": engine,
-            "data_slice": {"name": data_slice, "csv": (Path(self.cfg.slices_dir) / data_slice).read_text()},
+            # the public-data demo's slice. Without one the field keeps its shape with an empty name, so an older
+            # client that reads ["name"] and ["csv"] writes an empty CSV (the node then refuses it at startup,
+            # naming the file) instead of crashing after its single-use code is spent
+            "data_slice": {"name": data_slice,
+                           "csv": (Path(self.cfg.slices_dir) / data_slice).read_text() if data_slice else ""},
             "nonce": req.get("nonce"),
         }
         answer["mac"] = protocol.mac(key, "response", answer)

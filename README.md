@@ -51,6 +51,7 @@ Leeds General, which joined with a one-time join code. The run reached consensus
     - [The deployment: one file per laptop](#the-deployment-one-file-per-laptop)
     - [Provision one kit per hospital](#provision-one-kit-per-hospital)
     - [Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)
+    - [Bring your own data](#bring-your-own-data)
     - [Proof of origin on the dashboard](#proof-of-origin-on-the-dashboard)
     - [Prove it](#prove-it)
   - [Layout](#layout)
@@ -1457,8 +1458,8 @@ keep working unchanged): a **join code**.
    secret; five wrong tries revoke it), marks it used, and answers with: a certificate
    for the hospital's key from the network CA, the CA certificate, the directory's
    document key and certificate, the observer's certificate and port, an **observer
-   token for this hospital alone**, a generated node id, the engine settings, a data
-   slice. Not the network's shared secret: there is none to hand out, and the
+   token for this hospital alone**, a generated node id, the engine settings and,
+   on a public-data demo hub only, a data slice (see below). Not the network's shared secret: there is none to hand out, and the
    dashboard's credential reaches the node only as a SHA-256, when it registers.
    Its answer carries an HMAC under the same key, and
    the node checks it, the nonce, and that the TLS key that answered is the
@@ -1496,8 +1497,71 @@ Every attempt is in the audit log (`enrolled`, `enroll_rejected`,
 with the keys it enrolled with. Its observer token only writes rows as that hospital;
 the observer checks it against `hospital_keys`, which only the directory writes. The
 directory needs the CA key for this: `provision.py` puts it in the hub kit
-(`pki/ca.key`), and `deploy/hub.yml` mounts `data/slices/` and
-`config/hospital-a.yaml` (the engine settings) into it.
+(`pki/ca.key`), and `deploy/hub.yml` mounts `data/slices/` (handed out only with
+`demo_data`) and `config/hospital-a.yaml` (the engine settings) into it.
+
+### Bring your own data
+
+The shipped hub is a **public-data demo**: `demo_data: true` in
+`config/directory.yaml` makes it hand each enrolling hospital one of the UCI slices.
+A real hub leaves `demo_data` out (or `false`): it holds and sends no patient rows,
+the kit's `data/` folder starts empty, and the hospital puts its own export at
+`data/<node id>.csv`. The **JOIN CODES** page then offers no slice.
+
+`demo_data` must be an unquoted `true` or `false`: the directory refuses to start
+on anything else (a quoted `"false"` would otherwise read as on).
+
+Upgrade notes:
+
+- A hub upgraded from an earlier version whose config has `slices_dir` but no
+  `demo_data` stops handing out slices (the directory logs a warning at startup).
+  Add `demo_data: true` to keep the demo behaviour.
+- With `demo_data` off, the enrollment answer still carries `data_slice`, with an
+  empty name and CSV. An older enroll client then writes an empty
+  `data/<node id>.csv` instead of crashing after its single-use code is spent; the
+  node fails at startup until the hospital puts its export there.
+- The model spec hash now covers the feature list and the data schema, so every
+  node's `X-MedChain-Model` changes with this version. Upgrade all hospitals of a
+  network together: an upgraded node refuses updates from an older one (409), and
+  a checkpoint saved by an older version is not resumed (`checkpoint_not_resumed`),
+  so a run in flight starts again. `/status` shows the spec's hash (`model_spec`) and
+  what it covers (`model_spec_detail`: layers, features, schema), to see what two
+  nodes disagree on.
+
+The export must match the data schema (`python -m node.data schema` lists it: each
+column's unit, its usual clinical range, hard limits that catch a wrong unit, and
+the allowed codes). The schema's name and hash are part of the model spec, so the
+`X-MedChain-Model` hash a node sends covers the data contract too. When the export
+uses other column names or codes, the hospital's data steward writes a mapping
+(`DATA_MAPPING`, or `data_mapping:` in the node's YAML):
+
+```yaml
+columns: {age: AgeYears, sex: Gender, target: Diagnosis}   # schema column: export column
+values: {sex: {male: 1, female: 0}}                       # schema column: {export value: code}
+```
+
+Check the file before starting the node:
+
+```sh
+python -m node.data validate data/<node id>.csv [--mapping mapping.yaml] [--json]
+```
+
+It counts rows, rows the node will skip (a missing or non-numeric value, an unknown
+code, a value beyond a hard limit, such as cholesterol in mmol/l) and values outside
+the usual range, and shows the label balance, flagging a rare label. It names
+columns, line numbers, reasons and counts, never a cell's value, so the report can
+go into a support ticket. It exits 0 when the file is usable (at least 20 usable
+rows and 2 of each label), 1 when not, 2 when it cannot be read. The node applies
+the same check at startup: it trains on the usable rows, reports how many it skipped
+(`skipped_rows` in `/status` and the registration audit), and does not start on a
+file `validate` calls not usable.
+
+It reads comma-, semicolon- or tab-separated files, in UTF-8 or Windows-1252, with
+decimal commas in a semicolon file. Line 1 must be a header row (a headerless export
+is refused without echoing its first row). Header names match ignoring case and
+surrounding spaces, and a schema column that appears twice is refused. A UCI-style 0-4 severity label is
+not mapped silently; the report suggests the mapping
+(`values: {target: {"2": 1, "3": 1, "4": 1}}`).
 
 ### Proof of origin on the dashboard
 

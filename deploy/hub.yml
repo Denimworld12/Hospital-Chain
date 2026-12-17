@@ -53,7 +53,7 @@ services:
       # only; and the node control key, from which each hospital's own control token for its /round/*, /assess*
       # and /model is derived (it gets only its token's SHA-256, when it registers)
       - hub-secrets:/hub
-      # join codes hand out a data slice and the engine settings every hospital shares
+      # join codes hand out the engine settings every hospital shares (and a data slice, only with demo_data)
       - ./data/slices:/slices:ro
       - ./config/hospital-a.yaml:/templates/node.yaml:ro
     depends_on:

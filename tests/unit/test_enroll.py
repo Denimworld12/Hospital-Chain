@@ -16,6 +16,7 @@ from chain_harness import (ROOT, DirectoryServer, NodeServer, RecordingDatabase,
                            wait_until)
 from node import control, enroll, wire
 from node.pinning import cert_file_pin
+from node.trainer import LocalTrainer
 
 ADMIN = "test-admin-token"
 CONTROL_KEY = "test-node-control-key"
@@ -46,7 +47,7 @@ class HubDatabase(RecordingDatabase):
 class Hub:
     """A directory that takes join codes, beside one kit hospital (hospital-a)."""
 
-    def __init__(self, tmp_path, monkeypatch):
+    def __init__(self, tmp_path, monkeypatch, demo_data: bool = True):
         self.tmp = tmp_path
         self.dir_cfg, self.cfgs = directory_configs(tmp_path, ["hospital-a"], rho=5.0)
         self.pki = tmp_path / "pki"
@@ -57,6 +58,7 @@ enrollment:
   ca_key: {self.pki / 'ca.key'}
   observer_cert: {self.pki / 'observer' / 'tls.crt'}
   observer_port: 8200
+  demo_data: {'true' if demo_data else 'false'}
   slices_dir: {ROOT / 'data' / 'slices'}
   node_template: {ROOT / 'config' / 'hospital-a.yaml'}
 """)
@@ -513,3 +515,70 @@ def test_a_kit_hospitals_own_observer_token_hash_reaches_the_observer_when_it_re
     wait_until(lambda: hub.db.keys.get("hospital-a", {}).get("observer_token_sha256") == want, 20,
                "the kit hospital's token hash on record")
     assert hub.db.keys["hospital-a"]["enrolled"] is False
+
+
+def test_a_hub_without_demo_data_hands_out_no_patient_rows(tmp_path, monkeypatch):
+    """A real hub (demo_data off): the kit gets no CSV, the hospital brings its own export, and the node trains on it
+    through a mapping from its own column names and codes."""
+    hub = Hub(tmp_path, monkeypatch, demo_data=False)
+    try:
+        listing = hub.admin("GET", "/admin/join-codes").json()
+        assert listing["demo_data"] is False and listing["slices"] == []
+        r = hub.admin("POST", "/admin/join-codes", json={"data_slice": "hospital-a.csv"})
+        assert r.status_code == 400 and "brings its own" in r.json()["detail"] and "demo_data" in r.json()["detail"]
+        kit = tmp_path / "kit"
+        (port,) = free_ports(1)
+        assert enroll.main(["--hub", hub.hub, "--name", "Own Data", "--code", hub.code(), "--advertise", "127.0.0.1",
+                            "--port", str(port), "--out", str(kit)]) == 0
+        hub.nodes.append(NodeServer(hub.cfgs["hospital-a"]).start())  # a kit hospital, before the kit's env is set
+        node_id = kit_env(monkeypatch, kit)
+        assert list((kit / "data").iterdir()) == [] and "node.data validate" in (kit / "README.md").read_text()
+        assert hub.directory.store.enrolled()[0]["data_slice"] == ""
+        # the hospital's export, in its own names and codes, plus the mapping its data steward wrote
+        rows = (ROOT / "data" / "slices" / "hospital-b.csv").read_text().splitlines()
+        renamed = rows[0].replace("age", "AgeYears").replace("sex", "Sex") + "\n" + "\n".join(
+            ",".join("M" if i == 1 and v == "1" else "F" if i == 1 else v for i, v in enumerate(line.split(",")))
+            for line in rows[1:])
+        (kit / "data" / f"{node_id}.csv").write_text(renamed + "\n")
+        (kit / "data" / "mapping.yaml").write_text("columns: {age: AgeYears, sex: Sex}\nvalues: {sex: {M: 1, F: 0}}\n")
+        monkeypatch.setenv("DATA_MAPPING", str(kit / "data" / "mapping.yaml"))
+        node = NodeServer(kit / "config" / "node.yaml").start()
+        hub.nodes.append(node)
+        wait_until(lambda: node.status()["chain"] == ["hospital-a", node_id], 20, "both hospitals in the chain")
+        assert node.status()["patients"] == 294  # every row of its own export, read through the mapping
+        assert node.status()["skipped_rows"] == 0
+        assert node.status()["model_spec_detail"]["schema"].startswith("uci-heart-v1:")
+        # an older client reads answer["data_slice"]["name"] and ["csv"] unconditionally: the field keeps that shape
+        answer = enroll.request_enrollment(hub.hub, "Old Client", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
+        assert answer["data_slice"] == {"name": "", "csv": ""} and enroll.slice_name(answer) is None
+        old_kit_csv = tmp_path / "old.csv"
+        old_kit_csv.write_text(answer["data_slice"]["csv"])  # what the older client writes
+        with pytest.raises(ValueError, match="empty file"):  # and an upgraded node refuses it, naming the file
+            LocalTrainer(old_kit_csv, test_fraction=0.25, seed=7, learning_rate=0.005, local_epochs=2)
+    finally:
+        hub.stop()
+
+
+@pytest.mark.parametrize("value", ["false", "true", "no", "0", 0, 1, "off"])
+def test_demo_data_must_be_an_unquoted_boolean(value):
+    """The privacy switch fails closed: a quoted "false" must not read as on."""
+    from directory.enroll import EnrollmentConfig
+    base = {"ca_cert": "a", "ca_key": "b", "observer_cert": "c", "node_template": "d", "slices_dir": "slices"}
+    with pytest.raises(ValueError, match="demo_data must be true or false"):
+        EnrollmentConfig.from_yaml({**base, "demo_data": value})
+    assert EnrollmentConfig.from_yaml({**base, "demo_data": False}).demo_data is False
+    assert EnrollmentConfig.from_yaml({**base, "demo_data": True}).demo_data is True
+    assert EnrollmentConfig.from_yaml(dict(base)).demo_data is False
+
+
+def test_slices_dir_without_demo_data_warns_at_config_load(caplog):
+    from directory.enroll import EnrollmentConfig
+    base = {"ca_cert": "a", "ca_key": "b", "observer_cert": "c", "node_template": "d", "slices_dir": "slices"}
+    with caplog.at_level("WARNING", logger="medchain.directory"):
+        EnrollmentConfig.from_yaml(dict(base))
+    assert "demo_data" in caplog.text and "NOT be handed out" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="medchain.directory"):
+        EnrollmentConfig.from_yaml({**base, "demo_data": True})
+        EnrollmentConfig.from_yaml({**base, "demo_data": False})
+    assert caplog.text == ""

@@ -609,6 +609,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         require_admin(request)
         e = require_enrollment()
         return {"codes": [{**c, "state": e.state(c)} for c in store.codes()], "slices": e.slices(),
+                "demo_data": e.cfg.demo_data,
                 "ttl_minutes": e.cfg.code_ttl_minutes,
                 "hospitals": [{k: r[k] for k in ("node_id", "display_name", "data_slice", "code_id", "enrolled_at")}
                               for r in store.enrolled()]}

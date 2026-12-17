@@ -22,6 +22,18 @@ from .writer import DbWriter
 QGADMM_BITS = (2, 4, 8)
 
 
+def node_spec(model: str = "linear"):
+    """The model spec a node runs: the shipped spec bound to the data contract (node/data.py), so the spec hash every
+    /update carries also covers the feature list and the schema the hospital's data was checked against."""
+    from dataclasses import replace
+
+    from .data import schema_id
+    from .qgadmm.model_spec import get_spec
+    from .trainer import FEATURE_NAMES
+
+    return replace(get_spec(model), features=tuple(FEATURE_NAMES), schema=schema_id())
+
+
 def build_engine(cfg: NodeConfig, trainer: LocalTrainer) -> Engine:
     if cfg.engine == GOSSIP:
         return GossipBaselineEngine(trainer)
@@ -46,7 +58,7 @@ def build_engine(cfg: NodeConfig, trainer: LocalTrainer) -> Engine:
     return QGADMMEngine(
         trainer.X_train, trainer.y_train, trainer.X_test, trainer.y_test,
         position=pos, rho=cfg.rho, alpha=cfg.alpha, bits=bits, local_epochs=cfg.local_epochs, lr=cfg.lr,
-        seed=seed, model=cfg.model, block_size=cfg.block_size or None,
+        seed=seed, model=node_spec(cfg.model), block_size=cfg.block_size or None,
     )
 
 

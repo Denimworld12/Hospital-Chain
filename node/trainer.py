@@ -8,6 +8,7 @@ about its patients, and averaged weights stay meaningful across hospitals.
 from __future__ import annotations
 
 import csv
+import logging
 import warnings
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import SGDClassifier
 from sklearn.metrics import log_loss
 from sklearn.model_selection import train_test_split
+
+log = logging.getLogger("medchain.trainer")
 
 CONTINUOUS = {  # fixed, published physiological ranges -> scaled to [-1, 1]
     "age": (20.0, 80.0),
@@ -69,8 +72,18 @@ def _sigmoid(z: np.ndarray) -> np.ndarray:
 class LocalTrainer:
     """Holds this hospital's data and a flat weight vector [coef..., intercept]."""
 
-    def __init__(self, data_path: str | Path, *, test_fraction: float, seed: int, learning_rate: float, local_epochs: int):
-        rows = load_slice(data_path)
+    def __init__(self, data_path: str | Path, *, test_fraction: float, seed: int, learning_rate: float, local_epochs: int,
+                 mapping: str | Path | None = None):
+        """`mapping`: a YAML file mapping the export's columns and codes to the schema (node/data.py). Rows the
+        schema cannot use (a missing value, an unknown code, a value beyond a hard limit) are skipped; a file that
+        `python -m node.data validate` calls not usable raises data.DataNotUsable (counts only, no cell values)."""
+        from . import data  # node/data.py builds on this module's feature definitions
+
+        rows, report = data.training_rows(data_path, mapping)  # DataNotUsable: the same rule as `validate`
+        self.n_skipped = report.rows - report.usable
+        if self.n_skipped:
+            log.warning("%s: skipped %d rows the schema cannot use (run `python -m node.data validate` on it)",
+                        data_path, self.n_skipped)
         X, y = featurize(rows)
         self.n_patients = len(rows)
         self.X_train, self.X_test, self.y_train, self.y_test = train_test_split(

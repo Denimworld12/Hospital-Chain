@@ -12,10 +12,11 @@ import pytest
 from chain_harness import PEER, DirectoryServer, NodeServer, directory_configs, wait_until
 from node import security, wire
 from node.membership import Membership
+from node.engines import node_spec
 from node.qgadmm.model_spec import get_spec
 from node.qgadmm.state import HEAD, TAIL
 
-LINEAR_SPEC = get_spec().hash(15)  # the model every test node runs: 15 UCI features, d = 16
+LINEAR_SPEC = node_spec().hash(15)  # the model every test node runs: 15 UCI features, d = 16
 
 HOSPITALS = ["hospital-a", "hospital-b", "hospital-c", "hospital-d"]
 RHO = 5.0

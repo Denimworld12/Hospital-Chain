@@ -150,13 +150,15 @@ export default function JoinCodes() {
               <span className="field__label">Valid for <em>minutes</em></span>
               <input type="number" min={1} max={1440} required value={ttl} onChange={(e) => setTtl(e.target.value)} />
             </label>
-            <label className="field">
-              <span className="field__label">Data slice</span>
-              <select value={slice} onChange={(e) => setSlice(e.target.value)}>
-                <option value="">The least used one</option>
-                {(listing?.slices || []).map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
-            </label>
+            {listing?.demo_data && (
+              <label className="field">
+                <span className="field__label">Data slice <em>public-data demo</em></span>
+                <select value={slice} onChange={(e) => setSlice(e.target.value)}>
+                  <option value="">The least used one</option>
+                  {(listing?.slices || []).map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+            )}
             <div className="field--wide assess-actions">
               <PillButton type="submit" disabled={busy}>Create a join code</PillButton>
             </div>
@@ -198,7 +200,7 @@ export default function JoinCodes() {
                   <td>{when(c.created_at)}</td>
                   <td>{c.created_by || "-"}</td>
                   <td>{when(c.expires_at)}</td>
-                  <td>{c.data_slice || "least used"}</td>
+                  <td>{c.data_slice || (listing?.demo_data ? "least used" : "own data")}</td>
                   <td>{c.used_by || (c.revoked_by ? `revoked by ${c.revoked_by}` : "-")}</td>
                   <td>
                     {c.state === "active" && (
@@ -226,7 +228,7 @@ export default function JoinCodes() {
                 <tr key={h.node_id}>
                   <td>{h.display_name}</td>
                   <td className="checksum">{h.node_id}</td>
-                  <td>{h.data_slice}</td>
+                  <td>{h.data_slice || "own data"}</td>
                   <td className="checksum">{h.code_id}</td>
                   <td>{when(h.enrolled_at)}</td>
                   <td><PillButton variant="secondary" onClick={() => forget(h)}>Forget</PillButton></td>

@@ -19,6 +19,7 @@ configured from an `.env` file alone, or from its kit's YAML plus a few override
     OBSERVER_TLS_PIN             the observer's TLS key pin (with TLS)
     DATA_PATH                    node state: the data slice, checkpoints, saved membership, audit.db
     DATA_SLICE                   this hospital's CSV (default DATA_PATH/<NODE_ID>.csv)
+    DATA_MAPPING                 a YAML mapping that CSV's columns and codes to the data schema (node/data.py)
     CHECKPOINT_DIR               default DATA_PATH/checkpoints
     ALGORITHM                    engine: qgadmm | gadmm_fp | gossip
     MODEL                        ADMM engines' model: linear (default) | mlp
@@ -74,6 +75,7 @@ class NodeSettings(BaseSettings):
     observer_tls_pin: str | None = _env("OBSERVER_TLS_PIN")
     data_path: str | None = _env("DATA_PATH")
     data_slice: str | None = _env("DATA_SLICE")
+    data_mapping: str | None = _env("DATA_MAPPING")
     checkpoint_dir: str | None = _env("CHECKPOINT_DIR")
     algorithm: str | None = _env("ALGORITHM")
     model: str | None = _env("MODEL")
@@ -105,7 +107,8 @@ def apply_env(raw: dict, s: NodeSettings, source: str) -> dict:
     """The YAML mapping with every set environment variable laid over it."""
     raw = copy.deepcopy(raw)
     top = {"node_id": s.node_id, "host": s.bind_host, "port": s.node_port, "advertise_url": s.advertise_addr,
-           "data_path": s.data_path, "data_slice": s.data_slice, "checkpoint_dir": s.checkpoint_dir,
+           "data_path": s.data_path, "data_slice": s.data_slice, "data_mapping": s.data_mapping,
+           "checkpoint_dir": s.checkpoint_dir,
            "engine": s.algorithm, "model": s.model, "bits": s.bits, "block_size": s.block_size, "epsilon": s.epsilon, "signing_key": s.signing_key,
            "shared_secret": Path(s.shared_secret_file).read_text().strip() if s.shared_secret_file else s.shared_secret,
            "image_version": s.image_version, "admin_token_sha256": s.admin_token_sha256}

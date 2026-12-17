@@ -32,7 +32,7 @@ TASKS = {LOGISTIC: "probability", LINEAR: "value"}
 LINEAR_MODEL = "linear"
 MLP_MODEL = "mlp"
 ARCHITECTURES = (LINEAR_MODEL, MLP_MODEL)
-MLP_HIDDEN = (32,)  # the shipped MLP: 16 features -> 32 -> 1 is 577 parameters
+MLP_HIDDEN = (32,)  # the shipped MLP: 15 features -> 32 -> 1 is 545 parameters
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,7 @@ class ModelSpec:
     hidden: tuple[int, ...] = ()  # hidden layer widths (mlp only)
     features: tuple[str, ...] | None = None  # feature schema, in column order; None: what the trainer builds
     init_seed: int = 0  # mlp: the shared starting point (the same on every hospital)
+    schema: str | None = None  # the data contract's `name:hash` (node/data.py schema_id); None: unspecified
 
     def __post_init__(self):
         if self.architecture not in ARCHITECTURES:
@@ -96,6 +97,7 @@ class ModelSpec:
         return {"architecture": self.architecture, "task": self.task, "output": self.output,
                 "layers": self._widths(n_features), "d": self.n_params(n_features),
                 "features": list(self.features) if self.features is not None else None,
+                **({"schema": self.schema} if self.schema else {}),
                 "init": "zeros" if self.architecture == LINEAR_MODEL else f"uniform-fan-in/seed={self.init_seed}"}
 
     def hash(self, n_features: int) -> str:
