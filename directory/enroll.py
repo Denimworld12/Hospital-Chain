@@ -166,7 +166,10 @@ class Enroller:
         return next(((i, n or i) for i, n in names.items() if name_key(n or i) == name_key(name)), None)
 
     def pick_slice(self, wanted: str | None) -> str:
-        """The code's slice, else the one the fewest enrolled hospitals have (kit hospitals' own slices last)."""
+        """The code's slice, else the one the fewest enrolled hospitals have. Among those, a slice no hospital trains on
+        comes first: kit hospitals' own slices last, and the slices of kit hospitals that have registered (they are
+        running, or have run, on it) after those of kit hospitals that never did, so a new hospital is not handed a
+        copy of another's rows while an unused slice is left."""
         names = self.slices()
         if wanted:
             if wanted not in names:
@@ -176,7 +179,8 @@ class Enroller:
             raise EnrollmentError(503, "the hub has no data slices to hand out")
         used = [r["data_slice"] for r in self.store.enrolled()]
         configured = {f"{i}.csv" for i in self.configured_ids()}
-        return min(names, key=lambda n: (used.count(n), n in configured, n))
+        registered = {f"{i}.csv" for i in self.member_names()}  # every hospital that has been in a chain
+        return min(names, key=lambda n: (used.count(n), n in configured, n in registered, n))
 
     def check(self, req: dict) -> tuple[dict, str, x509.CertificateSigningRequest, list[str]]:
         """Validate the request's shape and the join code. Returns (the code's row and key, the CSR, the addresses)."""
