@@ -374,7 +374,13 @@ model weights can say something about the data they were trained on.
 
 ### 2. Open the dashboard
 
-Open <http://localhost:8080> in a browser. It opens on MedChain's public landing page;
+Open <http://localhost:8080> in a browser. It opens on MedChain's public landing page:
+what MedChain does in four steps, the measured numbers (each 2-bit Q-GADMM update is 5.3x
+smaller than 32-bit at today's model size, `experiments/out/summary.json`), an honest-limits
+line (a research network on public UCI data, not a clinical product, not a blockchain) and
+four ways in: **VIEW THE DEMO** (`/demo`), **JOIN AS A HOSPITAL** (`/join`), **HOW IT WORKS**
+(`/how-it-works`) and **SIGN IN**. The landing page has no form: a hospital's join code goes
+only into the installer on its own computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens under `/app` (`/app/training`, `/app/nodes`, `/app/join-codes` and so on: each page
 has its own address, so a reload or a bookmark comes back to it, and a bookmark from before
@@ -384,7 +390,7 @@ files: they show no live data. Everything with data needs the admin's session: e
 (`dashboard/server/auth.js`), and a signed-out visit to an `/app` page goes to the
 sign-in page first and back to that page after.
 
-![The public landing page at the hub's address: MedChain, collaborative training network, and SIGN IN](docs/screenshots/landing.png)
+![The public landing page at the hub's address: MedChain, collaborative training network, with VIEW THE DEMO, JOIN AS A HOSPITAL, HOW IT WORKS, SIGN IN and the honest-limits line](docs/screenshots/landing.png)
 
 The dashboard has one admin account (user `admin`), created on first run from
 `MEDCHAIN_ADMIN_PASSWORD` (at least 10 characters): set it before `make up`, or in
