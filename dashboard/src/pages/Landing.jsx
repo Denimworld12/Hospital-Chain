@@ -5,7 +5,7 @@ import Hero from "../components/Hero.jsx";
 import { Eyebrow, Illustration, SectionHeading, WaveDivider } from "../components/ui.jsx";
 import { ACTIONS, HONEST_LIMITS, NAV, PROOF, STEPS, WAYS_IN, action } from "../landing.js";
 import { Link } from "../router.js";
-import { SIGN_IN } from "../routes.js";
+import { HOW_IT_WORKS, SIGN_IN } from "../routes.js";
 import "./Landing.css";
 
 const pillClass = { primary: "pill pill--primary", secondary: "pill pill--secondary", link: "landing__link" };
@@ -104,10 +104,12 @@ export default function Landing() {
       <footer className="footer">
         <div className="page">
           <p className="landing__footnote">
-            Training moves no patient rows: signed model updates travel between neighbouring hospitals, and the
-            organiser&apos;s dashboard sees training metrics, not records. In this research network the hub hands each
-            hospital its slice of the public UCI data once, when it enrols. Hospitals join with the one-time code
-            their organiser sends them, typed into the installer on their own computer, never into this site.
+            Training never sends a patient row anywhere. Signed model updates go to neighbouring hospitals, and the
+            organiser&apos;s hub also gets training numbers, a signed proof of where each node runs and, when it asks,
+            model weights: <Link to={HOW_IT_WORKS}>what leaves a hospital</Link>. In this research release each
+            hospital&apos;s rows are a slice of the public UCI data, which the hub hands out when the hospital joins.
+            Hospitals join with the one-time code their organiser sends them, typed into the installer on their own
+            computer, never into this site.
           </p>
         </div>
       </footer>

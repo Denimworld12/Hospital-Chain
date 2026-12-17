@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { ACTIONS, HOW_IT_WORKS, JOIN, LARGE_MODEL_RATIO, PAYLOAD_RATIO } from "./landing.js";
-import { SIGN_IN, resolve } from "./routes.js";
+import { ACTIONS, LARGE_MODEL_RATIO, PAYLOAD_RATIO } from "./landing.js";
+import { HOW_IT_WORKS, JOIN, SIGN_IN, resolve } from "./routes.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const src = fileURLToPath(new URL(".", import.meta.url));
@@ -51,11 +51,13 @@ test("the copy claims no more privacy than the system gives", () => {
     assert.doesNotMatch(text, overclaim, String(overclaim));
   }
   assert.doesNotMatch(html, /guarantee/i);
-  // what is true: training moves no rows, the hub hands out the public demo slices, the dashboard sees metrics
-  assert.match(text, /Training sends no patient rows/);
+  // what is true: training sends no rows, the hub hands out the public slices, and what else leaves
+  assert.match(text, /Training never sends a patient row anywhere/);
   assert.match(text, /hub hands each hospital its slice of the public UCI data once, when it enrols/);
-  assert.match(text, /sees training metrics such as loss, accuracy and patient counts, never rows/);
+  assert.match(text, /hub also gets training numbers \(loss, accuracy, row counts\) and, when it asks, model weights, never rows/);
+  assert.match(text, /a signed proof of where each node runs and, when it asks, model weights/);
   assert.match(text, /no central server trains the model/);
+  assert.match(html, /<a [^>]*href="\/how-it-works"[^>]*>what leaves a hospital<\/a>/);
 });
 
 test("the honest-limits line says research, public data, not clinical, not a blockchain", () => {

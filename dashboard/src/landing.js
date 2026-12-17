@@ -5,13 +5,11 @@
 // The landing page shows no live data and takes nothing from the visitor: no form, no join code (a
 // hospital types its code only into the installer on its own computer), no server call, no live stream.
 
-import { SIGN_IN } from "./routes.js";
+import { HOW_IT_WORKS, JOIN, SIGN_IN } from "./routes.js";
 
-// The public pages the landing page sends people to. How it works and the hospital guide are public
-// pages of their own, like this one. The recorded demo is not built yet: until it is, its action has no
-// address (to: null) and the page shows "Demo coming soon" as plain text, never a link that goes nowhere.
-export const HOW_IT_WORKS = "/how-it-works";
-export const JOIN = "/join";
+// The public pages the landing page sends people to (routes.js): How it works and the hospital guide are
+// public pages of their own, like this one. The recorded demo is not built yet: until it is, its action has
+// no address (to: null) and the page shows "Demo coming soon" as plain text, never a link that goes nowhere.
 
 // The four ways in, in the order the hero shows them (sign in also sits top right).
 export const ACTIONS = [
@@ -28,7 +26,7 @@ export const NAV = [
 
 export const STEPS = [
   { title: "Train at home", body: "Each hospital trains the model on its own patients, on its own computer." },
-  { title: "Share updates, not records", body: "Training sends no patient rows: signed, compressed model updates go only to the hospital's neighbours in the chain. The organiser's dashboard sees training metrics such as loss, accuracy and patient counts, never rows." },
+  { title: "Share updates, not records", body: "Training never sends a patient row anywhere: signed, compressed model updates go only to the hospital's neighbours in the chain. The organiser's hub also gets training numbers (loss, accuracy, row counts) and, when it asks, model weights, never rows." },
   { title: "Agree on one model", body: "Step by step the chain reaches one shared model that every hospital holds." },
   { title: "Join or leave any time", body: "A hospital can join with a one-time code from its organiser and can leave whenever it wants, even mid-run." },
 ];

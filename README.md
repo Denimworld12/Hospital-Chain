@@ -383,8 +383,9 @@ much larger models is packet arithmetic), an honest-limits line (a research netw
 UCI data, not a clinical product, not a blockchain) and four ways in: **JOIN AS A HOSPITAL**
 (`/join`), **HOW IT WORKS** (`/how-it-works`), the recorded demo (shown as "Demo coming soon",
 not a link, until it is built) and **SIGN IN**. Its copy claims only what the network does:
-training moves no patient rows, the dashboard sees training metrics, and in this research
-network the hub hands each hospital its slice of the public UCI data once, at enrolment. The
+training never sends a patient row anywhere, the hub also gets training numbers, proofs and
+(when it asks) model weights, and in this research network the hub hands each hospital its
+slice of the public UCI data once, at enrolment. The
 landing page has no form: a hospital's join code goes only into the installer on its own
 computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
