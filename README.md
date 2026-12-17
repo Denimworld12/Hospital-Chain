@@ -553,11 +553,10 @@ shows each hospital's signed proof of origin.
   each hospital's status, the network loss chart, and what needs attention (a hospital that is
   down, a refused signed status, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
-- The top navigation is in groups: **OVERVIEW**, **NETWORK** (**TOPOLOGY**, **NODES**),
-  **TRAINING** (**TRAINING MONITOR**, **COMMUNICATION**), **HOSPITALS** (**JOIN CODES**),
-  **AUDIT** (**AUDIT LOG**) and **TOOLS** (**RISK ASSESSMENT (DEMO)**). A group of more than one
-  page lists its pages in a second row.
-- **START A RUN** (in the bar under the navigation on every page, and on the Overview) opens
+- The five tabs are **NETWORK** (**OVERVIEW**, **TOPOLOGY**, **NODES**, **JOIN CODES**), **RUNS**
+  (**TRAINING MONITOR**, **COMMUNICATION**), **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
+  **SECURITY** (the audit log) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
+- **START A RUN** (in the bar under the navigation on **RUNS**, and on the Overview) opens
   a dialog that shows the engine every hospital is configured with (`engine:` and `bits:` in
   `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
   node's config and restarting them) and the hospitals that will train, before anything starts.
