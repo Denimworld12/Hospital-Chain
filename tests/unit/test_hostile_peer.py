@@ -200,7 +200,7 @@ def test_a_forged_stop_proposal_does_not_end_anyone_elses_run(tmp_path):
         for s in honest:
             st = s.status()
             assert st["run_state"] == "completed" and st["current_round"] == rounds, (s.cfg.node_id, st)
-            done = wait_until(lambda: s.db.events("run_completed"), 5, "run_completed audit")[-1]["detail"]
+            done = wait_until(lambda s=s: s.db.events("run_completed"), 5, "run_completed audit")[-1]["detail"]
             # it ran out of rounds without consensus, and says so
             assert done["converged"] is False and done["ended"] == "round limit", (s.cfg.node_id, done)
             assert not s.db.events("stop_accepted"), s.cfg.node_id
