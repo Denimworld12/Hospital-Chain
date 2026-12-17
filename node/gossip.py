@@ -64,6 +64,9 @@ class GossipBaselineEngine(Engine):
             stack.append(w)
         self.trainer.weights = np.mean(np.stack(stack), axis=0)
 
+    def model_weights(self) -> np.ndarray:
+        return self.trainer.weights.copy()
+
     def evaluate(self) -> Evaluation:
         t = self.trainer
         return Evaluation(loss=t.loss(t.X_test, t.y_test), accuracy=t.accuracy(t.X_test, t.y_test), n_test=len(t.y_test))

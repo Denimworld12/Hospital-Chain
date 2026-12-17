@@ -54,6 +54,7 @@ Leeds General, which joined with a one-time join code. The run reached consensus
     - [Prove it](#prove-it)
   - [Layout](#layout)
   - [Tests](#tests)
+  - [License](#license)
 
 ## Quick start
 
@@ -307,7 +308,7 @@ docker compose ps
 | --- | --- | --- |
 | `pki` (container `medchain-pki`) | - | Runs once on start: `scripts/pki.py` issues the demo network CA, each node's, the directory's and the observer's TLS certificate, each node's Ed25519 update-signing key and each hospital's directory credential into `./.pki/` (gitignored). Later starts keep what exists. |
 | `directory` | 8100 | The membership directory (`directory/`): decides where a hospital sits in the chain and tells hospitals who to connect to when one joins or leaves. Its own SQLite store, not Postgres. See [The directory](#the-directory). |
-| `hospital-a` ... `hospital-d` | 8001 ... 8004 | FastAPI node over HTTPS: `GET /health`, `GET /status`, `POST /round/start`, `POST /update`, `GET /snapshot`, `GET /metrics`, `GET`/`POST /membership`, `POST /membership/leave` (+ `POST /round/pause`, `/round/resume`, `/round/stop`, and the `POST /assess*` risk-assessment endpoints). All run the same image, and the mounted `config/hospital-*.yaml` decides which hospital it is and which engine it runs. Each node mounts only its own data slice. `hospital-d` (8004, the Swiss data) is the mid-demo joiner and only starts on request (profile `join`). `hospital-e` (8005) is a spare (profile `spare`). |
+| `hospital-a` ... `hospital-d` | 8001 ... 8004 | FastAPI node over HTTPS: `GET /health`, `GET /status`, `POST /round/start`, `POST /update`, `GET /snapshot`, `GET /metrics`, `GET /model`, `GET`/`POST /membership`, `POST /membership/leave` (+ `POST /round/pause`, `/round/resume`, `/round/stop`, and the `POST /assess*` risk-assessment endpoints). All run the same image, and the mounted `config/hospital-*.yaml` decides which hospital it is and which engine it runs. Each node mounts only its own data slice. `hospital-d` (8004, the Swiss data) is the mid-demo joiner and only starts on request (profile `join`). `hospital-e` (8005) is a spare (profile `spare`). |
 | `observer` | 8200 | Takes the nodes' telemetry (`POST /ingest`, over HTTPS with its token; `observer/`) and writes it to Postgres with the same schema. Nodes push to it from a background queue, so training never waits for it. Nodes on other machines need only its URL and token, never Postgres credentials. |
 | `postgres` (container `medchain-postgres`) | 5432, loopback only | Holds `nodes`, `runs`, `rounds`, `updates_meta`, `metrics` and `audit_logs`. Only the observer writes it and only the dashboard reads it. |
 | `dashboard` | 8080 | Observer UI. It reads Postgres and pushes snapshots and update events over `/ws`. |
@@ -326,14 +327,17 @@ curl --cacert .pki/ca.crt https://localhost:8001/health
 curl --cacert .pki/ca.crt https://localhost:8001/status     # chain, position, group, neighbours, epoch
 ```
 
-To start a training run directly against a node's API, send the shared
-secret in the header. The demo secret is `shared_secret` in
-`config/hospital-*.yaml`:
+Every published port is on this machine's loopback only, so nobody else on the
+same Wi-Fi can reach the demo. To start a training run directly against a node's
+API, send the hub's admin token, the dashboard's own credential, in the
+`X-MedChain-Admin` header. The directory makes it on first start; each node
+learns only its SHA-256, when it registers:
 
 ```sh
+TOKEN=$(docker compose exec -T dashboard cat /hub/admin_token)
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/round/start \
   -H 'Content-Type: application/json' \
-  -H 'X-MedChain-Secret: medchain-demo-secret' \
+  -H "X-MedChain-Admin: $TOKEN" \
   -d '{"rounds": 400}'
 ```
 
@@ -342,14 +346,27 @@ in the chain starts the same run. `rounds` is optional and defaults to the
 configured round limit (`training.rounds`, 400). Q-GADMM stops earlier, on the
 same round everywhere, once every edge's residual has stayed below epsilon for
 3 rounds (about round 70 for this three-hospital chain at b=2; a longer chain
-takes longer, which is expected). A request without the header gets `401`. The
+takes longer, which is expected). A request without the token gets `401`. The
 same header works for `POST /round/pause`, `POST /round/resume` and `POST /round/stop`.
+The shared secret alone no longer starts or stops runs; the one remaining route is an
+adjacent hospital presenting its own pinned certificate, a known limit until k-of-n run
+control (see [Security between nodes](#security-between-nodes)).
 
-Once the run finishes, you can read any node's per-round history:
+Once the run finishes, you can read any node's per-round history, and the model
+the hospitals trained together:
 
 ```sh
 curl --cacert .pki/ca.crt https://localhost:8002/metrics
+curl --cacert .pki/ca.crt -H "X-MedChain-Admin: $TOKEN" https://localhost:8002/model
 ```
+
+`GET /model` answers with this hospital's model now: `weights` (one per entry of
+`features`, the last the intercept), the `run_id` and `round` they come from, the
+largest edge residual, the round consensus was reached, and `held_out`: the
+model's loss, accuracy and ROC-AUC on this hospital's own held-out patients (never
+the patients themselves). At consensus every hospital holds the same weights, so
+any node's answer is the chain's consensus model. It needs the admin token, since
+model weights can say something about the data they were trained on.
 
 ### 2. Open the dashboard
 
@@ -376,6 +393,12 @@ shows each hospital's signed proof of origin.
   neighbours") collapse and the **CONSENSUS REACHED** pill fire, the network
   training loss fall, the communication counters fill with measured packet
   sizes, and envelopes fly along the chain on each `/update`.
+- **TRAINING MONITOR** opens with the **consensus model** card: the model the
+  hospitals trained together (each node's `GET /model`, averaged), the run and
+  round it comes from, how far apart the hospitals' copies still are, its
+  held-out ROC-AUC and accuracy (each hospital scores its copy on its own
+  held-out patients; the card shows their patient-weighted mean) and its
+  largest weights.
 - **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
 
 The per-hospital cards show each hospital's loss on its own held-out patients.
@@ -393,12 +416,12 @@ never coordinates training, so stopping it does not affect a running round.
 
 Open **RISK ASSESSMENT** in the dashboard, pick a hospital node, enter the
 readings and press **ASSESS RISK**. You can also call a node directly. The
-`/assess` endpoints need the same `X-MedChain-Secret` header as `/round/*`:
+`/assess` endpoints need the same admin token as `/round/*`:
 
 ```sh
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/assess \
   -H 'Content-Type: application/json' \
-  -H 'X-MedChain-Secret: medchain-demo-secret' \
+  -H "X-MedChain-Admin: $TOKEN" \
   -d '{"age": 58, "gender": "male", "height": 172, "weight": 88, "ap_hi": 150, "ap_lo": 95,
        "cholesterol": 2, "gluc": 1, "smoke": true, "alco": false, "active": false}'
 ```
@@ -418,7 +441,7 @@ held-out metrics. `cholesterol` and `gluc` are 1 (normal), 2 (above normal) or
 
 ```sh
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/assess/ecg \
-  -H 'X-MedChain-Secret: medchain-demo-secret' -F ecg=@my-ecg.jpg
+  -H "X-MedChain-Admin: $TOKEN" -F ecg=@my-ecg.jpg
 ```
 
 How the models work:
@@ -450,9 +473,10 @@ departure is different; see [Joining and leaving](#joining-and-leaving).) Start 
 run, then kill hospital B (position 2, a TAIL node) while it trains:
 
 ```sh
+TOKEN=$(docker compose exec -T dashboard cat /hub/admin_token)
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/round/start \
   -H 'Content-Type: application/json' \
-  -H 'X-MedChain-Secret: medchain-demo-secret' \
+  -H "X-MedChain-Admin: $TOKEN" \
   -d '{"rounds": 400}'
 sleep 4
 docker kill hospital-b
@@ -526,10 +550,10 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
 - **Identity and transport**: HTTPS on every link, an Ed25519 signature on every
   `/update` and `/snapshot` (`node/security.py`), and directory-signed membership
   documents (see [Security between nodes](#security-between-nodes)).
-- **Shared secret**: `/update`, `/snapshot`, `/round/*`, `GET /membership`,
-  `/membership/leave` and `/assess*` require the `X-MedChain-Secret` header to
-  match `shared_secret` in the node config (one demo value for all nodes; the
-  dashboard gets it via `MEDCHAIN_SHARED_SECRET`), otherwise 401. `/health`,
+- **Who may call what**: peers are known by their pinned client certificates;
+  `/round/*`, `/assess*` and `GET /model` take the hub's admin token (the
+  dashboard's credential); `/membership/leave` takes only the node itself or the
+  directory (see [Security between nodes](#security-between-nodes)). `/health`,
   `/status`, `/metrics` and `POST /membership` (accepted only with the
   directory's signature) stay open.
 - **Observer service and dashboard**: nodes push their telemetry to the observer
@@ -670,8 +694,8 @@ it is not once hospitals run on separate machines. So:
   - **The dialler** checks the server's key right after the handshake, before
     sending anything.
   - **The receiver** asks for a client certificate and checks it against the pin
-    of the hospital the caller claims to be, on `/update`, `/snapshot` and
-    `GET /membership`.
+    of the hospital the caller claims to be, on `/update`, `/snapshot`,
+    `GET /membership`, `/membership/rejoin` and a neighbour's `/round/*`.
   - **On a mismatch** the connection is refused with a message that says what to
     do (e.g. "hospital-b's TLS key changed ... re-register it with the directory").
     It is audited as `tls_pin_mismatch` and never falls back to checking the
@@ -690,8 +714,37 @@ it is not once hospitals run on separate machines. So:
   record is rejected and audited as `update_rejected` (tested). `GET /snapshot`
   responses are signed the same way, since a snapshot replaces a mirror
   wholesale.
-- The shared secret (`X-MedChain-Secret`) still guards `/round/*`,
-  `/snapshot`, `GET /membership`, `/membership/leave` and `/assess*`.
+- **Who may start, stop or take a hospital out.** No secret is shared by the
+  whole network: a hospital that enrolls with a join code never receives one,
+  and a kit carries none. Each endpoint checks:
+
+  | Endpoint | Accepted from |
+  | --- | --- |
+  | `/update`, `/snapshot`, `GET /membership`, `/membership/rejoin` | a chain member, by its pinned client certificate |
+  | `/round/start`, `/pause`, `/resume`, `/stop` | the dashboard, with the hub's admin token (`X-MedChain-Admin`); or a neighbour passing the flood on, by its pinned certificate |
+  | `/assess*`, `GET /model` | the dashboard, with the hub's admin token |
+  | `/membership/leave` | the node itself (`python -m node.leave`: a loopback call presenting the node's own certificate), or the directory relaying the organiser's request (`POST /admin/members/{id}/leave`, with its pinned certificate) |
+
+  The admin token is the dashboard's own credential: the directory makes it on
+  first start, the dashboard reads it, and each node learns only its SHA-256
+  when it registers (kept in its data folder, so a restart while the directory
+  is down still knows it). So the shared secret alone no longer lets anyone evict a peer through its
+  `/membership/leave` or start or stop a run, and a caller with no certificate
+  can no longer stop a run; both are tested
+  (`tests/unit/test_membership.py::test_a_member_cannot_evict_another_or_stop_the_run`),
+  and refusals are audited (`leave_refused`, `call_refused`). What a member can
+  still do, a known limit until k-of-n run control: an adjacent hospital (a
+  current or scheduled chain neighbour) presenting its own pinned certificate can
+  call `/round/stop`, `/pause` and `/resume` on a neighbour, which floods them on
+  to the whole chain. That call is pinned and audited under its name, never
+  anonymous.
+- **The demo stack** publishes every port on 127.0.0.1 only, so nobody else on
+  the same Wi-Fi can drive it or see its dashboard. On the hub (`make hub`) the
+  dashboard is on loopback too, and the directory and observer listen on the
+  Tailscale address (`HUB_BIND_IP`).
+- **Without TLS** (local development, a static chain), `shared_secret` in the
+  node config is required and is the only check between peers; it also opens
+  `/round/*`, `/assess*` and `/model`. With TLS it is optional and grants nothing.
 
 The demo issues everything itself (`scripts/pki.py`: a self-signed CA,
 certificates, signing keys, credentials). **For a real deployment**, issue the
@@ -700,9 +753,11 @@ enterprise CA they trust) and keep any CA key offline; generate each signing key
 on the hospital's own machine and register only its public half; deliver each
 directory credential out of band and rotate it like a password; restrict the
 node and directory ports to the hospitals' private network (a mesh such as
-Tailscale is still worth it for NAT traversal). Also consider requiring a client
-certificate on every endpoint. Today `/round/*` and `/assess*` also accept the
-dashboard, which has no certificate, on the shared secret alone.
+Tailscale is still worth it for NAT traversal). Keep the hub's admin token
+(`/hub/admin_token` in the `hub-secrets` volume) as private as the dashboard's
+password: it starts and stops runs. To rotate it, delete that file and restart
+the directory and the dashboard; each node picks up the new hash when it next
+registers (restart the nodes).
 
 ## Engines
 
@@ -801,22 +856,40 @@ reaches consensus in 158 rounds and 15.2 kB.
 ## How MedChain differs from Flower and NVIDIA FLARE
 
 [Flower](https://github.com/adap/flower) and
-[NVIDIA FLARE](https://github.com/NVIDIA/NVFlare) are both hub-and-spoke. In
-Flower, every client (a SuperNode) connects to one central SuperLink server,
-which selects clients and aggregates their updates. NVIDIA FLARE likewise has
-one server and per-site clients, with mutual-TLS certificates from a
-provisioning step that hands each site a startup kit.
+[NVIDIA FLARE](https://github.com/NVIDIA/NVFlare) are mature, general federated
+learning platforms, and neither is only hub-and-spoke any more:
+
+- **Flower** is built around one SuperLink server that its clients (SuperNodes)
+  connect to, which selects clients and aggregates their updates. It ships
+  **secure aggregation (SecAgg+)** and **differential privacy** (central and
+  local), and many strategies and framework integrations.
+- **NVIDIA FLARE** runs server-driven workflows (FedAvg and others) and also
+  **swarm learning**, where the clients aggregate among themselves, cyclic
+  workflows, and a **peer-to-peer distributed-optimization API** (consensus,
+  decentralized gradient descent, gradient tracking) on a graph of neighbours. It
+  has **quantization filters** for the messages, differential-privacy and
+  homomorphic-encryption filters, and mutual TLS from provisioned startup kits. A
+  server still runs each job's lifecycle.
+
+So decentralized training, compressed messages and privacy add-ons exist
+elsewhere, and in more depth. What MedChain does differently is narrower: it is
+**strictly serverless**, with no process that drives rounds, broadcasts a job or
+sees every update; it trains with **Q-GADMM, ADMM on a chain** of hospitals; and
+it changes membership **live**: hospitals join mid-run, leave with the chain
+repaired around them, or crash and rejoin from a checkpoint, each change landing
+on a round boundary. We found no packaged equivalent of ADMM on a chain with live
+membership changes in either platform.
 
 | | Flower / NVIDIA FLARE | MedChain |
 | --- | --- | --- |
-| Topology | Central server; every site connects to it | No training server. Each hospital talks only to its chain neighbours, on a chain of any length |
-| Membership | The server admits clients and selects them each round | A directory decides membership only: where a hospital joins, who bridges when one leaves. It never sees updates and never runs or influences training; if it is down, training goes on |
-| How the model is combined | The server aggregates the site updates (e.g. FedAvg) | Q-GADMM decentralized consensus: each node solves its local ADMM step and exchanges quantized differences with its neighbours |
-| Who sees updates | The server receives every site's update (unless secure aggregation is added) | No node receives every site's update; each gets only its neighbours' quantized differences |
-| What goes on the wire | Model weights or gradients, full precision by default | b-bit stochastic quantization of the change since the last snapshot |
-| Starting a run, observing | The server drives the rounds | A start request floods from whichever node gets it; the dashboard only observes |
-| Site setup | NVIDIA FLARE: one startup kit per site | One kit per hospital plus one for the directory (`scripts/provision.py`), the idea borrowed from NVIDIA FLARE |
-| Transport security | TLS (NVIDIA FLARE: mutual TLS from the provisioned kits) | TLS on every link plus an Ed25519 signature on every update, keys from the provisioned kits |
+| Topology | Flower: a central server every site connects to. NVIDIA FLARE: server workflows, plus swarm and peer-to-peer modes in which a server still manages the job | No server of any kind in training. Each hospital talks only to its chain neighbours, on a chain of any length |
+| Membership | The server admits and selects clients | A directory decides membership only: where a hospital joins, who bridges when one leaves. It never sees updates and never runs or influences training; if it is down, training goes on. Joins, planned leaves and crash rejoins happen mid-run |
+| How the model is combined | Server aggregation (e.g. FedAvg); NVIDIA FLARE also has client-side swarm aggregation and peer-to-peer consensus, gradient tracking and similar algorithms | Q-GADMM: each node solves its local ADMM step and exchanges quantized differences with its two neighbours |
+| Who sees updates | With server aggregation, the server (Flower's SecAgg+ hides individual updates from it) | No node receives every site's update; each gets only its neighbours' quantized differences. MedChain has no secure aggregation or differential privacy (see [Honest accounting](#honest-accounting)) |
+| What goes on the wire | Full precision by default; NVIDIA FLARE has quantization filters, Flower leaves compression to the user | b-bit stochastic quantization of the change since the last snapshot, with exact byte accounting |
+| Starting a run, observing | The server (or the job's controller) drives the rounds | A start request floods from the node that gets it; the dashboard, with the hub's admin token, sends it and otherwise only observes |
+| Site setup | NVIDIA FLARE: one startup kit per site, and a web dashboard to hand them out | A one-time join code and one install command per hospital, or a kit (`scripts/provision.py`, the idea borrowed from NVIDIA FLARE) |
+| Transport security | TLS (NVIDIA FLARE: mutual TLS from the provisioned kits) | TLS on every link pinned to each hospital's key, plus an Ed25519 signature on every update |
 
 **Measured bandwidth.** The model has d = 16 parameters. Each Q-GADMM b=2 packet
 is 12 bytes, against 64 bytes at 32 bits (5.3x less) and 128 bytes at float64
@@ -826,9 +899,10 @@ in 400 rounds and its hospitals still disagree (`experiments/out/summary.json`).
 The cross-address run in [Prove it](#prove-it) (at the earlier `rho: 24`) moved 7,824 bytes across
 its four links, against 83,456 bytes for the same 652 messages at float64.
 
-**Trade-offs.** The hub frameworks are mature and scale to many sites, with
-client sampling and many aggregation strategies. MedChain is a prototype tested
-with up to five hospitals. A chain also has weak points. A longer chain needs
+**Trade-offs.** Flower and NVIDIA FLARE are mature and scale to many sites,
+with client sampling, many aggregation strategies, privacy add-ons and support
+for any model and framework. MedChain is a prototype tested with up to five
+hospitals, on one small logistic-regression model. A chain also has weak points. A longer chain needs
 more rounds to agree. A planned departure is repaired (the neighbours bridge),
 but a hospital that crashes without notice still splits the chain in two until
 it rejoins, and its neighbours train on their own data meanwhile. Mid-run joins
@@ -851,7 +925,9 @@ them all). The main ones are:
 `OBSERVER_URL`, `DATA_PATH`, `ALGORITHM`, `BITS`, `EPSILON`, `ROUND_TIMEOUT_S`
 and `IMAGE_VERSION`. The keys and secrets come in as `TLS_CERT`, `TLS_KEY`,
 `TLS_CA`, `SIGNING_KEY`, `DIRECTORY_CREDENTIAL_FILE`, `DIRECTORY_PUBLIC_KEY`,
-`DIRECTORY_TLS_PIN`, `SHARED_SECRET` and `OBSERVER_TOKEN`.
+`DIRECTORY_TLS_PIN` and `OBSERVER_TOKEN` (`SHARED_SECRET` only on a chain
+without TLS; `ADMIN_TOKEN_SHA256` only on a static chain, since a node with a
+directory learns it when it registers).
 - `ADVERTISE_ADDR` (`host`, `host:port` or a URL) is required with a directory.
   A node never falls back to its id as a hostname.
 - One `NODE_PORT` sets both the bind port and the advertised port.
@@ -937,7 +1013,9 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
    - Click **JOIN CODES**, then **CREATE A JOIN CODE**.
    - Send the friend the code and the **Windows (PowerShell)** command shown under it,
      which already has your hub address. Select the text and copy it (there is no Copy
-     button). The code works once and for 30 minutes.
+     button). The code works once and for 4 hours by default (the **Valid for** box
+     changes that), long enough for the friend's first download. Five wrong tries
+     revoke it.
 
 **On the friend's laptop:**
 
@@ -1043,10 +1121,9 @@ and `kits/directory/`, plus a `.zip` of each. The network's CA and keys live in
 is never re-keyed. Every hospital kit holds:
 
 - `.env`: filled in. `NODE_ID`, `NODE_PORT`, its own address (`ADVERTISE_ADDR`), the
-  directory's and the observer's, and one freshly generated shared secret (the same
-  for every kit from the same run; pass it with `--secret` to provision a hospital
-  later). The hotspot block is there to switch to. There is no chain in it: the
-  directory places the hospital.
+  directory's and the observer's. The hotspot block is there to switch to. There
+  is no chain in it: the directory places the hospital, and no network-wide
+  secret: the other hospitals know this one by its pinned TLS key.
 - `deploy/node.yml`, a copy of the repository's.
 - `config/node.yaml`: the hospital's display name and engine settings, from the
   repository's `config/hospital-X.yaml`. Nothing about where it runs.
@@ -1088,7 +1165,7 @@ floods along the chain.
 it and start it:
 
 ```sh
-python scripts/provision.py --hospital hospital-e --secret <the network secret> \
+python scripts/provision.py --hospital hospital-e \
   --peers <the same list>,hospital-e=hospital-e.tail1234.ts.net:8005 --directory directory.tail1234.ts.net:8100
 # copy kits/.pki/directory/hospitals.yaml to the hub's kits/directory/pki/directory/
 #   (re-read on every registration, no restart); send kits/hospital-e/ to its operator, who runs:
@@ -1127,13 +1204,17 @@ trains and still serves `/status` and `/metrics`.
 
 ### Join with a code instead of a kit
 
-A kit has to be made, zipped and sent, and it carries the network's shared secret.
+A kit has to be made, zipped and sent, and it carries the hospital's private keys.
 For a hospital on another laptop there is a second way in, next to the kits (which
 keep working unchanged): a **join code**.
 
 1. The organiser creates a code on the dashboard's admin page. It works **once** and
-   **expires** (30 minutes by default); the organiser can revoke it. The directory
-   keeps only its SHA-256.
+   **expires** (4 hours by default, `code_ttl_minutes` in the directory's config, up
+   to 24 hours; the dashboard can set it per code). Five wrong tries revoke it, and
+   the organiser can revoke it too. The directory keeps only its SHA-256. The
+   expiry has to cover the first install's roughly 2 GB download, which runs before
+   the hospital enrolls; the install script says how long a code lasts on this hub
+   (the directory's `/health` reports `code_ttl_minutes`).
 2. On the hospital's laptop, `python -m node.enroll` (run by the install script in
    `deploy/install/`, inside the published image) makes the hospital's keys **on that
    laptop**: a TLS key, an Ed25519 signing key and a directory credential. It sends the
@@ -1146,7 +1227,9 @@ keep working unchanged): a **join code**.
    for the hospital's key from the network CA, the CA certificate, the directory's
    document key and certificate, the observer's certificate and port, an **observer
    token for this hospital alone**, a generated node id, the engine settings, a data
-   slice, and the network secret. Its answer carries an HMAC under the same key, and
+   slice. Not the network's shared secret: there is none to hand out, and the
+   dashboard's credential reaches the node only as a SHA-256, when it registers.
+   Its answer carries an HMAC under the same key, and
    the node checks it, the nonce, and that the TLS key that answered is the
    directory's, before trusting any of it.
 4. The node writes a kit folder with the same layout as a provisioned one, so
@@ -1158,8 +1241,7 @@ Docker, Tailscale, the hub and disk space (each with a plain-English fix), asks 
 the name and the code, reads the Tailscale address, enrolls inside the published
 image (no Python, no checkout) and starts the node. Running it again keeps the
 enrollment. The dashboard's **JOIN CODES** page shows the command with the hub's
-address filled in (`HUB_ADDRESS`). The secret goes to `pki/network/shared_secret`
-(`SHARED_SECRET_FILE`): nobody types it, nothing prints it.
+address filled in (`HUB_ADDRESS`). Nothing secret is typed or printed but the code.
 
 **Names.** The person enrolling types the hospital's display name as free text; it
 is what the dashboard, the node's logs and the audit log show. No two hospitals may
@@ -1227,7 +1309,8 @@ packets received and verified, and exact bytes. It exits non-zero if any check
 fails.
 
 ```sh
-python scripts/verify_multihost.py --secret <kit secret> --ca kits/.pki/ca.crt \
+TOKEN=$(docker compose --project-directory . --env-file kits/directory/hub.env -f deploy/hub.yml exec -T dashboard cat /hub/admin_token)
+python scripts/verify_multihost.py --admin-token "$TOKEN" --ca kits/.pki/ca.crt \
   --node https://hospital-a.tail1234.ts.net:8001 --node https://hospital-b.tail1234.ts.net:8002 \
   --node https://hospital-c.tail1234.ts.net:8003 --node https://hospital-d.tail1234.ts.net:8004 \
   --database-url postgresql://medchain:medchain@127.0.0.1:5432/medchain
@@ -1340,7 +1423,9 @@ leaving with its neighbours bridging, a crash that changes no membership, the
 directory going down mid-run, a restart while the directory is down (rejoin
 accepted for an unchanged chain, refused for a changed chain or a changed TLS
 key), TLS key pinning on both ends, rejected tampered, unsigned, foreign-key, replayed
-and unknown-sender updates, forged membership documents and bad credentials
+and unknown-sender updates, forged membership documents and bad credentials, and
+that a member hospital can not take another out of the chain, and that a caller with no
+certificate (or only the shared secret) cannot stop a run, the audit's two probes
 (`test_chain_n.py`, `test_membership.py`, `test_rejoin.py`, `test_pinning.py`). It also covers
 the settings precedence (`test_settings.py`), the telemetry push to the observer
 with its drop-oldest queue and local `audit.db` (`test_observer.py`) and the
@@ -1349,8 +1434,16 @@ endpoints, the address overrides, the provisioning kits and three nodes as
 separate OS processes on the host's network address, checked by
 `scripts/verify_multihost.py`. `dashboard/server/snapshot.test.js` covers the
 dashboard's topology, consensus, network loss and communication numbers across a
-join and a leave. `tests/integration` runs against whichever engine the configs
+join and a leave, and `model.test.js` the consensus model card. `tests/integration` runs against whichever engine the configs
 select, including a live join then leave checked on the dashboard; CI
 (`.github/workflows/ci.yml`) runs it for `qgadmm`, `gadmm_fp` and `gossip`, plus
 the unit and dashboard tests, the dashboard build, the docker build and headless
 `compare_engines.py` runs on three and five hospitals.
+
+## License
+
+MedChain's code is licensed under the [Apache License 2.0](LICENSE). The datasets
+and trained models it uses keep their own terms (UCI Heart Disease, the Kaggle
+Cardiovascular Disease dataset, the Mendeley ECG Images dataset under CC BY 4.0,
+and HEALIGRAM's feature engineering); `data/README.md` lists each source and its
+license.

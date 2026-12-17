@@ -5,12 +5,15 @@ checks the nodes agree on the chain, starts one training run through the first n
 (the start floods peer to peer; this script never coordinates anything), waits for every
 node to finish, and then reports, per hospital and per link, what crossed the network:
 
-    python scripts/verify_multihost.py --secret <shared secret> --ca kits/.pki/ca.crt \\
+    python scripts/verify_multihost.py --admin-token <the hub's admin token> --ca kits/.pki/ca.crt \\
         --node https://100.101.1.10:8001 --node https://100.101.1.11:8002 --node https://100.101.1.12:8003 \\
         [--database-url postgresql://medchain:medchain@<observer>:5432/medchain] [--json report.json]
 
 Point it at every hospital currently in the chain (any number). `--ca` is the network
-CA (scripts/pki.py) that the nodes' HTTPS certificates are checked against.
+CA (scripts/pki.py) that the nodes' HTTPS certificates are checked against. Starting a run
+takes the hub's admin token, the dashboard's credential (on the hub:
+`docker compose -f deploy/hub.yml exec dashboard cat /hub/admin_token`); a chain without TLS
+takes its shared secret instead (`--secret`).
 
 Without --database-url the evidence comes from each node's own /status and /metrics
 (rounds completed, neighbour updates heard on time, the last send to each neighbour,
@@ -29,6 +32,7 @@ from dataclasses import asdict, dataclass, field
 import httpx
 
 H_SECRET = "X-MedChain-Secret"  # node/wire.py; repeated so this script runs with only httpx installed
+H_ADMIN = "X-MedChain-Admin"
 ACTIVE = ("running", "paused")
 
 
@@ -79,11 +83,15 @@ def check_topology(statuses: dict[str, dict], report: Report) -> None:
                 report.failures.append(f"{s['node_id']} lists {n['id']} but {n['id']} does not list it back")
 
 
-def start_run(client: httpx.Client, url: str, secret: str, rounds: int | None) -> dict:
+def credentials(admin_token: str | None, secret: str | None) -> dict[str, str]:
+    return {**({H_ADMIN: admin_token} if admin_token else {}), **({H_SECRET: secret} if secret else {})}
+
+
+def start_run(client: httpx.Client, url: str, headers: dict[str, str], rounds: int | None) -> dict:
     body = {"initiated_by": "verify_multihost"} | ({"rounds": rounds} if rounds else {})
-    resp = client.post(f"{url}/round/start", json=body, headers={H_SECRET: secret})
+    resp = client.post(f"{url}/round/start", json=body, headers=headers)
     if resp.status_code == 401:
-        raise SystemExit(f"{url} rejected the shared secret (401)")
+        raise SystemExit(f"{url} rejected the credential (401): starting a run takes the hub's admin token")
     resp.raise_for_status()
     return resp.json()
 
@@ -192,8 +200,8 @@ def print_report(report: Report) -> None:
           if report.passed else "FAILED")
 
 
-def verify(urls: list[str], secret: str, *, rounds: int | None = None, database_url: str | None = None,
-           timeout: float = 900, start: bool = True, ca: str | None = None) -> Report:
+def verify(urls: list[str], admin_token: str | None = None, *, secret: str | None = None, rounds: int | None = None,
+           database_url: str | None = None, timeout: float = 900, start: bool = True, ca: str | None = None) -> Report:
     report = Report()
     urls = [u.rstrip("/") for u in urls]
     with httpx.Client(timeout=10, verify=ca or True) as client:
@@ -204,7 +212,7 @@ def verify(urls: list[str], secret: str, *, rounds: int | None = None, database_
                 return report
             report.engine = next(iter(statuses.values()))["engine"]
             if start:
-                report.run_id = start_run(client, urls[0], secret, rounds)["run_id"]
+                report.run_id = start_run(client, urls[0], credentials(admin_token, secret), rounds)["run_id"]
             else:
                 report.run_id = next(iter(statuses.values()))["run_id"]
             statuses = wait_finished(client, urls, report.run_id, timeout)
@@ -221,7 +229,8 @@ def verify(urls: list[str], secret: str, *, rounds: int | None = None, database_
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--node", action="append", required=True, help="a hospital node's real address (repeat for each)")
-    ap.add_argument("--secret", required=True, help="the network's shared secret (to start the run)")
+    ap.add_argument("--admin-token", help="the hub's admin token, the dashboard's credential (to start the run)")
+    ap.add_argument("--secret", help="a chain without TLS: its shared secret (to start the run)")
     ap.add_argument("--ca", help="the network CA certificate for https:// nodes (scripts/pki.py)")
     ap.add_argument("--rounds", type=int, help="round limit for the run (default: the nodes' training.rounds)")
     ap.add_argument("--database-url", help="observer Postgres the nodes write to, for per-link byte counts")
@@ -229,7 +238,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-start", action="store_true", help="verify the nodes' last run instead of starting one")
     ap.add_argument("--json", help="also write the report to this file")
     args = ap.parse_args(argv)
-    report = verify(args.node, args.secret, rounds=args.rounds, database_url=args.database_url,
+    if not args.no_start and not (args.admin_token or args.secret):
+        ap.error("starting a run takes --admin-token (or --secret on a chain without TLS)")
+    report = verify(args.node, args.admin_token, secret=args.secret, rounds=args.rounds, database_url=args.database_url,
                     timeout=args.timeout, start=not args.no_start, ca=args.ca)
     print_report(report)
     if args.json:

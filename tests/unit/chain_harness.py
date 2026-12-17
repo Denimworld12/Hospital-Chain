@@ -14,6 +14,7 @@ node configs that take their chain from it instead of from the YAML.
 
 from __future__ import annotations
 
+import hashlib
 import socket
 import ssl
 import threading
@@ -33,7 +34,10 @@ from node.pinning import uvicorn_config
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRET = "chain-test-secret"
-AUTH = {wire.H_SECRET: SECRET}
+ADMIN = "chain-test-admin-token"  # the hub's admin token: the dashboard's credential for /round/*, /assess*, /model
+ADMIN_SHA = hashlib.sha256(ADMIN.encode()).hexdigest()
+PEER = {wire.H_SECRET: SECRET}  # what a peer sends (with TLS its pinned certificate is what counts)
+AUTH = PEER | {wire.H_ADMIN: ADMIN}  # what the dashboard sends
 
 
 class RecordingDatabase(NullDatabase):
@@ -138,6 +142,7 @@ def _common(tmp: Path, node: str, i: int, *, engine: str = "qgadmm", bits: int =
             checkpoint_every: int = 5, rounds: int = 300, slices: dict[str, str] | None = None) -> str:
     data = (slices or {}).get(node, f"hospital-{'abc'[i % 3]}")
     return f"""shared_secret: {SECRET}
+admin_token_sha256: {ADMIN_SHA}
 data_slice: {ROOT / "data" / "slices" / (data + ".csv")}
 engine: {engine}
 rho: {rho}
@@ -218,6 +223,10 @@ class NodeServer(_Server):
 
     def post(self, path: str, **kw) -> httpx.Response:
         return httpx.post(f"{self.url}{path}", headers=AUTH, timeout=15, verify=self.verify, **kw)
+
+    def leave(self) -> httpx.Response:
+        """What `python -m node.leave` does: call my own /membership/leave on loopback, as me."""
+        return httpx.post(f"{self.url}/membership/leave", timeout=15, verify=self.identity())
 
     def identity(self) -> ssl.SSLContext:
         """A client context presenting this node's own certificate (to call a peer as this hospital)."""

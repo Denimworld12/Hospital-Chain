@@ -9,7 +9,7 @@ import httpx
 import numpy as np
 import pytest
 
-from chain_harness import AUTH, DirectoryServer, NodeServer, directory_configs, wait_until
+from chain_harness import PEER, DirectoryServer, NodeServer, directory_configs, wait_until
 from node import security, wire
 from node.membership import Membership
 from node.qgadmm.state import HEAD, TAIL
@@ -137,7 +137,7 @@ def test_planned_leave_of_a_middle_hospital_bridges_its_neighbours(net):
     run_id = net.start("hospital-a")
     wait_until(lambda: net.nodes["hospital-d"].runner.current_round >= 8, 60, "round 8")
 
-    out = net.nodes["hospital-b"].post("/membership/leave").json()
+    out = net.nodes["hospital-b"].leave().json()
     assert out["chain"] == ["hospital-a", "hospital-c", "hospital-d"] and out["effective_round"] > 8
     assert set(out["told_neighbours"]) == {"hospital-a", "hospital-c"}
     at = out["effective_round"]
@@ -167,6 +167,51 @@ def test_planned_leave_of_a_middle_hospital_bridges_its_neighbours(net):
     last = max(net.nodes["hospital-a"].db.metrics, key=lambda m: m["round_num"])
     assert last["residuals"]["edges"]["hospital-a|hospital-c"] < 1e-3 and last["chain_size"] == 3
     assert run_id == net.nodes["hospital-a"].status()["run_id"]
+
+
+def test_a_member_cannot_evict_another_or_stop_the_run(net):
+    """The audit's two probes (G2): with the network secret, hospital D's operator took hospital B out of the chain
+    through B's /membership/leave, and a caller with no certificate at all stopped every hospital's run. Both are
+    refused now; only B itself, the directory, or the dashboard's admin token can do these."""
+    net.up(*HOSPITALS)
+    run_id = net.start("hospital-a")
+    wait_until(lambda: net.nodes["hospital-d"].runner.current_round >= 3, 60, "round 3")
+    b, c, d = (net.nodes[h] for h in ("hospital-b", "hospital-c", "hospital-d"))
+
+    # D's operator, with D's own certificate and the shared secret, aims B's leave at B
+    r = httpx.post(f"{b.url}/membership/leave", headers=PEER | {wire.H_SENDER: "hospital-b"}, verify=d.identity(),
+                   timeout=10)
+    assert r.status_code == 403 and "only hospital-b itself" in r.json()["detail"], r.text
+    # ... and with no certificate at all, or with B's admin header but a wrong token
+    assert httpx.post(f"{b.url}/membership/leave", headers=PEER, verify=b.verify, timeout=10).status_code == 403
+    assert b.db.events("leave_refused")
+
+    # no client certificate, only the shared secret: /round/stop is refused, and so are pause and start
+    for action in ("stop", "pause", "start"):
+        r = httpx.post(f"{c.url}/round/{action}", json={}, headers=PEER, verify=c.verify, timeout=10)
+        assert r.status_code == 401, (action, r.text)
+    # D presents its own certificate but claims to be B (which is not D's neighbour): refused either way
+    r = httpx.post(f"{b.url}/round/stop", json={}, headers=PEER | {wire.H_SENDER: "hospital-d"}, verify=d.identity(),
+                   timeout=10)
+    assert r.status_code == 403 and "not a neighbour" in r.json()["detail"], r.text
+    r = httpx.post(f"{c.url}/round/stop", json={}, headers=PEER | {wire.H_SENDER: "hospital-b"}, verify=d.identity(),
+                   timeout=10)
+    assert r.status_code == 403, r.text
+    # a wrong admin token is no better
+    r = httpx.post(f"{c.url}/round/stop", json={}, headers={wire.H_ADMIN: "guess"}, verify=c.verify, timeout=10)
+    assert r.status_code == 401, r.text
+
+    # nothing changed: the same four hospitals, still training the same run
+    here = net.nodes["hospital-a"].runner.current_round
+    wait_until(lambda: net.nodes["hospital-a"].runner.current_round > here + 1, 30, "training goes on")
+    for n in HOSPITALS:
+        st = net.nodes[n].status()
+        assert st["chain"] == HOSPITALS and st["run_id"] == run_id and st["run_state"] == "running", (n, st)
+
+    # the dashboard's own credential stops it, and the stop floods to every hospital over pinned links
+    r = c.post("/round/stop", json={}).json()
+    assert r["status"] == "stopped" and set(r["forwarded"]) == {"hospital-b", "hospital-d"}, r
+    wait_until(lambda: all(net.nodes[n].status()["run_state"] == "stopped" for n in HOSPITALS), 20, "all stopped")
 
 
 def test_unplanned_crash_is_not_a_departure(net):
@@ -205,7 +250,7 @@ def signed_update(sender_key, sender, receiver, body, **extra):
                wire.H_EPOCH: "1", wire.H_CHECKSUM: wire.checksum(body), wire.H_DTYPE: "qgadmm-packet",
                wire.H_SEQ: "1", wire.H_BASE: "", wire.H_PRODUCES: "", **extra}
     headers[wire.H_SIGNATURE] = security.sign(sender_key, body, headers, "update")
-    return headers | AUTH
+    return headers | PEER
 
 
 def test_tampered_or_unsigned_or_unknown_updates_are_rejected(net, tmp_path):

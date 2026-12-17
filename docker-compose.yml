@@ -15,8 +15,9 @@
 # run on restart. The `pki` service issues the demo CA, certificates, signing keys and
 # directory credentials into ./.pki on first start (scripts/pki.py; kept on later starts).
 # Nodes push their telemetry to the observer over HTTPS with its token, exactly as nodes on
-# other machines do; only the observer and the dashboard talk to Postgres, which is
-# published on this machine's loopback only.
+# other machines do; only the observer and the dashboard talk to Postgres. Every port is
+# published on this machine's loopback only: nobody else on the same Wi-Fi can reach the
+# demo's hospitals, directory, observer or dashboard.
 
 x-node: &node
   build:
@@ -83,8 +84,6 @@ services:
     environment:
       DIRECTORY_CONFIG: /config/directory.yaml
       DATABASE_URL: postgresql://medchain:medchain@postgres:5432/medchain
-      # handed to hospitals that enroll with a join code (must match shared_secret in config/hospital-*.yaml)
-      MEDCHAIN_SHARED_SECRET: ${MEDCHAIN_SHARED_SECRET:-medchain-demo-secret}
     volumes:
       - ./config/directory.yaml:/config/directory.yaml:ro
       - ./.pki:/pki:ro
@@ -98,7 +97,7 @@ services:
       pki:
         condition: service_completed_successfully
     ports:
-      - "8100:8100"
+      - "127.0.0.1:8100:8100"
     healthcheck:
       test: ["CMD", "python", "-c", "import ssl,urllib.request;urllib.request.urlopen('https://127.0.0.1:8100/health',timeout=2,context=ssl._create_unverified_context())"]
       interval: 5s
@@ -126,7 +125,7 @@ services:
       pki:
         condition: service_completed_successfully
     ports:
-      - "8200:8200"
+      - "127.0.0.1:8200:8200"
     healthcheck:
       test: ["CMD", "python", "-c", "import ssl,urllib.request;urllib.request.urlopen('https://127.0.0.1:8200/health',timeout=2,context=ssl._create_unverified_context())"]
       interval: 5s
@@ -146,7 +145,7 @@ services:
       - ./.pki:/pki:ro
       - checkpoints-a:/checkpoints
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
 
   hospital-b:
     <<: *node
@@ -160,7 +159,7 @@ services:
       - ./.pki:/pki:ro
       - checkpoints-b:/checkpoints
     ports:
-      - "8002:8002"
+      - "127.0.0.1:8002:8002"
 
   hospital-c:
     <<: *node
@@ -174,7 +173,7 @@ services:
       - ./.pki:/pki:ro
       - checkpoints-c:/checkpoints
     ports:
-      - "8003:8003"
+      - "127.0.0.1:8003:8003"
 
   # Not started by a plain `docker compose up`: the mid-demo joiner (Swiss data; on the hub laptop in a
   # multi-machine demo). Start it to watch a hospital join a running chain.
@@ -191,7 +190,7 @@ services:
       - ./.pki:/pki:ro
       - checkpoints-d:/checkpoints
     ports:
-      - "8004:8004"
+      - "127.0.0.1:8004:8004"
 
   # A spare hospital (the other half of the Swiss data), for longer chains.
   hospital-e:
@@ -207,7 +206,7 @@ services:
       - ./.pki:/pki:ro
       - checkpoints-e:/checkpoints
     ports:
-      - "8005:8005"
+      - "127.0.0.1:8005:8005"
 
   dashboard:
     build:
@@ -218,13 +217,12 @@ services:
     environment:
       DATABASE_URL: postgresql://medchain:medchain@postgres:5432/medchain
       HEARTBEAT_STALE_S: "7"
-      # must match shared_secret in config/hospital-*.yaml (or in the provisioned kits)
-      MEDCHAIN_SHARED_SECRET: ${MEDCHAIN_SHARED_SECRET:-medchain-demo-secret}
       # the relay reaches the nodes over HTTPS: trust the network CA
       NODE_EXTRA_CA_CERTS: /pki/ca.crt
       # the one admin account (dashboard/server/auth.js), user admin: unset, nobody can log in
       DASHBOARD_ADMIN_PASSWORD: ${MEDCHAIN_ADMIN_PASSWORD:-}
-      # the admin page's join codes, with the admin token the directory writes to hub-secrets
+      # the hub's admin token the directory writes to hub-secrets: the dashboard's own credential, for the admin
+      # page's join codes and for Start / Pause / Stop, risk assessment and the consensus model on the nodes
       DIRECTORY_ADMIN_URL: https://directory:8100
       DIRECTORY_ADMIN_TOKEN_FILE: /hub/admin_token
     volumes:
@@ -236,7 +234,7 @@ services:
       pki:
         condition: service_completed_successfully
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
 volumes:
   directory-data:

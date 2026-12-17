@@ -43,8 +43,10 @@ async def _call(client: httpx.AsyncClient, method: str, url: str, **kw) -> dict:
 
 
 async def register(client: httpx.AsyncClient, cfg: NodeConfig, public_key: str | None,
-                   patients: int, tls_pin: str | None = None) -> tuple[Membership, bool]:
-    """Returns (the membership document that places me, whether this registration added me to the chain).
+                   patients: int, tls_pin: str | None = None) -> tuple[Membership, bool, str | None]:
+    """Returns (the membership document that places me, whether this registration added me to the chain, the
+    SHA-256 of the hub's admin token: the dashboard's credential, which this node then accepts on /round/*,
+    /assess* and /model; None when the hub has no admin token).
 
     `tls_pin` is my TLS certificate's key pin: the directory records it for my id (this call is authenticated
     with my kit credential, and made over a connection that presents that certificate) and publishes it in
@@ -52,7 +54,7 @@ async def register(client: httpx.AsyncClient, cfg: NodeConfig, public_key: str |
     out = await _call(client, "POST", f"{cfg.directory.url}/register", headers=_auth(cfg),
                       json={"node_id": cfg.node_id, "url": cfg.advertise_url, "public_key": public_key,
                             "display_name": cfg.display_name, "patients": patients, "tls_spki_sha256": tls_pin})
-    return Membership.from_dict(out["membership"]), bool(out.get("joined"))
+    return Membership.from_dict(out["membership"]), bool(out.get("joined")), out.get("admin_token_sha256") or None
 
 
 async def leave(client: httpx.AsyncClient, cfg: NodeConfig) -> Membership:

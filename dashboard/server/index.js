@@ -1,7 +1,7 @@
 // MedChain dashboard server: serves the built UI, pushes read-only snapshots of
 // Postgres over a WebSocket (plus one "update" event per logged /update send),
-// and relays the two buttons (start / pause) to a
-// hospital node as a one-shot request. Training is coordinated peer-to-peer by
+// and relays the buttons (start / pause / resume / stop) to a
+// hospital node as a one-shot request, with the hub's admin token (the dashboard's own credential). Training is coordinated peer-to-peer by
 // the nodes; killing this process does not affect it. It also relays risk
 // assessment requests to the hospital node the user picks (inference only; the
 // patient inputs pass straight through and are not stored).
@@ -17,14 +17,14 @@ import pg from "pg";
 import { WebSocketServer } from "ws";
 import { buildSnapshot, latestUpdateId, STALE_AFTER_S, updatesSince } from "./snapshot.js";
 import { Auth, sameOrigin, sessionCookie } from "./auth.js";
-import { directoryAdmin } from "./admin.js";
+import { adminToken, directoryAdmin } from "./admin.js";
+import { consensusModel } from "./model.js";
 import { relayTo } from "./relay.js";
 
 const PORT = Number(process.env.PORT || 8080);
 const DIST = process.env.DASHBOARD_DIST || fileURLToPath(new URL("../dist", import.meta.url));
 const TICK_MS = Number(process.env.SNAPSHOT_INTERVAL_MS || 1000);
 const UPDATES_TICK_MS = Number(process.env.UPDATES_INTERVAL_MS || 250);
-const SHARED_SECRET = process.env.MEDCHAIN_SHARED_SECRET || "";
 // the published install scripts (deploy/install/) the Join codes page links to, at their release tag
 const INSTALLER_VERSION = process.env.INSTALLER_VERSION || "v1.1.0";
 
@@ -69,11 +69,28 @@ async function relay(action, body) {
   return relayTo(action, body, rows, async (node, payload) => {
     const resp = await fetch(`${node.url}/round/${action}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-MedChain-Secret": SHARED_SECRET },
+      headers: { "Content-Type": "application/json", "X-MedChain-Admin": adminToken() },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(8000),
     });
     return { status: resp.status, data: await resp.json().catch(() => ({})) };
+  });
+}
+
+// The consensus model card: every alive chain member's GET /model (server/model.js).
+async function modelCard() {
+  const { rows } = await pool.query(
+    `SELECT node_id, url FROM nodes WHERE last_heartbeat > now() - make_interval(secs => $1) AND in_chain IS NOT FALSE
+      ORDER BY node_id`,
+    [STALE_AFTER_S],
+  );
+  return consensusModel(rows, async (node) => {
+    const resp = await fetch(`${node.url}/model`, {
+      headers: { "X-MedChain-Admin": adminToken() },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) throw new Error(`answered ${resp.status}`);
+    return resp.json();
   });
 }
 
@@ -103,7 +120,7 @@ async function relayAssess(req, res, subpath, wanted) {
   try {
     const resp = await fetch(`${node.url}/assess${subpath}`, {
       method: "POST",
-      headers: { "Content-Type": req.headers["content-type"] || "application/json", "X-MedChain-Secret": SHARED_SECRET },
+      headers: { "Content-Type": req.headers["content-type"] || "application/json", "X-MedChain-Admin": adminToken() },
       body,
       signal: AbortSignal.timeout(30000),
     });
@@ -191,6 +208,7 @@ const server = http.createServer(async (req, res) => {
     if (!user) return send(res, 401, { detail: "Log in first." });
     if (req.url.startsWith("/api/admin/")) return await adminRoute(req, res, new URL(req.url, "http://x"), user);
     if (req.url === "/api/snapshot" && req.method === "GET") return send(res, 200, await buildSnapshot(pool));
+    if (req.url === "/api/model" && req.method === "GET") return send(res, 200, await modelCard());
     const m = req.url.match(/^\/api\/round\/(start|pause|resume|stop)$/);
     if (m && req.method === "POST") {
       const body = await readJson(req);

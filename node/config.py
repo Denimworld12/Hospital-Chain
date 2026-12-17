@@ -3,7 +3,7 @@
 `load_config` (node/settings.py) builds it from, in order of precedence, the
 environment, the optional YAML file named by $NODE_CONFIG, and the defaults here;
 `build_config` validates the merged result. Nothing in node/ hardcodes a hospital
-identity: node_id, neighbours, port, data slice, shared secret and engine
+identity: node_id, neighbours, port, data slice, credentials and engine
 parameters all come from configuration.
 
 Engines (`engine:`, exactly one of these): `gossip` (the naive baseline),
@@ -29,6 +29,12 @@ hospitals' pins come from its signed membership documents. `signing_key:` is thi
 node's Ed25519 key. A node
 with a signing key signs every /update and /snapshot it sends and rejects any update
 whose sender it has no public key for, or whose signature does not verify.
+
+Who may call what (node/main.py): with `tls:` a peer is identified by its pinned client
+certificate alone, and `shared_secret` is optional and grants nothing; without `tls:` it
+is required and is the only check on a peer. `admin_token_sha256` is the SHA-256 of the
+hub's admin token, the dashboard's own credential for /round/*, /assess* and /model; with a
+directory the node also learns it when it registers, so it is only needed for a static chain.
 
 Addresses are deployment, not identity, so they come from the environment without
 editing the YAML (node/settings.py lists every variable): $ADVERTISE_ADDR (alias
@@ -145,7 +151,7 @@ DEFAULT_PORT = 8000
 
 # where a node runs, who it is and its keys: everything a config holds that is not the shared engine settings
 DEPLOYMENT_KEYS = ("node_id", "port", "host", "advertise_url", "chain", "neighbours", "directory", "observer", "tls",
-                   "signing_key", "shared_secret", "data_slice", "data_path", "checkpoint_dir")
+                   "signing_key", "shared_secret", "admin_token_sha256", "data_slice", "data_path", "checkpoint_dir")
 
 
 def engine_settings(raw: dict) -> dict:
@@ -203,6 +209,7 @@ class NodeConfig:
     observer: ObserverConfig | None = None
     http: HttpConfig = field(default_factory=HttpConfig)
     image_version: str = "dev"
+    admin_token_sha256: str | None = None  # the hub's admin token (the dashboard's credential), as its SHA-256
 
     @property
     def scheme(self) -> str:
@@ -234,7 +241,7 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
         raw.setdefault("checkpoint_dir", str(Path(raw["data_path"]) / "checkpoints"))
         if raw.get("node_id"):
             raw.setdefault("data_slice", str(Path(raw["data_path"]) / f"{raw['node_id']}.csv"))
-    missing = [k for k in ("node_id", "data_slice", "shared_secret") if k not in raw]
+    missing = [k for k in ("node_id", "data_slice") if k not in raw]
     if missing:
         raise ValueError(f"{path}: missing required keys {missing}")
     neighbours = tuple(
@@ -245,8 +252,9 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
     )
     if any(n.id == raw["node_id"] for n in neighbours):
         raise ValueError(f"{path}: a node cannot be its own neighbour")
-    if not str(raw["shared_secret"]):
-        raise ValueError(f"{path}: shared_secret must not be empty")
+    admin_sha = str(raw.get("admin_token_sha256") or "").strip().lower() or None
+    if admin_sha and not re.fullmatch(r"[0-9a-f]{64}", admin_sha):
+        raise ValueError(f"{path}: admin_token_sha256 must be 64 hex digits (the SHA-256 of the hub's admin token)")
     port = int(raw.get("port", DEFAULT_PORT))
     engine = str(raw.get("engine", GOSSIP))
     if engine not in ENGINE_ALIASES:
@@ -267,6 +275,8 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
         if directory and not directory.tls_pin_ref:
             raise ValueError(f"{path}: with `tls:` the directory block needs `tls_pin` (the directory's key pin "
                              "from this hospital's kit, e.g. file:/pki/directory/tls.crt)")
+    if not tls and not str(raw.get("shared_secret") or ""):
+        raise ValueError(f"{path}: without `tls:` a node needs `shared_secret` (its peers' only check on each other)")
     scheme = "https" if tls else "http"
     # one port for binding and for the advertised address; no fallback to the node id as a hostname
     advertise_url = _address(raw.get("advertise_url"), scheme, port)
@@ -291,7 +301,7 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
         port=port,
         advertise_url=advertise_url,
         data_slice=str(raw["data_slice"]),
-        shared_secret=str(raw["shared_secret"]),
+        shared_secret=str(raw.get("shared_secret") or ""),
         neighbours=neighbours,
         engine=engine,
         rho=float(raw.get("rho", 1.0)),
@@ -315,6 +325,7 @@ def build_config(raw: dict, path: str = "config") -> NodeConfig:
         observer=observer,
         http=HttpConfig(**{k: float(v) for k, v in (raw.get("http") or {}).items()}),
         image_version=str(raw.get("image_version") or "dev"),
+        admin_token_sha256=admin_sha,
     )
 
 

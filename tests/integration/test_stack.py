@@ -87,9 +87,21 @@ def get(url: str, **kw):
     return httpx.get(url, timeout=5, verify=CA if url.startswith("https") else True, **kw)
 
 
+_ADMIN: list[str] = []
+
+
+def admin_token() -> str:
+    """The hub's admin token, the dashboard's credential on the nodes (the directory makes it on first start)."""
+    if not _ADMIN:
+        out = subprocess.run(["docker", "exec", PREFIX + "dashboard", "cat", "/hub/admin_token"], check=True,
+                             capture_output=True, text=True)
+        _ADMIN.append(out.stdout.strip())
+    return _ADMIN[0]
+
+
 def post_node(node_id: str, path: str, **kw):
-    secret = ALL[node_id].shared_secret
-    return httpx.post(f"{node_url(node_id)}{path}", headers={"X-MedChain-Secret": secret}, timeout=30, verify=CA, **kw)
+    return httpx.post(f"{node_url(node_id)}{path}", headers={"X-MedChain-Admin": admin_token()}, timeout=30,
+                      verify=CA, **kw)
 
 
 def in_chain(rows: list[dict]) -> list[dict]:
@@ -280,11 +292,13 @@ def ecg_png() -> bytes:
 
 
 def test_risk_assessment_on_every_node_and_via_the_dashboard():
-    secret = next(iter(NODES.values())).shared_secret
     for node_id in NODES:
         assert get(f"{node_url(node_id)}/status").json()["assess"] == {"tabular": True, "ecg": True}
         assert httpx.post(f"{node_url(node_id)}/assess", json=PATIENT, timeout=15, verify=CA).status_code == 401
-        r = httpx.post(f"{node_url(node_id)}/assess", json=PATIENT, headers={"X-MedChain-Secret": secret}, timeout=15, verify=CA)
+        # the old network secret opens nothing now; the hub's admin token (the dashboard's credential) does
+        assert httpx.post(f"{node_url(node_id)}/assess", json=PATIENT, headers={"X-MedChain-Secret": "medchain-demo-secret"},
+                          timeout=15, verify=CA).status_code == 401
+        r = post_node(node_id, "/assess", json=PATIENT)
         assert r.status_code == 200 and r.json()["node_id"] == node_id
         assert r.json()["risk_tier"] in ("LOW", "MODERATE", "HIGH")
     last = sorted(NODES)[-1]
@@ -380,6 +394,11 @@ def test_training_run_completes_and_is_audited():
     detected = db_rows("SELECT count(*) FROM audit_logs WHERE run_id = %s AND event = 'consensus_detected'", (run_id,))
     assert detected[0][0] >= 1
     assert db_rows("SELECT count(*) FROM metrics WHERE run_id = %s AND residuals IS NULL", (run_id,))[0][0] == 0
+    # the model they trained together: every hospital serves it at GET /model, the dashboard's card averages them
+    card = dash().get("/api/model").json()
+    assert card["available"] and card["run_id"] == run_id and card["hospitals"] == len(chain), card
+    assert card["max_distance"] < 1e-2 and card["held_out"]["auc"] > 0.5 and len(card["weights"]) == D
+    assert httpx.get(f"{node_url(chain[0])}/model", timeout=10, verify=CA).status_code == 401
 
 
 @gossip_only

@@ -61,7 +61,7 @@ def test_rejoin_is_refused_when_the_chain_changed_while_the_node_was_down(net):
     old = a.status()["epoch"]
     net.nodes["hospital-b"].stop(abrupt=True)
     # while b is down the chain changes: d leaves (a leave is the directory's bridge event)
-    assert net.nodes["hospital-d"].post("/membership/leave").status_code == 200
+    assert net.nodes["hospital-d"].leave().status_code == 200
     wait_until(lambda: a.status()["epoch"] == c.status()["epoch"] == old + 1, 20, "a and c take the new epoch")
     net.directory.stop(abrupt=True)
     net.nodes["hospital-b"] = b = NodeServer(net.cfgs["hospital-b"]).start()

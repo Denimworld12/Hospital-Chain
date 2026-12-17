@@ -112,7 +112,7 @@ timing: {{heartbeat_interval_s: 5, round_timeout_s: 4, round_pause_s: 0.0}}
 def test_three_processes_on_real_addresses_train_to_consensus(processes):
     _, real, procs = processes
     assert len({p.pid for p in procs.values()}) == 3
-    report = verify_multihost.verify(list(real.values()), SECRET, timeout=180)
+    report = verify_multihost.verify(list(real.values()), secret=SECRET, timeout=180)
     assert report.passed, report.failures
     assert not report.warnings, report.warnings
     assert set(report.nodes) == set(CHAIN)

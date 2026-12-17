@@ -26,8 +26,11 @@ configured from an `.env` file alone, or from its kit's YAML plus a few override
     HTTP_CONNECT_TIMEOUT_S, HTTP_READ_TIMEOUT_S
     TLS_CERT, TLS_KEY, TLS_CA    this node's certificate and key, and the network CA
     SIGNING_KEY                  this node's Ed25519 update-signing key
-    SHARED_SECRET                the network's X-MedChain-Secret
-    SHARED_SECRET_FILE           ... read from this file instead (a join-code enrollment writes it, node/enroll.py)
+    SHARED_SECRET                X-MedChain-Secret: peers' check on each other on a chain without TLS (with TLS
+                                 it is optional and grants nothing; node/main.py)
+    SHARED_SECRET_FILE           ... read from this file instead
+    ADMIN_TOKEN_SHA256           SHA-256 of the hub's admin token (the dashboard's credential); with a directory the
+                                 node also learns it when it registers
     IMAGE_VERSION                the image's version, reported by /health
     MEDCHAIN_PEER_<ID>_URL       a static neighbour's address (node/config.py)
 
@@ -83,6 +86,7 @@ class NodeSettings(BaseSettings):
     signing_key: str | None = _env("SIGNING_KEY")
     shared_secret: str | None = _env("SHARED_SECRET")
     shared_secret_file: str | None = _env("SHARED_SECRET_FILE")
+    admin_token_sha256: str | None = _env("ADMIN_TOKEN_SHA256")
     image_version: str | None = _env("IMAGE_VERSION")
 
 
@@ -100,7 +104,7 @@ def apply_env(raw: dict, s: NodeSettings, source: str) -> dict:
            "data_path": s.data_path, "data_slice": s.data_slice, "checkpoint_dir": s.checkpoint_dir,
            "engine": s.algorithm, "bits": s.bits, "epsilon": s.epsilon, "signing_key": s.signing_key,
            "shared_secret": Path(s.shared_secret_file).read_text().strip() if s.shared_secret_file else s.shared_secret,
-           "image_version": s.image_version}
+           "image_version": s.image_version, "admin_token_sha256": s.admin_token_sha256}
     raw.update({k: v for k, v in top.items() if v is not None})
     _block(raw, "timing", {"round_timeout_s": s.round_timeout_s, "round_pause_s": s.round_pause_s})
     _block(raw, "http", {"connect_timeout_s": s.http_connect_timeout_s, "read_timeout_s": s.http_read_timeout_s})
