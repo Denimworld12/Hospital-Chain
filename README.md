@@ -930,9 +930,9 @@ followed by a restart; that registration tells the directory it is an explicit
 rejoin. This holds for a leave the organiser asks for from the dashboard
 (`POST /admin/members/{id}/leave`) too: it goes through the hospital's own
 leave, so that hospital also stays out until its operator rejoins, and the
-organiser has no way to undo it. To take a hospital out only until it starts
-again, use **Remove** instead (a kit hospital then re-registers when its node
-next starts; an enrolled one is forgotten and needs a new join code).
+organiser has no way to undo it. To take a hospital out in a way the organiser
+can undo, use **Remove** instead (a kit hospital then stays out until the organiser
+presses **Re-admit**; an enrolled one is forgotten and needs a new join code).
 `python -m node.leave` returns once the chain no longer has the hospital, so the
 commands printed for a hospital run it and then stop the node.
 
