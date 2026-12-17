@@ -10,6 +10,15 @@ change can travel peer to peer and nobody can forge one.
 
 A static chain from the node's own config (no directory) is epoch 0, unsigned.
 
+Each signed document names the one before it: `prev` is the SHA-256 of the previous
+epoch's canonical bytes (`digest()`), so the documents form a hash chain, and
+neighbours compare the digest of the document they run on in every signed /update
+(`X-MedChain-Log-Head`). The directory key can still sign two different documents
+for one epoch, but a hospital that is shown one and talks to a neighbour shown the
+other notices (`membership_equivocation`, node/runner.py) instead of training on
+a forked chain. This is a tamper-evident log, not a blockchain: it detects a fork
+between neighbours; it does not stop the directory key from signing one.
+
 Changes only ever take effect at a round boundary: `effective_round` R means "rounds
 R and later of run `run_id` use this chain". A document for a run the node is not
 in (or with no round at all) takes effect at once, because no round is in flight.
@@ -17,6 +26,7 @@ in (or with no round at all) takes effect at once, because no round is in flight
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field, replace
 from typing import Mapping
@@ -41,6 +51,7 @@ class Membership:
     effective_round: int | None = None
     run_id: str | None = None
     reason: str = ""
+    prev: str | None = None  # digest() of the previous epoch's document (None: the first, or issued before L0)
     signature: str | None = None
 
     def __post_init__(self):
@@ -76,6 +87,8 @@ class Membership:
             "run_id": self.run_id,
             "reason": self.reason,
         }
+        if self.prev is not None:  # only when set, so documents signed before the hash chain keep their bytes
+            out["prev"] = self.prev
         if signed:
             out["signature"] = self.signature
         return out
@@ -83,6 +96,10 @@ class Membership:
     def canonical(self) -> bytes:
         """The bytes the directory signs: the document without its signature, canonical JSON."""
         return json.dumps(self.to_dict(signed=False), sort_keys=True, separators=(",", ":")).encode()
+
+    def digest(self) -> str:
+        """SHA-256 (hex) of the canonical bytes: this document's identity in the hash chain and the log head."""
+        return hashlib.sha256(self.canonical()).hexdigest()
 
     @classmethod
     def from_dict(cls, raw: Mapping) -> "Membership":
@@ -93,7 +110,8 @@ class Membership:
             eff = raw.get("effective_round")
             return cls(epoch=int(raw["epoch"]), chain=tuple(str(c) for c in raw["chain"]), members=members,
                        effective_round=None if eff is None else int(eff), run_id=raw.get("run_id"),
-                       reason=str(raw.get("reason") or ""), signature=raw.get("signature"))
+                       reason=str(raw.get("reason") or ""), prev=_prev(raw.get("prev")),
+                       signature=raw.get("signature"))
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise ValueError(f"malformed membership document: {exc}") from exc
 
@@ -110,6 +128,28 @@ def _member_dict(m: Member) -> dict:
     if m.tls_pin is not None:  # only when set, so documents signed before pinning keep their canonical bytes
         out["tls_pin"] = m.tls_pin
     return out
+
+
+def _prev(value) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+        raise ValueError(f"prev is not a SHA-256 hex digest: {value!r}")
+    return value
+
+
+def log_head(epoch: int, digest: str) -> str:
+    """The X-MedChain-Log-Head value: `<epoch>:<sha256>` of the document a node runs on."""
+    return f"{epoch}:{digest}"
+
+
+def parse_log_head(value: str | None) -> tuple[int, str] | None:
+    """(epoch, digest) from an X-MedChain-Log-Head value; None if absent or malformed (an older node)."""
+    epoch, sep, digest = (value or "").partition(":")
+    try:
+        return (int(epoch), _prev(digest)) if sep and digest else None
+    except ValueError:
+        return None
 
 
 def link_key(a: str, b: str) -> str:

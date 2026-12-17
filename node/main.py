@@ -75,7 +75,7 @@ from .config import NodeConfig, load_config
 from .db import Database, NullDatabase
 from .engine import NeighborUpdate
 from .engines import build_engine, build_runner
-from .membership import Membership
+from .membership import Membership, parse_log_head
 from .runner import Runner, new_run_id
 from .trainer import FEATURE_NAMES, LocalTrainer
 from .writer import DbWriter, ObserverSink
@@ -95,6 +95,7 @@ class StartRequest(BaseModel):
 class RejoinRequest(BaseModel):
     node_id: str
     epoch: int
+    digest: str | None = None  # digest of its saved document for that epoch (absent from nodes before L0)
 
 
 class ControlRequest(BaseModel):
@@ -203,6 +204,16 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             except httpx.HTTPError as exc:
                 log.debug("proof-of-origin message not delivered: %s", exc)
 
+    def tell_chain_to_pause() -> None:
+        """A fork was detected (membership_equivocation): pause the run on the rest of the chain too."""
+        if runner().run_id is not None:
+            state["alarm"] = asyncio.create_task(
+                control("pause", ControlRequest(op_id=f"equivocation-{secrets.token_hex(6)}")))
+
+    def equivocation(kind: str, epoch: int, mine: str, theirs: str, source: str) -> None:
+        if runner().equivocation(kind, epoch, mine, theirs, source):
+            tell_chain_to_pause()
+
     def take_membership(doc: Membership, via: str) -> str:
         """Verify the directory's signature, then apply or schedule the document."""
         if directory_key is None:
@@ -212,8 +223,12 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         except security.SignatureError as exc:
             db.audit(node_id=cfg.node_id, event="membership_rejected", detail={"via": via, "reason": str(exc)})
             raise HTTPException(403, detail=f"membership document not signed by the directory: {exc}")
-        outcome = runner().offer_membership(doc)
-        if outcome != "stale":
+        known = len(runner().equivocations)
+        outcome = runner().offer_membership(doc, via)
+        if outcome == "equivocation":
+            if len(runner().equivocations) > known:  # a fork seen for the first time
+                tell_chain_to_pause()
+        elif outcome != "stale":
             log.info("membership epoch %d via %s: %s", doc.epoch, via, outcome)
         return outcome
 
@@ -247,6 +262,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         A directory that answers but refuses the registration is never bypassed this way."""
         joined, doc, rejoined = False, None, False
         r.saved = rejoin.load(r.state_file, directory_key) if r.state_file and directory_key else []
+        r.remember(r.saved)  # what I held before the restart: the directory must not contradict it
         delay = 1.0
         while doc is None:
             try:
@@ -316,7 +332,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             yield
         finally:
             hb.cancel()
-            for t in (state.get("rejoin"), state.get("fetch"), state.get("proof")):
+            for t in (state.get("rejoin"), state.get("fetch"), state.get("proof"), state.get("alarm")):
                 if t:
                     t.cancel()
             await runner.shutdown()
@@ -439,6 +455,8 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             "in_chain": r.in_chain,
             "epoch": r.epoch,
             "epoch_start_round": r.epoch_start_round,
+            "log_head": r.log_head,
+            "equivocations": r.equivocations,
             "pending_epochs": [{"epoch": d.epoch, "effective_round": d.effective_round, "chain": list(d.chain)}
                                for d in r._pending],
             "position": r.membership.chain.index(cfg.node_id) + 1 if r.in_chain else None,
@@ -575,6 +593,15 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                 db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
                          receiver=cfg.node_id, payload_bytes=len(body), detail={"reason": reason})
                 raise HTTPException(code, detail=f"update from {sender} rejected: {reason}")
+        head = parse_log_head(h.get(wire.H_LOG_HEAD)) if directory_key is not None else None
+        mine = r.log_heads.get(head[0]) if head else None
+        if head and mine is not None and mine != head[1]:  # we hold different documents for one epoch: a fork
+            equivocation("a neighbour runs on another document for an epoch I hold", head[0], mine, head[1],
+                         f"peer {sender}")
+            db.audit(node_id=cfg.node_id, event="update_rejected", run_id=run_id, round_num=round_num, sender=sender,
+                     receiver=cfg.node_id, payload_bytes=len(body), detail={"reason": "membership_equivocation"})
+            raise HTTPException(409, detail=f"update from {sender} rejected: membership_equivocation at epoch "
+                                            f"{head[0]} ({head[1][:16]} is not {cfg.node_id}'s {mine[:16]})")
         epoch = h.get(wire.H_EPOCH, "")
         if directory_key is not None and epoch.lstrip("-").isdigit() and int(epoch) > r.known_epoch:
             fetch_newer(peer.url, sender)
@@ -646,7 +673,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                 return
             for doc in docs:
                 try:
-                    take_membership(doc, f"peer {sender}")
+                    take_membership(doc, f"documents fetched from peer {sender}")
                 except HTTPException:
                     pass
 
@@ -670,14 +697,18 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         except ValueError as exc:
             raise HTTPException(400, detail=str(exc))
         outcome = take_membership(doc, request.headers.get(wire.H_SENDER) or "push")
+        if outcome == "equivocation":
+            raise HTTPException(409, detail=f"membership_equivocation: {cfg.node_id} holds another document for "
+                                            f"epoch {doc.epoch} or the one before it")
         return {"status": outcome, "node_id": cfg.node_id, "epoch": runner().known_epoch}
 
     @app.post("/membership/rejoin", dependencies=peer_only)
     async def membership_rejoin(req: RejoinRequest, request: Request):
         """A restarted neighbour asks to rejoin from its saved chain while the directory is down (node/rejoin.py).
 
-        Accepted only if (a) it presents my latest epoch (the chain has not changed since it went down) and
-        (b) it connects with the TLS key the directory has on record for it."""
+        Accepted only if (a) it presents my latest epoch (the chain has not changed since it went down), and
+        the same document for it (its digest, when it sends one), and (b) it connects with the TLS key the
+        directory has on record for it."""
         r = runner()
         if cfg.directory is None:
             raise HTTPException(409, detail=f"{cfg.node_id} has a static chain (no directory configured)")
@@ -691,6 +722,16 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
             db.audit(node_id=cfg.node_id, event="rejoin_refused", run_id=r.run_id, round_num=r.current_round,
                      sender=req.node_id, receiver=cfg.node_id, detail={"reason": reason, "presented": req.epoch,
                                                                         "epoch": r.known_epoch})
+            raise HTTPException(409, detail=reason)
+        mine = r.log_heads.get(req.epoch)
+        if req.digest is not None and mine is not None and req.digest != mine:
+            equivocation("a rejoining neighbour saved another document for my epoch", req.epoch, mine, req.digest,
+                         f"rejoin {req.node_id}")
+            reason = (f"{req.node_id} saved another document for epoch {req.epoch} than {cfg.node_id} holds "
+                      f"(membership_equivocation); wait for the directory")
+            db.audit(node_id=cfg.node_id, event="rejoin_refused", run_id=r.run_id, round_num=r.current_round,
+                     sender=req.node_id, receiver=cfg.node_id, detail={"reason": reason, "presented": req.epoch,
+                                                                        "digest": req.digest, "mine": mine})
             raise HTTPException(409, detail=reason)
         db.audit(node_id=cfg.node_id, event="rejoin_accepted", run_id=r.run_id, round_num=r.current_round,
                  sender=req.node_id, receiver=cfg.node_id, detail={"epoch": req.epoch})
