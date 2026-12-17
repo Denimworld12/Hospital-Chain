@@ -16,10 +16,7 @@ kits/
 .pki/
 # make node-native builds its own venv
 .venv-node/
-<<<<<<< HEAD
 # Framingham teaching extract fetched by data/prepare_framingham.py (licence unknown, so not committed)
 data/cardio/framingham_cardiovascular.csv
-=======
 # native node bundles from packaging/bundle/build_bundle.py (its default --out)
 /dist/
->>>>>>> 7d67678 (feat(packaging): self-contained native node bundles for macOS, Windows and Linux, with native installers)

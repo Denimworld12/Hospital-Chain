@@ -11,7 +11,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-from chain_harness import ROOT
+ROOT = Path(__file__).resolve().parents[2]
 
 _spec = importlib.util.spec_from_file_location("build_bundle", ROOT / "packaging" / "bundle" / "build_bundle.py")
 build_bundle = importlib.util.module_from_spec(_spec)

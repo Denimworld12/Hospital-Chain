@@ -57,8 +57,9 @@ TARGETS: dict[str, dict] = {
     "macos-x64": {
         "triple": "x86_64-apple-darwin", "os": "macos", "arch": "x64", "archive": "tar.gz", "macos": "13.0",
         # Intel Macs: torch stopped publishing x86_64 macOS wheels after 2.2.2 (which needs numpy < 2), and
-        # onnxruntime after 1.23.2
-        "overrides": {"torch": "2.2.2", "numpy": "1.26.4", "onnxruntime": "1.23.2"},
+        # onnxruntime after 1.23.2. xgboost 3 needs a newer OpenMP runtime (___kmpc_dispatch_deinit) than the
+        # libomp in scikit-learn's Intel wheel, which fix_macos_openmp points it at; 2.1.4 loads against it.
+        "overrides": {"torch": "2.2.2", "numpy": "1.26.4", "onnxruntime": "1.23.2", "xgboost": "2.1.4"},
         "runtime": ("cpython-3.12.16%2B20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
                     "c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995"),
     },
