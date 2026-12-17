@@ -11,6 +11,7 @@
 // admin's session (server/auth.js): the snapshot WebSocket, the buttons, the activity log, the settings and the
 // admin page's join codes (server/admin.js).
 
+import { once } from "node:events";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -195,7 +196,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store",
         "Content-Disposition": 'attachment; filename="medchain-activity-log.csv"' });
       try {
-        for await (const chunk of logCsvChunks(pool)) res.write(chunk);
+        for await (const chunk of logCsvChunks(pool)) {
+          if (res.destroyed) return;
+          if (!res.write(chunk)) await Promise.race([once(res, "drain"), once(res, "close")]);
+        }
         return res.end();
       } catch (err) {
         console.warn("log download failed:", err.message);
