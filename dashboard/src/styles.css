@@ -1572,3 +1572,234 @@ a.pill {
   gap: var(--spacing-12);
   margin-top: var(--spacing-16);
 }
+
+/* ---- Console shell (/app): header with five tabs and the run chip; a bottom tab bar on phone -------------- */
+
+.console-header {
+  background: var(--color-pure-white);
+  border-bottom: 1px solid var(--mc-line);
+}
+
+.console-header__inner {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-24);
+  min-height: 64px;
+}
+
+.console-header__brand {
+  flex: none;
+}
+
+.console-tabs {
+  display: flex;
+  align-self: stretch;
+  gap: 2px;
+}
+
+.console-tabs__item {
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  font-family: var(--font-label);
+  font-size: 12px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--mc-text-2);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.console-tabs__item:hover {
+  color: var(--color-deep-indigo);
+}
+
+.console-tabs__item--active {
+  color: var(--color-deep-indigo);
+  border-bottom-color: var(--color-deep-indigo);
+  font-weight: 500;
+}
+
+.console-tabs__item:focus-visible,
+.run-chip:focus-visible,
+.console-bottom-bar .console-tabs__item:focus-visible {
+  outline: var(--mc-focus-ring);
+  outline-offset: -2px;
+}
+
+.console-header__right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.run-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.run-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 280px;
+  padding: 5px 12px;
+  border: 1px solid var(--mc-line);
+  border-radius: 999px;
+  background: var(--mc-canvas);
+  color: var(--mc-text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.run-chip:hover {
+  border-color: var(--mc-line-control);
+}
+
+.run-chip .ui-status {
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.run-chip .ui-status__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.run-chip__note {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.console-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--mc-text-2);
+}
+
+.console-user__avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--mc-tint-indigo-strong);
+  color: var(--color-deep-indigo);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.console-bottom-bar {
+  display: none;
+}
+
+.not-found .ui-card {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.not-found__path {
+  overflow-wrap: anywhere;
+}
+
+.settings .ui-card {
+  max-width: 640px;
+}
+
+.settings__later {
+  color: var(--mc-text-2);
+  font-size: var(--text-body-sm);
+}
+
+/* a narrow desktop: the name gives way to the avatar before the tabs get squeezed */
+@media (max-width: 1000px) {
+  .console-user__name {
+    display: none;
+  }
+}
+
+/* phone: the header keeps brand, run chip and avatar; the tabs move to a bar at the bottom of the screen */
+@media (max-width: 640px) {
+  .console-header__inner {
+    gap: var(--spacing-12);
+    min-height: 56px;
+    padding: 0 var(--spacing-16);
+  }
+
+  .console-header__brand span {
+    display: none;
+  }
+
+  /* (two classes: the button's own .ui-btn display, from ui.css, comes later in the cascade) */
+  .console-tabs,
+  .console-header .console-header__logout {
+    display: none;
+  }
+
+  .console-header__right {
+    gap: 8px;
+  }
+
+  .run-chip {
+    max-width: 52vw;
+  }
+
+  .run-chip-wrap {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .console-bottom-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    padding: 4px 2px calc(4px + env(safe-area-inset-bottom));
+    background: var(--color-pure-white);
+    border-top: 1px solid var(--mc-line);
+  }
+
+  .console-bottom-bar .console-tabs__item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 52px;
+    min-width: 0;
+    padding: 4px 0;
+    margin: 0;
+    border: 0;
+    font-family: var(--font-body);
+    font-size: 11px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--mc-text-3);
+  }
+
+  .console-bottom-bar .console-tabs__item span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .console-bottom-bar .console-tabs__item--active {
+    color: var(--color-deep-indigo);
+    font-weight: 600;
+  }
+
+  /* room under the last thing on the page for the bar */
+  .console-footer {
+    padding-bottom: calc(var(--spacing-40) + 64px + env(safe-area-inset-bottom));
+  }
+}

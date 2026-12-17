@@ -10,14 +10,18 @@ import AuditLog from "./pages/AuditLog.jsx";
 import Assessment from "./pages/Assessment.jsx";
 import Nodes from "./pages/Nodes.jsx";
 import JoinCodes from "./pages/JoinCodes.jsx";
+import Models from "./pages/Models.jsx";
+import Settings from "./pages/Settings.jsx";
 import DemoBanner from "./components/DemoBanner.jsx";
+import { BottomBar, ConsoleHeader, TabPages } from "./components/ConsoleShell.jsx";
+import { NotFound } from "./components/NotFound.jsx";
 import { Capabilities, useReadOnly } from "./capabilities.js";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { Link } from "./router.js";
-import { APP, APP_GROUPS, DEMO_ROUTES, groupOf } from "./routes.js";
+import { APP_HOME, DEMO_ROUTES, pageOf, tabOf } from "./routes.js";
 import { configuredEngines, runStateLabel, startReadiness } from "./overview.js";
 
-// The run's state and its buttons, on every page. Start opens the Start dialog (engine and hospitals first);
+// The run's state and its buttons, on the Runs tab (and on every demo page, read-only). Start opens the Start dialog (engine and hospitals first);
 // with nothing it could start, it is disabled and says why instead of failing after the click.
 function ControlStrip({ snapshot, connection, onStart }) {
   const readOnly = useReadOnly();
@@ -89,40 +93,6 @@ function ControlStrip({ snapshot, connection, onStart }) {
   );
 }
 
-// The top bar's groups of pages; a group's link opens its first page.
-function Nav({ route, username, onLogout }) {
-  const group = groupOf(route);
-  return (
-    <nav className="nav" aria-label="Dashboard sections">
-      {APP_GROUPS.map((g) => (
-        <Link key={g.label} to={g.routes[0].path} className={`nav__item${g === group ? " nav__item--active" : ""}`}
-          aria-current={route === g.routes[0].path ? "page" : undefined}>
-          {g.label}
-        </Link>
-      ))}
-      <button type="button" className="nav__item logout" onClick={onLogout} title={`Logged in as ${username}`}>
-        Log out
-      </button>
-    </nav>
-  );
-}
-
-// The pages of the current group, under the top bar (only for a group of more than one page).
-function SubNav({ group, route }) {
-  return (
-    <nav className="subnav" aria-label={`${group.label} pages`}>
-      <div className="page subnav__inner">
-        {group.routes.map((r) => (
-          <Link key={r.path} to={r.path} className={`subnav__item${route === r.path ? " subnav__item--active" : ""}`}
-            aria-current={route === r.path ? "page" : undefined}>
-            {r.label}
-          </Link>
-        ))}
-      </div>
-    </nav>
-  );
-}
-
 // The read-only demo's top bar: its pages in one row (no organiser groups, no log out).
 function DemoNav({ route }) {
   return (
@@ -137,48 +107,57 @@ function DemoNav({ route }) {
   );
 }
 
-// The dashboard, under /app (main.jsx renders it only for a signed-in organiser); route is the page's path.
+// The organiser console, under /app (main.jsx renders it only for a signed-in organiser); route is the page's path.
+// Its frame is the five tabs (components/ConsoleShell.jsx); a path that is no console page shows the not-found page.
+// Start, Pause and Stop live on the Runs tab; every page's header carries the run chip.
 // With demo, the pages that show the run under /demo (DEMO_ROUTES), read-only, fed by the demo hub's stream
 // (server/demo-hub.js): no Overview (its next steps are the organiser's), no Start, no organiser pages.
 export default function App({ route, username, onLogout, demo = false }) {
   const { snapshot, connection } = useSnapshot({ demo });
   const [starting, setStarting] = useState(false);
   const start = () => setStarting(true);
-  const group = groupOf(route);
-  // the dashboard page to show: a demo path stands for the /app page it replays
-  const page = demo ? DEMO_ROUTES.find((r) => r.path === route)?.app : route;
+  // the page to show, by key: a demo path stands for the console page it replays
+  const page = demo ? DEMO_ROUTES.find((r) => r.path === route)?.page : pageOf(route);
   const waiting = demo && !snapshot;
+  const onRuns = tabOf(route)?.key === "runs";
 
   return (
     <Capabilities.Provider value={{ readOnly: demo }}>
-      <header className="topbar">
-        <div className="page topbar__inner">
-          <Link className="brand" to={demo ? "/" : APP}>
-            <img src={favicon} alt="" width="28" height="28" />
-            <span>MedChain</span>
-          </Link>
-          {demo ? <DemoNav route={route} /> : <Nav route={route} username={username} onLogout={onLogout} />}
-          <span className={`live live--${demo && connection === "live" ? "demo" : connection}`}>
-            {connection === "live" ? (demo ? "Demo" : "Live") : connection}
-          </span>
-        </div>
-      </header>
+      {demo ? (
+        <header className="topbar">
+          <div className="page topbar__inner">
+            <Link className="brand" to="/">
+              <img src={favicon} alt="" width="28" height="28" />
+              <span>MedChain</span>
+            </Link>
+            <DemoNav route={route} />
+            <span className={`live live--${connection === "live" ? "demo" : connection}`}>
+              {connection === "live" ? "Demo" : connection}
+            </span>
+          </div>
+        </header>
+      ) : (
+        <ConsoleHeader route={route} snapshot={snapshot} connection={connection} username={username} onLogout={onLogout} />
+      )}
       {demo && <DemoBanner loop={snapshot?.demo} connection={connection} />}
-      {!demo && group.routes.length > 1 && <SubNav group={group} route={route} />}
+      {!demo && <TabPages route={route} />}
       {/* the demo shows nothing until its first frame: no placeholder engine or "0 of 0 hospitals" */}
-      {!waiting && <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />}
+      {(demo ? !waiting : onRuns) && <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />}
       {!demo && <StartDialog open={starting} snapshot={snapshot} connection={connection} onClose={() => setStarting(false)} />}
-      <main hidden={waiting}>
-        {!demo && page === "/app" && <Overview snapshot={snapshot} connection={connection} onStart={start} />}
-        {page === "/app/topology" && <Topology snapshot={snapshot} />}
-        {page === "/app/training" && <TrainingMonitor snapshot={snapshot} />}
-        {page === "/app/communication" && <Communication snapshot={snapshot} />}
-        {page === "/app/nodes" && <Nodes snapshot={snapshot} />}
-        {page === "/app/audit" && <AuditLog snapshot={snapshot} />}
-        {!demo && page === "/app/assessment" && <Assessment snapshot={snapshot} />}
-        {!demo && page === "/app/join-codes" && <JoinCodes />}
+      <main hidden={waiting} className={demo ? undefined : "console-main"}>
+        {!demo && !page && <NotFound path={route} to={APP_HOME} label="Go to Network" />}
+        {!demo && page === "overview" && <Overview snapshot={snapshot} connection={connection} onStart={start} />}
+        {page === "topology" && <Topology snapshot={snapshot} />}
+        {page === "training" && <TrainingMonitor snapshot={snapshot} />}
+        {page === "communication" && <Communication snapshot={snapshot} />}
+        {page === "nodes" && <Nodes snapshot={snapshot} />}
+        {page === "audit" && <AuditLog snapshot={snapshot} />}
+        {!demo && page === "assessment" && <Assessment snapshot={snapshot} />}
+        {!demo && page === "join-codes" && <JoinCodes />}
+        {!demo && page === "models" && <Models />}
+        {!demo && page === "settings" && <Settings username={username} onLogout={onLogout} />}
       </main>
-      <footer className="footer">
+      <footer className={`footer${demo ? "" : " console-footer"}`}>
         <div className="page">
           {demo
             ? "A demo hub: a recorded training run on public data, played on a loop. Nothing here is live, and no hospital is contacted."
@@ -186,6 +165,7 @@ export default function App({ route, username, onLogout, demo = false }) {
               Risk assessments are relayed to one hospital node and not stored.</>}
         </div>
       </footer>
+      {!demo && <BottomBar route={route} />}
     </Capabilities.Provider>
   );
 }
