@@ -143,8 +143,8 @@ command fetches everything it needs. The same steps are on the dashboard's publi
    - **Mac or Linux:** `export MEDCHAIN_ADMIN_PASSWORD='choose-at-least-10-characters'`
 4. Start it: `docker compose up -d --build --wait` (or `make up`). This starts three
    hospitals, the directory, the observer, Postgres and the dashboard.
-5. Open <http://localhost:8080>, press **SIGN IN**, log in as `admin` with that password
-   and press **START A RUN**, then **START TRAINING** in the dialog. `docker compose down` stops it.
+5. Open <http://localhost:8080>, press **SIGN IN**, log in as `admin` with that password,
+   open **RUNS**, press **START RUN**, then confirm in the dialog. `docker compose down` stops it.
 
 **Next:** [Running it](#running-it) explains each step. [Windows step by step](#windows-step-by-step-docker-and-tailscale-only)
 sets up a hub that hospitals on other laptops join. [Running on separate machines](#running-on-separate-machines)
@@ -652,7 +652,8 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN
 - **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
 
 The Overview (the console's home before the Network tab replaced it) on a fresh hub, and during a run, and the
-Start dialog. (These three were captured from the dashboard UI fed a sample snapshot, not from a live stack.)
+Start dialog. (These three were captured from the dashboard UI fed a sample snapshot, not from a live stack; the
+Start dialog shot predates the Runs tab and its button now reads START RUN.)
 
 ![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "A run needs at least 2 hospitals online; none are online now."](docs/screenshots/overview-empty.png)
 
@@ -1696,7 +1697,7 @@ That is about 2 to 4 clicks, 2 pastes and one typed name.
 
 - **Check the friend arrived.** **NODES** lists the friend's hospital as **SIGNATURE
   VERIFIED**, with their computer's name, Windows version and Tailscale name.
-- **Train.** Press **START A RUN**, then **START TRAINING**. With two hospitals it converged at round 43 to
+- **Train.** On **RUNS**, press **START RUN**, then confirm. With two hospitals it converged at round 43 to
   45, about 15 seconds later.
 - **Stop.** **STOP** ends a run on every hospital, even when one went dark mid-run.
 - **Remove.** **REMOVE** on NODES takes a dead laptop out of the chain.
