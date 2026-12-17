@@ -252,10 +252,11 @@ def test_display_names_are_free_text_but_never_shared_and_ids_stay_stable(hub, t
     wait_until(lambda: hub.nodes[0].status()["in_chain"], 20, "hospital-a registered")
 
     code = hub.code()
-    with pytest.raises(enroll.EnrollError, match=r"\(hospital-a\) is already called 'HOSPITAL-A'"):
+    # the error quotes the name the other hospital goes by, not the one typed
+    with pytest.raises(enroll.EnrollError, match=r"\(hospital-a\) is already called 'hospital-a'"):
         enroll.request_enrollment(hub.hub, "HOSPITAL-A", code, ["127.0.0.1"], enroll.Keys.generate())
     first = enroll.request_enrollment(hub.hub, "Leeds General", code, ["127.0.0.1"], enroll.Keys.generate())
-    with pytest.raises(enroll.EnrollError, match="already called"):
+    with pytest.raises(enroll.EnrollError, match=r"already called 'Leeds General'"):
         enroll.request_enrollment(hub.hub, "LEEDS general", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
     second = enroll.request_enrollment(hub.hub, "Leeds General 2", hub.code(), ["127.0.0.1"], enroll.Keys.generate())
     assert first["node_id"] != second["node_id"] and first["node_id"].startswith("leeds-general-")

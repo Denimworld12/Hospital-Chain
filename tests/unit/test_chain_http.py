@@ -151,8 +151,8 @@ def test_snapshot_endpoint_returns_model_state_only_and_needs_the_secret(chain):
     assert len(r.content) == 3 * d * 8  # theta_hat | my mirror of the requester | our edge's lambda, float64
     snap = parse_snapshot(r.content, d, int(r.headers[wire.H_SEQ]), int(r.headers[wire.H_MIRROR_SEQ]))
     np.testing.assert_array_equal(snap["theta_hat"], a.engine.state.theta_hat)
-    served = a.db.events("snapshot_served")
-    assert served and served[-1]["payload_bytes"] == len(r.content) and served[-1]["receiver"] == "hospital-b"
+    served = wait_until(lambda: a.db.events("snapshot_served"), 10, "snapshot_served audit")  # audit writes are queued
+    assert served[-1]["payload_bytes"] == len(r.content) and served[-1]["receiver"] == "hospital-b"
 
 
 def test_update_rejects_packets_for_another_engine(chain):

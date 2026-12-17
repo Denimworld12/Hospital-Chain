@@ -1,4 +1,8 @@
-"""deploy/install/install.ps1, run for real by PowerShell 7 (pwsh) with docker and tailscale stubbed on PATH.
+"""deploy/install/install.ps1, run for real by PowerShell with docker and tailscale stubbed on PATH.
+
+PowerShell 7 (pwsh) by default; MEDCHAIN_TEST_POWERSHELL picks another, such as `powershell` for Windows
+PowerShell 5.1 on Windows, where each stub is a bash script behind a .cmd wrapper (bash from Git for Windows,
+or MEDCHAIN_TEST_BASH).
 
 The docker stub records the exact arguments each call receives, one argv entry per field, and answers
 `compose ... up` the way Docker Compose does: anything after `up` that is not a flag it knows is a service
@@ -10,6 +14,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -19,8 +24,13 @@ ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "deploy" / "install" / "install.ps1"
 CODE = "ABCD-EFGH-JKMN-PQRS-TVWX"
 
-pytestmark = pytest.mark.skipif(shutil.which("pwsh") is None or shutil.which("bash") is None,
-                                reason="needs pwsh (PowerShell 7) and bash")
+POWERSHELL = os.environ.get("MEDCHAIN_TEST_POWERSHELL", "pwsh")
+BASH = os.environ.get("MEDCHAIN_TEST_BASH") or shutil.which("bash")
+
+# skipped where there is no PowerShell, unless one was asked for by name (CI): then a missing one fails
+pytestmark = pytest.mark.skipif("MEDCHAIN_TEST_POWERSHELL" not in os.environ
+                                and (shutil.which(POWERSHELL) is None or BASH is None),
+                                reason=f"needs {POWERSHELL} (PowerShell) and bash")
 
 SEP = "\x1f"
 STUBS = {
@@ -68,8 +78,13 @@ def stub_env(tmp_path, hub, env):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     for name, body in STUBS.items():
-        (bin_dir / name).write_text("#!/usr/bin/env bash\n" + textwrap.dedent(body) + "\n")
-        (bin_dir / name).chmod(0o755)
+        # Windows runs no shebang: there docker.cmd hands its arguments to bash running docker.sh (a name PowerShell
+        # never resolves `docker` to)
+        script = bin_dir / (f"{name}.sh" if sys.platform == "win32" else name)
+        script.write_text("#!/usr/bin/env bash\n" + textwrap.dedent(body) + "\n", newline="\n")
+        script.chmod(0o755)
+        if sys.platform == "win32":
+            (bin_dir / f"{name}.cmd").write_text(f'@"{BASH}" "%~dp0{script.name}" %*\n', newline="\r\n")
     clean = {k: v for k, v in os.environ.items() if not k.startswith("MEDCHAIN_")}
     return {**clean, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path),
             "STUB_LOG": str(tmp_path / "calls.log"), "MEDCHAIN_DIR": str(tmp_path / "MedChain"), "MEDCHAIN_HUB": hub,
@@ -82,7 +97,7 @@ def calls(tmp_path):
 
 
 def run_installer(tmp_path, hub, *, how=("-File", str(INSTALLER)), **env):
-    r = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", *how], env=stub_env(tmp_path, hub, env),
+    r = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", *how], env=stub_env(tmp_path, hub, env),
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     return r, calls(tmp_path)
 
@@ -160,7 +175,7 @@ def test_every_failure_exits_non_zero(tmp_path, hub):
 
 
 def test_pasted_into_an_open_window_it_sets_lastexitcode_instead_of_closing_it(tmp_path, hub):
-    r = subprocess.run(["pwsh", "-NoProfile", "-NoExit", "-Command",
+    r = subprocess.run([POWERSHELL, "-NoProfile", "-NoExit", "-Command",
                         f"Get-Content -Raw '{INSTALLER}' | Invoke-Expression; Write-Host \"still open, LASTEXITCODE=$LASTEXITCODE\""],
                        env=stub_env(tmp_path, hub, {"MEDCHAIN_DISPLAY_NAME": "St Mary's"}),
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)

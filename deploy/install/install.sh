@@ -202,7 +202,7 @@ UP="docker compose --project-directory \"$DIR\" -f \"$DIR/deploy/node.yml\""
 printf '\nWaiting for the hub to place this hospital (up to %ss)...\n' "$((REGISTER_TRIES * 3))"
 registered=""
 for _ in $(seq 1 "$REGISTER_TRIES"); do
-  line=$(docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" exec -T node python -m node.registered 2>/dev/null)
+  line=$(docker compose --project-directory "$DIR" -f "$DIR/deploy/node.yml" exec -T node python -m node.registered 2>/dev/null </dev/null)
   code=$?
   [ $code -eq 0 ] && { registered=1; break; }
   [ $code -eq 3 ] && {

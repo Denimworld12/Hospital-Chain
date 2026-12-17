@@ -147,10 +147,10 @@ class Enroller:
             if node_id not in taken:
                 return node_id
 
-    def name_taken_by(self, name: str) -> str | None:
-        """The node id of the hospital that already goes by this display name (None if it is free)."""
+    def name_taken_by(self, name: str) -> tuple[str, str] | None:
+        """(node id, name as it is written) of the hospital that already goes by this display name, None if it is free."""
         names = {**self.member_names(), **{r["node_id"]: r["display_name"] for r in self.store.enrolled()}}
-        return next((i for i, n in names.items() if name_key(n or i) == name_key(name)), None)
+        return next(((i, n or i) for i, n in names.items() if name_key(n or i) == name_key(name)), None)
 
     def pick_slice(self, wanted: str | None) -> str:
         """The code's slice, else the one the fewest enrolled hospitals have (kit hospitals' own slices last)."""
@@ -200,8 +200,8 @@ class Enroller:
         if not NAME.match(name):
             raise EnrollmentError(400, "the display name must be 2 to 60 characters")
         taken = self.name_taken_by(name)
-        if taken:
-            raise EnrollmentError(409, f"another hospital ({taken}) is already called {name!r}: choose another name "
+        if taken:  # quoted as that hospital writes it: "St Mary's" also takes "ST MARY'S"
+            raise EnrollmentError(409, f"another hospital ({taken[0]}) is already called {taken[1]!r}: choose another name "
                                        "(your join code is still valid)")
         return row, key, csr, addresses
 

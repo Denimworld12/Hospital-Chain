@@ -499,6 +499,14 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
 
 ## How it fits together
 
+<p align="center">
+  <img src="docs/figures/system-architecture.svg" alt="MedChain at a glance: an organiser hub (dashboard, observer and database, directory, certificate authority) holds no patient data; hospitals in a chain train on their own data and send only signed 12-byte Q-GADMM updates (b, R, q) to their neighbours over Tailscale; a new hospital joins with a join code" width="760">
+</p>
+
+<p align="center">
+  <img src="docs/figures/qgadmm-round-flow.svg" alt="One Q-GADMM round on a chain A - B - C: (1) the head hospitals A and C train and send B a 2-bit packet; (2) B rebuilds their snapshots, trains and replies; (3) both ends of each link update the same correction lambda with no extra message; (4) rounds repeat until every link's gap stays below 0.001 for 3 rounds (round 69 in a real run, 48 bytes per round)" width="860">
+</p>
+
 - **One node image, config decides identity** (`config/hospital-*.yaml`: node_id,
   port, address, directory, keys, engine settings, data_slice; or the same from
   the environment, `node/settings.py`). The topology is a
@@ -759,6 +767,17 @@ directory; a node without one can instead list `chain` (the node order 1..N) and
   for larger models (`experiments/out/payload_ratio.png`).
 - The gossip baseline sends float64, twice the 32-bit reference.
 
+**What "patient data stays home" does not protect against.** No patient row leaves
+its hospital, but the model updates that do travel are computed from those rows, and
+updates can leak information about the data behind them (membership inference,
+attribute inference). MedChain adds no differential privacy and no secure
+aggregation: each neighbour sees your quantized update in the clear (under TLS, so
+only that neighbour), and the dashboard shows each hospital's loss and accuracy. The
+slices are also tiny: a 10-feature logistic model trained on, for example,
+`hospital-d`'s 62 rows (half the Swiss file) says more about each of those patients
+than one trained on thousands would. Treat the privacy claim as "rows are not shared", not as a formal
+guarantee.
+
 ## Compare the engines
 
 ```sh
@@ -885,12 +904,11 @@ signed in on both laptops (see [`docs/MULTI_LAPTOP.md`](docs/MULTI_LAPTOP.md) st
    ```
 
 3. **Make the kits inside Docker** (no Python needed). `provision.py` is not in the image,
-   so mount the folder into it. It wants at least two hospitals. List yours and a second
-   one: it only matters if you ever start it, so friends can still join by code.
+   so mount the folder into it. List only your own hospital: friends join later by code.
 
    ```powershell
    $ip = tailscale ip -4
-   docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.1.0 python scripts/provision.py --zip --peers "hospital-a=${ip}:8001,hospital-b=${ip}:8002" --directory "${ip}:8100"
+   docker run --rm -v "${PWD}:/src" -w /src ghcr.io/denimworld12/medchain-node:v1.1.0 python scripts/provision.py --zip --peers "hospital-a=${ip}:8001" --directory "${ip}:8100"
    ```
 
    The first run downloads the MedChain image (about 2 GB, about 5 minutes). It writes
@@ -991,7 +1009,7 @@ docker compose --project-directory . --env-file kits/directory/hub.env -f deploy
   (`.venv-node`, from `node/requirements.txt`), with the kit's `.env` and folders.
 - `.github/workflows/image.yml` builds the image for `linux/amd64` and `linux/arm64`,
   each on a native runner, and publishes it to GHCR when a `v*` tag is pushed, with
-  `IMAGE_VERSION` baked in (`/health` reports it).
+  `IMAGE_VERSION` baked in (`/health` reports it as `image_version`).
 
 ### Provision one kit per hospital
 
