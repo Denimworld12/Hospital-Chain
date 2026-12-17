@@ -26,7 +26,7 @@ def test_hospital_configs_load_and_take_their_chain_from_the_directory():
         assert c.directory.credential_ref == f"file:/pki/{c.node_id}/credential", "each hospital its own credential"
         assert c.tls and c.signing_key == f"/pki/{c.node_id}/signing.key"
         assert c.advertise_url == f"https://{c.node_id}:{c.port}"
-    assert len({c.shared_secret for c in cfgs}) == 1, "all nodes must share one secret"
+    assert not any(c.shared_secret for c in cfgs), "with TLS no shared secret: peers are known by their keys"
 
 
 def base_yaml(tmp_path, body):

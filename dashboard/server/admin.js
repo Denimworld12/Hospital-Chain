@@ -7,7 +7,9 @@ import fs from "node:fs";
 const DIRECTORY = (process.env.DIRECTORY_ADMIN_URL || "https://directory:8100").replace(/\/$/, "");
 const TOKEN_FILE = process.env.DIRECTORY_ADMIN_TOKEN_FILE || "/hub/admin_token";
 
-function token() {
+// the hub's admin token is also the dashboard's credential on the hospital nodes (X-MedChain-Admin): each node
+// learns its SHA-256 from the directory when it registers, and accepts it on /round/*, /assess* and /model
+export function adminToken() {
   try {
     return fs.readFileSync(TOKEN_FILE, "utf8").trim();
   } catch {
@@ -16,7 +18,7 @@ function token() {
 }
 
 export async function directoryAdmin(method, path, body) {
-  const t = token();
+  const t = adminToken();
   if (!t) return { status: 503, body: { detail: `No hub admin token at ${TOKEN_FILE}: is the directory running?` } };
   try {
     const resp = await fetch(`${DIRECTORY}/admin${path}`, {

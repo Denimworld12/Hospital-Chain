@@ -14,7 +14,7 @@ import pytest
 import pki
 from chain_harness import (ROOT, DirectoryServer, NodeServer, RecordingDatabase, directory_configs, free_ports,
                            wait_until)
-from node import enroll
+from node import enroll, wire
 from node.pinning import cert_file_pin
 
 ADMIN = "test-admin-token"
@@ -52,7 +52,6 @@ enrollment:
 """)
         (tmp_path / "hub").mkdir()
         (tmp_path / "hub" / "admin_token").write_text(ADMIN + "\n")
-        monkeypatch.setenv("MEDCHAIN_SHARED_SECRET", "chain-test-secret")
         self.db = HubDatabase()
         self.directory = DirectoryServer(self.dir_cfg, database=self.db).start()
         self.hub = f"127.0.0.1:{self.directory.cfg.port}"
@@ -92,7 +91,6 @@ def kit_env(monkeypatch, kit):
                  "DIRECTORY_CREDENTIAL_FILE": kit / "pki" / node_id / "credential",
                  "DIRECTORY_PUBLIC_KEY": f"file:{kit / 'pki' / 'directory' / 'signing.pub'}",
                  "DIRECTORY_TLS_PIN": f"file:{kit / 'pki' / 'directory' / 'tls.crt'}",
-                 "SHARED_SECRET_FILE": kit / "pki" / "network" / "shared_secret",
                  "OBSERVER_URL": ""}.items():
         monkeypatch.setenv(k, str(v))
     return node_id
@@ -146,8 +144,9 @@ def test_a_hospital_enrolls_with_a_join_code_and_joins_the_chain(hub, tmp_path, 
     assert cert_file_pin(kit / "pki" / "directory" / "tls.crt") == cert_file_pin(hub.pki / "directory" / "tls.crt")
     assert (kit / "pki" / "observer" / "tls.crt").read_text() == (hub.pki / "observer" / "tls.crt").read_text()
     assert (kit / "data" / f"{node_id}.csv").read_text() == (ROOT / "data" / "slices" / "hospital-d.csv").read_text()
-    assert (kit / "deploy" / "node.yml").is_file() and "SHARED_SECRET=" not in (kit / ".env").read_text()
-    assert (kit / "pki" / "network" / "shared_secret").read_text().strip() == "chain-test-secret"
+    assert (kit / "deploy" / "node.yml").is_file()
+    # it never gets the network's shared secret: its peers know it by its pinned certificate
+    assert "SHARED_SECRET" not in (kit / ".env").read_text() and not (kit / "pki" / "network").exists()
     wait_until(lambda: hub.db.events("enrolled"), 5, "the enrollment in the audit log")
 
     # it runs as a node: registers with its credential and keys, and joins the kit hospital's chain; registering
@@ -161,6 +160,13 @@ def test_a_hospital_enrolls_with_a_join_code_and_joins_the_chain(hub, tmp_path, 
     assert hub.db.keys[node_id]["enrolled"] is True
     assert node.status()["display_name"] == "St Mary's Leeds"
     assert node.status()["patients"] == 62  # hospital-d.csv
+    # registering taught it the dashboard's credential (the hub's admin token), as a hash only
+    model = httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: ADMIN}, verify=node.verify, timeout=10)
+    assert model.status_code == 200 and model.json()["node_id"] == node_id, model.text
+    assert httpx.get(f"{node.url}/model", headers={wire.H_ADMIN: "nope"}, verify=node.verify,
+                     timeout=10).status_code == 401
+    kept = (kit / "data" / "admin_token.sha256").read_text().strip()
+    assert kept == hashlib.sha256(ADMIN.encode()).hexdigest() and ADMIN not in str(list(kit.rglob("*")))
 
     # running it again changes nothing
     assert enroll.main(["--hub", hub.hub, "--name", "x", "--code", code, "--advertise", "127.0.0.1",
@@ -209,7 +215,10 @@ def test_the_admin_api_needs_the_hubs_admin_token(hub):
     assert hub.admin("POST", "/admin/join-codes", token="nope", json={}).status_code == 401
     assert httpx.get(f"{hub.directory.url}/admin/join-codes", verify=str(hub.pki / "ca.crt")).status_code == 401
     listing = hub.admin("GET", "/admin/join-codes").json()
-    assert "hospital-a.csv" in listing["slices"] and listing["ttl_minutes"] == 30
+    assert "hospital-a.csv" in listing["slices"] and listing["ttl_minutes"] == 240  # 4 hours: the first download
+    # the install scripts read how long a code lasts from the hub's public /health, before asking for one
+    health = httpx.get(f"{hub.directory.url}/health", verify=str(hub.pki / "ca.crt")).json()
+    assert health == {"status": "ok", "service": "directory", "code_ttl_minutes": 240}
     assert hub.admin("POST", "/admin/join-codes", json={"data_slice": "../config/directory.yaml"}).status_code == 400
 
 
@@ -342,6 +351,32 @@ def test_the_organiser_removes_a_hospital_that_is_gone_and_its_neighbours_bridge
         r = nodes["hospital-a"].post("/round/start", json={})
         assert r.status_code == 409 and "alone" in r.json()["detail"], r.text
         assert nodes["hospital-a"].status()["run_state"] == "idle"
+    finally:
+        for n in [*nodes.values(), directory]:
+            n.stop(abrupt=True)
+
+
+def test_the_organiser_asks_a_running_hospital_to_leave_through_the_directory(tmp_path):
+    """A node takes /membership/leave only from itself or from the directory: the organiser's request is relayed
+    by the directory, with its pinned certificate, and needs the hub's admin token."""
+    dir_cfg, cfgs = directory_configs(tmp_path, ["hospital-a", "hospital-b", "hospital-c"], engine="gossip")
+    dir_cfg.write_text(dir_cfg.read_text() + f"admin_token_file: {tmp_path / 'admin_token'}\n")
+    (tmp_path / "admin_token").write_text(ADMIN + "\n")
+    directory = DirectoryServer(dir_cfg).start()
+    nodes = {n: NodeServer(cfgs[n]).start() for n in cfgs}
+    url = f"{directory.url}/admin/members/hospital-b/leave"
+    try:
+        wait_until(lambda: nodes["hospital-a"].status()["chain"] == ["hospital-a", "hospital-b", "hospital-c"], 20,
+                   "all three placed")
+        assert httpx.post(url, json={}, verify=directory.verify, timeout=15).status_code == 401
+        r = httpx.post(url, json={"removed_by": "admin"}, headers={"Authorization": f"Bearer {ADMIN}"},
+                       verify=directory.verify, timeout=30)
+        assert r.status_code == 200 and r.json()["chain"] == ["hospital-a", "hospital-c"], r.text
+        wait_until(lambda: nodes["hospital-a"].status()["chain"] == ["hospital-a", "hospital-c"] ==
+                   nodes["hospital-c"].status()["chain"], 20, "a and c bridged")
+        assert [e for e in directory.store.events() if e["event"] == "leave_relayed"]
+        r = httpx.post(url, json={}, headers={"Authorization": f"Bearer {ADMIN}"}, verify=directory.verify, timeout=15)
+        assert r.status_code == 404, "no longer in the chain"
     finally:
         for n in [*nodes.values(), directory]:
             n.stop(abrupt=True)

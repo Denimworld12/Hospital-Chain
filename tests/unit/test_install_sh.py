@@ -30,7 +30,8 @@ STUBS = {
           ip) echo 100.101.1.7 ;;
           status) echo '{"Self": {"DNSName": "friend-laptop.tail1234.ts.net."}}' ;;
         esac""",
-    "curl": """echo '{"service": "directory"}'""",
+    # the hub's /health; HUB_HEALTH replaces it (an older hub says nothing about join codes)
+    "curl": """if [ -n "$HUB_HEALTH" ]; then echo "$HUB_HEALTH"; else echo '{"service": "directory"}'; fi""",
     "df": """printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 1 1 99999999 1%% /\\n'""",
 }
 
@@ -70,6 +71,18 @@ def test_piped_into_bash_it_runs_to_the_end_and_prints_the_commands(tmp_path):
     assert "Done. This computer is running hospital st-marys-3f9a" in r.stdout, r.stdout + r.stderr
     for command in ("Watch it:", "Leave:", "Stop:"):
         assert command in r.stdout
+
+
+@pytest.mark.parametrize("minutes, says", [(240, "for 4 hours after"), (60, "for 1 hour after"),
+                                           (90, "for 90 minutes after"), (None, "for a limited time after")])
+def test_it_says_how_long_a_join_code_lasts_as_the_hub_says(tmp_path, minutes, says):
+    """The hub's /health gives its join codes' lifetime; the installer says that, not a number of its own."""
+    health = '{"status": "ok", "service": "directory"' + (f', "code_ttl_minutes": {minutes}' if minutes else "") + "}"
+    r, _ = run_installer(tmp_path, HUB_HEALTH=health, MEDCHAIN_DISPLAY_NAME="St Mary's",
+                         MEDCHAIN_JOIN_CODE="ABCD-EFGH-JKMN-PQRS-TVWX")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"join code (it works once, {says} they make it)" in r.stdout, r.stdout
+    assert "30 minutes" not in r.stdout
 
 
 def test_an_unattended_install_reports_why_enrollment_failed(tmp_path):

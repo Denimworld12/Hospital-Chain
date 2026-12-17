@@ -19,6 +19,14 @@ What it does, and only this:
                      the organiser takes a hospital out on its behalf (a laptop that is off or
                      gone): the same bridge as /leave, and an enrolled hospital is forgotten too,
                      which frees its display name.
+    POST /admin/members/{id}/leave
+                     the organiser asks a running hospital to leave: relayed to that node's own
+                     POST /membership/leave with the directory's pinned certificate (a node takes
+                     that call only from itself or from the directory).
+
+A registration's answer also carries the SHA-256 of the hub's admin token: the dashboard's
+own credential, which nodes then accept on /round/*, /assess* and /model. Nodes never get
+the token itself, and an enrolled hospital never gets the network's shared secret.
 
 So it does coordinate membership: it decides where a new hospital goes and tells
 the existing hospitals who to connect to. Placement: while no run is in progress,
@@ -164,6 +172,8 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
     dsn = os.environ.get("DATABASE_URL")
     db = DbWriter(database or (Database(dsn) if dsn else NullDatabase()))  # queued: never waited for
     admin = admin_token(cfg.admin_token_file) if cfg.admin_token_file else None
+    # what nodes learn when they register: the dashboard's credential, never the token itself
+    admin_sha = {"admin_token_sha256": hashlib.sha256(admin.encode()).hexdigest()} if admin else {}
 
     def configured() -> list[dict]:
         """The kit hospitals, re-read on every request, so the operator can add one without a restart."""
@@ -316,7 +326,9 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "service": "directory"}
+        # code_ttl_minutes: how long a new join code lasts here (the install scripts tell the person enrolling)
+        return {"status": "ok", "service": "directory",
+                **({"code_ttl_minutes": enroller.cfg.code_ttl_minutes} if enroller else {})}
 
     @app.get("/public-key")
     async def public_key():
@@ -364,12 +376,12 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             if req.node_id in chain:
                 if members[req.node_id] == me:  # a restart: same address, same key
                     store.log("registered", req.node_id, {"epoch": latest.epoch, "change": "none"})
-                    return {"membership": latest.to_dict(), "joined": False}
+                    return {"membership": latest.to_dict(), "joined": False, **admin_sha}
                 rekeyed = members[req.node_id].tls_pin != me.tls_pin
                 members[req.node_id] = me  # only its address or key changed: no round boundary needed
                 doc, told = await issue(chain, members, f"{req.node_id} re-registered at {me.url}"
                                         + (" with a new TLS key" if rekeyed else ""), None, None)
-                return {"membership": doc.to_dict(), "joined": False, "told": told}
+                return {"membership": doc.to_dict(), "joined": False, "told": told, **admin_sha}
             run_id, at = await schedule(chain)
             members[req.node_id] = me
             if run_id is None:  # nothing in flight: keep the configured order
@@ -381,7 +393,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
                 where = f"appended at position {len(chain)} (run {run_id} in progress)"
             doc, told = await issue(chain, members, f"{req.node_id} joined: {where}", run_id, at)
             store.log("joined", req.node_id, {"epoch": doc.epoch, "rank": rank, "where": where, "effective_round": at})
-            return {"membership": doc.to_dict(), "joined": True, "told": told}
+            return {"membership": doc.to_dict(), "joined": True, "told": told, **admin_sha}
 
     async def take_out(node_id: str, verb: str, minimum: int = MIN_CHAIN) -> tuple[Membership, dict, list[str], int | None]:
         """Schedule the chain without `node_id`; its two neighbours bridge to each other. Call holding `lock`."""
@@ -433,6 +445,30 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
                                                  if doc else {})}, sender=req.removed_by)
             return {"node_id": node_id, "removed_from_chain": in_chain, "forgotten": forgotten,
                     "epoch": doc.epoch if doc else None, "told": told}
+
+    @app.post("/admin/members/{node_id}/leave")
+    async def relay_leave(node_id: str, req: Remove, request: Request):
+        """The organiser asks a running hospital to leave at the next round boundary: relayed to its own
+        POST /membership/leave over a connection that presents the directory's certificate, so it leaves exactly
+        as `python -m node.leave` would (it tells its neighbours too). Not under the lock: the node calls /leave."""
+        require_admin(request)
+        latest = store.latest()
+        member = latest.members.get(node_id) if latest is not None and node_id in latest.chain else None
+        if member is None:
+            raise HTTPException(404, detail=f"{node_id} is not in the chain")
+        try:
+            resp = await state["client"].post(f"{member.url}/membership/leave", timeout=30)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, detail=f"{node_id} is unreachable ({type(exc).__name__}): use Remove instead")
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {"detail": resp.text[:200]}
+        audit("leave_relayed", node_id, {"by": req.removed_by, "status": resp.status_code}, sender=req.removed_by)
+        if resp.status_code != 200:
+            raise HTTPException(502, detail=f"{node_id} refused the leave ({resp.status_code}): "
+                                            f"{body.get('detail', body)}")
+        return body
 
     @app.get("/events")
     async def events(request: Request, limit: int = 100):

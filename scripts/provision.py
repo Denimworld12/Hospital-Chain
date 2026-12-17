@@ -5,7 +5,7 @@ laptop, laid out for deploy/node.yml (docs/MULTI_LAPTOP.md):
 
     deploy/node.yml     the one-service compose file (a copy of the repo's)
     .env                this hospital's settings, filled in: NODE_ID, NODE_PORT, its address and
-                        the hub's (a Tailscale block, and a hotspot block to switch to), the network secret
+                        the hub's (a Tailscale block, and a hotspot block to switch to)
     pki/                only its own TLS and signing keys and directory credential, plus the public
                         material it pins (CA, the directory's and the observer's certificates, the
                         directory's document key) and the observer's ingest token
@@ -125,7 +125,7 @@ def listen_port(node_id: str, url: str, template: Path) -> int:
 def engine_yaml(node_id: str, template: Path) -> dict:
     """The kit's config/node.yaml: the hospital's name and the engine settings, nothing about where it runs.
 
-    Identity, addresses, keys and the secret come from the kit's `.env` and deploy/node.yml instead."""
+    Identity, addresses and keys come from the kit's `.env` and deploy/node.yml instead."""
     raw, own = base_config(node_id, template)
     raw = engine_settings(raw)
     raw["display_name"] = raw.get("display_name") if own else node_id
@@ -147,8 +147,7 @@ def split_image(image: str | None) -> tuple[str | None, str]:
     return repo, tag
 
 
-def node_env(node_id: str, port: int, url: str, directory_url: str, observer_url: str, secret: str,
-             image: str | None) -> str:
+def node_env(node_id: str, port: int, url: str, directory_url: str, observer_url: str, image: str | None) -> str:
     """The kit's `.env`, laid out like deploy/node.env.example: a Tailscale block and a hotspot block."""
     repo, version = split_image(image)
     d, o = urlsplit(directory_url), urlsplit(observer_url)
@@ -175,7 +174,6 @@ def node_env(node_id: str, port: int, url: str, directory_url: str, observer_url
         #OBSERVER_URL=https://HUB-HOTSPOT-IP:{o.port or 443}
 
         # ---- The network: filled in by the kit, the same on every laptop. Don't change. ----
-        SHARED_SECRET={secret}
         IMAGE_VERSION={version}
         """) + (f"MEDCHAIN_IMAGE={repo}\n" if repo else "") + textwrap.dedent("""\
         # Rounds over a real network take longer than on one machine: give each one time.
@@ -257,8 +255,7 @@ def fresh(out: Path, name: str, force: bool) -> Path:
     return kit
 
 
-def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: int, secret: str,
-               observer_url: str) -> str:
+def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: int, observer_url: str) -> str:
     curl = f"curl --cacert pki/ca.crt https://localhost:{port}"
     return textwrap.dedent("""\
         # MedChain node kit: {display} (`{node_id}`)
@@ -284,8 +281,9 @@ def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: i
         the directory at `{directory_url}`; its telemetry goes to the observer at
         `{observer_url}`. Training never waits for either of them.
 
-        This kit contains this hospital's private keys, its directory credential and the
-        network's shared secret. Treat it like a password.
+        This kit contains this hospital's private keys and its directory credential. Treat
+        it like a password. There is no network-wide secret in it: the other hospitals know
+        this one by its pinned TLS key.
 
         ## Check it
 
@@ -294,12 +292,11 @@ def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: i
         {curl}/status      # chain, position, head/tail group, neighbours
         ```
 
-        ## Start training (any one hospital; it floods to the others)
+        ## Start training
 
-        ```sh
-        {curl}/round/start -X POST -H 'Content-Type: application/json' \\
-          -H 'X-MedChain-Secret: {secret}' -d '{{}}'
-        ```
+        The organiser starts, pauses and stops runs from the dashboard on the hub (it holds
+        the hub's admin token; no hospital can stop the network's runs or take another
+        hospital out of the chain). This node shows its part of the run in `{up} logs -f`.
 
         ## Leave the chain, then stop
 
@@ -319,10 +316,10 @@ def kit_readme(node_id: str, display: str, url: str, directory_url: str, port: i
         again. Peers pin this node's TLS key, not its address, so nothing else changes.
         This node is reachable at `{url}` on Tailscale.
         """).format(display=display, node_id=node_id, url=url, directory_url=directory_url, port=port, up=UP,
-                    curl=curl, secret=secret, observer_url=observer_url)
+                    curl=curl, observer_url=observer_url)
 
 
-def build_kit(node_id: str, url: str, out: Path, *, directory_url: str, pki_dir: Path, secret: str, data: Path,
+def build_kit(node_id: str, url: str, out: Path, *, directory_url: str, pki_dir: Path, data: Path,
               template: Path, image: str | None, observer_url: str, make_zip: bool, force: bool) -> Path:
     kit = fresh(out, node_id, force)
     for d in ("deploy", "config", "data"):
@@ -332,22 +329,21 @@ def build_kit(node_id: str, url: str, out: Path, *, directory_url: str, pki_dir:
     cfg = engine_yaml(node_id, template)
     (kit / "config" / "node.yaml").write_text(
         f"# {node_id}'s name and engine settings, generated by scripts/provision.py. Where it runs, its keys\n"
-        "# and the network secret are in ../.env (node/settings.py lists every variable).\n"
+        "# are in ../.env (node/settings.py lists every variable).\n"
         + yaml.safe_dump(cfg, sort_keys=False))
-    env = node_env(node_id, port, url, directory_url, observer_url, secret, image)
+    env = node_env(node_id, port, url, directory_url, observer_url, image)
     (kit / ".env").write_text(env)
     check_kit(kit, read_env(env))  # the same validation the node runs at start
     shutil.copyfile(data, kit / "data" / f"{node_id}.csv")
     copy_keys(pki_dir, kit, node_id)
-    (kit / "README.md").write_text(kit_readme(node_id, str(cfg["display_name"]), url, directory_url, port, secret,
+    (kit / "README.md").write_text(kit_readme(node_id, str(cfg["display_name"]), url, directory_url, port,
                                               observer_url))
     if make_zip:
         shutil.make_archive(str(out / node_id), "zip", root_dir=out, base_dir=node_id)
     return kit
 
 
-def hub_env(kit: Path, directory_url: str, observer_url: str, secret: str, image: str | None,
-            bind_ip: str | None) -> str:
+def hub_env(kit: Path, directory_url: str, observer_url: str, image: str | None, bind_ip: str | None) -> str:
     """The directory kit's `hub.env` for deploy/hub.yml, laid out like deploy/hub.env.example."""
     repo, version = split_image(image)
     host = urlsplit(directory_url).hostname or ""
@@ -365,8 +361,6 @@ def hub_env(kit: Path, directory_url: str, observer_url: str, secret: str, image
 
         # This directory kit (its config/ and pki/): ./ and relative to the repo root, or absolute
         HUB_KIT={kit_path}
-        # The network's shared secret (the dashboard's Start / Pause relay sends it)
-        MEDCHAIN_SHARED_SECRET={secret}
         IMAGE_VERSION={version}
         """) + (f"MEDCHAIN_IMAGE={repo}\n" if repo else "") + textwrap.dedent(f"""\
         # Where the hospitals reach this hub: the dashboard's install commands (join codes) use it
@@ -392,7 +386,7 @@ def hub_env(kit: Path, directory_url: str, observer_url: str, secret: str, image
         """)
 
 
-def build_directory_kit(url: str, out: Path, *, pki_dir: Path, observer_url: str, secret: str, image: str | None,
+def build_directory_kit(url: str, out: Path, *, pki_dir: Path, observer_url: str, image: str | None,
                         bind_ip: str | None, make_zip: bool, force: bool) -> Path:
     kit = fresh(out, DIRECTORY, force)
     (kit / "config").mkdir()
@@ -404,7 +398,7 @@ def build_directory_kit(url: str, out: Path, *, pki_dir: Path, observer_url: str
     (kit / "config" / "directory.yaml").write_text("# MedChain directory config, generated by scripts/provision.py.\n"
                                                    + yaml.safe_dump(cfg, sort_keys=False))
     copy_keys(pki_dir, kit, DIRECTORY)
-    (kit / "hub.env").write_text(hub_env(kit, url, observer_url, secret, image, bind_ip))
+    (kit / "hub.env").write_text(hub_env(kit, url, observer_url, image, bind_ip))
     (kit / "README.md").write_text(textwrap.dedent(f"""\
         # MedChain hub kit (directory + observer)
 
@@ -443,7 +437,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--directory", required=True, help="the directory's address, host:port (https)")
     ap.add_argument("--hospital", action="append", default=[],
                     help="provision only this hospital, or `directory` (repeatable); default: all of them")
-    ap.add_argument("--secret", help="shared secret for X-MedChain-Secret (default: a new random one, printed)")
     ap.add_argument("--out", type=Path, default=ROOT / "kits", help="output directory (default: kits/)")
     ap.add_argument("--pki", type=Path, help="the network's CA and keys, reused across runs (default: <out>/.pki)")
     ap.add_argument("--data", action="append", default=[], metavar="ID=PATH",
@@ -486,15 +479,14 @@ def main(argv: list[str] | None = None) -> int:
         pki.issue(pki_dir, (DIRECTORY, host(directory_url)), [(h, host(u)) for h, u in peers.items()],
                   [(OBSERVER, host(observer_url))])
         ensure_observer_token(pki_dir, args.observer_token)
-        secret = args.secret or secrets.token_urlsafe(24)
         for h in hospitals:
-            kit = build_kit(h, peers[h], args.out, directory_url=directory_url, pki_dir=pki_dir, secret=secret,
+            kit = build_kit(h, peers[h], args.out, directory_url=directory_url, pki_dir=pki_dir,
                             data=data[h], template=args.template, image=args.image, observer_url=observer_url,
                             make_zip=args.zip, force=args.force)
             print(f"{h}: {kit}{' (+ ' + kit.name + '.zip)' if args.zip else ''}")
         if DIRECTORY in wanted:
             kit = build_directory_kit(directory_url, args.out, pki_dir=pki_dir, observer_url=observer_url,
-                                      secret=secret, image=args.image,
+                                      image=args.image,
                                       bind_ip=args.bind_ip, make_zip=args.zip, force=args.force)
             print(f"{DIRECTORY}: {kit}{' (+ directory.zip)' if args.zip else ''}")
         else:
@@ -503,9 +495,6 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, FileExistsError) as exc:
         print(f"provision: {exc}", file=sys.stderr)
         return 2
-    if not args.secret:
-        print(f"shared secret (generated): {secret}\n"
-              "Pass --secret with this value if you provision more hospitals for this network later.")
     return 0
 
 

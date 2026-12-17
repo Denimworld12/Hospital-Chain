@@ -10,6 +10,8 @@ Endpoints
     POST /update          receive a neighbour's update (the engine's packet bytes)
     GET  /snapshot        ADMM engines: my full theta_hat for a restarted/drifted/new neighbour
     GET  /metrics         this node's per-round metrics for the current/last run
+    GET  /model           this node's model now (at consensus, the chain's consensus model): its weights,
+                          the run and round they come from, and its score on its own held-out patients
     GET  /membership      my current (and scheduled) membership documents, as the directory signed them
     POST /membership      take a directory-signed membership document (from the directory or a peer)
     POST /membership/rejoin
@@ -26,11 +28,30 @@ Identity comes from the environment and the optional YAML named by $NODE_CONFIG
 <directory>/register with its own credential) and its chain comes from the directory's
 signed documents; training never waits for the directory, so a directory outage only
 blocks joins and leaves. Telemetry is pushed to the observer service (node/writer.py).
+
+Who may call what
+    peers         /update, /snapshot, GET /membership, /membership/rejoin: with TLS, only a chain member
+                  whose client certificate carries the key on record for it (require_caller); without TLS
+                  (development, static demos), the shared secret
+    /round/*      the dashboard, with the hub's admin token (X-MedChain-Admin; the node holds only its
+                  SHA-256, from the directory or its config), or a neighbour forwarding the flood, with its
+                  pinned certificate (without TLS: the shared secret). A hospital's own operator cannot
+                  start or stop the network's runs on the shared secret, and a caller with no certificate
+                  cannot at all.
+    /assess*, GET /model
+                  the dashboard's admin token (without TLS: also the shared secret)
+    /membership/leave
+                  only this node itself: a loopback call that presents this node's own certificate
+                  (`python -m node.leave`; without TLS, the shared secret), or the directory relaying
+                  the organiser's request with its pinned certificate. Another hospital cannot take
+                  this one out.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import ipaddress
 import logging
 import os
 import secrets
@@ -40,8 +61,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 import httpx
+import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from sklearn.metrics import roc_auc_score
 
 from . import discovery, pinning, proof, rejoin, security, wire
 from .assess.routes import Assessor, build_router as build_assess_router
@@ -51,7 +74,7 @@ from .engine import NeighborUpdate
 from .engines import build_engine, build_runner
 from .membership import Membership
 from .runner import Runner, new_run_id
-from .trainer import LocalTrainer
+from .trainer import FEATURE_NAMES, LocalTrainer
 from .writer import DbWriter, ObserverSink
 
 log = logging.getLogger("medchain.node")
@@ -111,6 +134,30 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                     cfg.node_id)
 
     directory_pin = cfg.directory.tls_pin if cfg.directory and cfg.tls else None
+    own_pin = pinning.cert_file_pin(cfg.tls.cert) if cfg.tls else None
+
+    # The hub's admin token (the dashboard's credential), as its SHA-256: from my config, and from the directory
+    # when I register (kept in my state dir, so a restart while the directory is down still knows it)
+    admin_file = Path(cfg.state_dir) / "admin_token.sha256"
+
+    def admin_hashes() -> list[str]:
+        known = [cfg.admin_token_sha256, state.get("admin_sha")]
+        return [h for h in known if h]
+
+    def remember_admin(digest: str | None) -> None:
+        if not digest or digest == state.get("admin_sha"):
+            return
+        state["admin_sha"] = digest
+        try:
+            admin_file.parent.mkdir(parents=True, exist_ok=True)
+            admin_file.write_text(digest + "\n")
+        except OSError as exc:
+            log.warning("could not keep the hub's admin token hash in %s: %s", admin_file, exc)
+
+    try:
+        state["admin_sha"] = admin_file.read_text().strip() or None
+    except OSError:
+        pass
 
     def expected_pins(host: str, port: int) -> list[pinning.Pin]:
         """Whose key may answer at host:port: the directory (pinned by my kit) or a member of my signed chain."""
@@ -200,7 +247,9 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         delay = 1.0
         while doc is None:
             try:
-                doc, joined = await discovery.register(r.client, cfg, r.public_key, trainer.n_patients, r.tls_pin)
+                doc, joined, admin_sha = await discovery.register(r.client, cfg, r.public_key, trainer.n_patients,
+                                                                  r.tls_pin)
+                remember_admin(admin_sha)
                 state["registration"] = {"state": "registered", "detail": None}
                 break
             except discovery.DirectoryError as exc:
@@ -276,19 +325,86 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
     def runner() -> Runner:
         return state["runner"]
 
-    def require_secret(request: Request) -> None:
+    def secret_ok(request: Request) -> bool:
         given = request.headers.get(wire.H_SECRET, "")
-        if not secrets.compare_digest(given.encode(), cfg.shared_secret.encode()):
+        return bool(cfg.shared_secret) and secrets.compare_digest(given.encode(), cfg.shared_secret.encode())
+
+    def admin_ok(request: Request) -> bool:
+        given = request.headers.get(wire.H_ADMIN, "")
+        if not given:
+            return False
+        digest = hashlib.sha256(given.encode()).hexdigest()
+        return any(secrets.compare_digest(digest, h) for h in admin_hashes())
+
+    def refuse(request: Request, code: int, reason: str, event: str = "call_refused"):
+        db.audit(node_id=cfg.node_id, event=event, sender=request.headers.get(wire.H_SENDER), receiver=cfg.node_id,
+                 detail={"path": request.url.path, "reason": reason,
+                         "client": request.client.host if request.client else None})
+        raise HTTPException(code, detail=reason)
+
+    def require_peer(request: Request) -> None:
+        """Peer endpoints. With TLS each one pins the caller's client certificate itself (require_caller) and the
+        shared secret grants nothing; without TLS the secret is the only check."""
+        if not cfg.tls and not secret_ok(request):
             raise HTTPException(401, detail="missing or invalid shared secret")
 
-    peer_only = [Depends(require_secret)]
-    app.include_router(build_assess_router(cfg.node_id, cfg.display_name, assessor, peer_only))
+    def require_admin(request: Request) -> None:
+        """/assess* and GET /model: the dashboard, with the hub's admin token."""
+        if admin_ok(request) or (not cfg.tls and secret_ok(request)):
+            return
+        raise HTTPException(401, detail="needs the hub's admin token (X-MedChain-Admin), which the dashboard holds")
+
+    def require_control(request: Request) -> None:
+        """/round/*: the dashboard (the hub's admin token), or a neighbour forwarding the flood with its pinned
+        certificate. The shared secret alone no longer starts or stops anything on a TLS network."""
+        if admin_ok(request):
+            return
+        if not cfg.tls:
+            if secret_ok(request):
+                return
+            refuse(request, 401, "needs the hub's admin token (X-MedChain-Admin) or the shared secret")
+        sender = request.headers.get(wire.H_SENDER, "")
+        peer = runner().peer(sender) if sender else None
+        if peer is None:
+            refuse(request, 401 if not sender else 403,
+                   "round control needs the hub's admin token (the dashboard) or a neighbour's pinned certificate"
+                   if not sender else f"{sender} is not a neighbour of {cfg.node_id}")
+        require_caller(request, sender, peer)
+
+    def is_loopback(request: Request) -> bool:
+        try:
+            return bool(request.client) and ipaddress.ip_address(request.client.host).is_loopback
+        except ValueError:
+            return False
+
+    def require_self_or_directory(request: Request) -> None:
+        """/membership/leave: only this node's own operator (a loopback call presenting this node's certificate, as
+        `python -m node.leave` makes; without TLS, the shared secret) or the directory, relaying the organiser's
+        request with its pinned key. Another hospital's key, the shared secret alone or no certificate: refused."""
+        if cfg.tls:
+            presented = pinning.peer_spki(request)
+            if presented and presented == own_pin and is_loopback(request):
+                return
+            if presented and directory_pin and not pinning.caller_problem(
+                    presented, pinning.Pin("directory", "the directory", directory_pin)):
+                return
+        elif is_loopback(request) and secret_ok(request):
+            return
+        refuse(request, 403, f"only {cfg.node_id} itself (python -m node.leave on its own machine) or the directory "
+                             f"can take {cfg.node_id} out of the chain", event="leave_refused")
+
+    peer_only = [Depends(require_peer)]
+    admin_only = [Depends(require_admin)]
+    control_only = [Depends(require_control)]
+    app.include_router(build_assess_router(cfg.node_id, cfg.display_name, assessor, admin_only))
+
+    def peer_headers() -> dict[str, str]:
+        return {wire.H_SENDER: cfg.node_id, **({wire.H_SECRET: cfg.shared_secret} if cfg.shared_secret else {})}
 
     async def flood(path: str, payload: dict, exclude: str | None) -> dict[str, str]:
         async def one(n):
             try:
-                resp = await runner().client.post(f"{n.url}{path}", json=payload,
-                                                  headers={wire.H_SECRET: cfg.shared_secret})
+                resp = await runner().client.post(f"{n.url}{path}", json=payload, headers=peer_headers())
                 return n.id, str(resp.json().get("status", resp.status_code))
             except (httpx.HTTPError, ValueError) as exc:
                 return n.id, f"unreachable ({type(exc).__name__})"
@@ -343,7 +459,32 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         return {"node_id": cfg.node_id, "engine": engine.label, "run_id": r.run_id, "run_state": r.state,
                 "total_rounds": r.total_rounds, "history": [asdict(m) for m in r.history]}
 
-    @app.post("/round/start", dependencies=peer_only)
+    def held_out(weights) -> dict:
+        """The model's score on this hospital's own held-out patients (never the patients themselves)."""
+        ev = engine.evaluate()
+        y = trainer.y_test
+        auc = None
+        if len(set(y.tolist())) > 1:
+            with np.errstate(all="ignore"):
+                auc = float(roc_auc_score(y, trainer.X_test @ weights[:-1] + weights[-1]))
+        return {"loss": ev.loss, "accuracy": ev.accuracy, "auc": auc, "n_test": ev.n_test}
+
+    @app.get("/model", dependencies=admin_only)
+    async def model():
+        """This node's model now: the weights it trained with its neighbours, the run and round they come from,
+        and their score on its own held-out split. At consensus every hospital's weights are the same model."""
+        r = runner()
+        weights = await asyncio.to_thread(engine.model_weights)
+        score = await asyncio.to_thread(held_out, weights)
+        last = r.history[-1] if r.history else None
+        return {"node_id": cfg.node_id, "display_name": cfg.display_name, "engine": engine.label,
+                "run_id": r.run_id, "run_state": r.state, "round": last.round if last else None,
+                "total_rounds": r.total_rounds, "max_residual": last.max_residual if last else None,
+                "converged_round": getattr(r, "converged_round", None),
+                "features": [*FEATURE_NAMES, "intercept"], "weights": [float(w) for w in weights],
+                "patients": trainer.n_patients, "held_out": score}
+
+    @app.post("/round/start", dependencies=control_only)
     async def round_start(req: StartRequest):
         r = runner()
         run_id = req.run_id or new_run_id()
@@ -376,15 +517,15 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         return {"status": done if changed else r.state, "node_id": cfg.node_id, "run_id": run_id,
                 "forwarded": forwarded}
 
-    @app.post("/round/pause", dependencies=peer_only)
+    @app.post("/round/pause", dependencies=control_only)
     async def round_pause(req: ControlRequest | None = None):
         return await control("pause", req or ControlRequest())
 
-    @app.post("/round/resume", dependencies=peer_only)
+    @app.post("/round/resume", dependencies=control_only)
     async def round_resume(req: ControlRequest | None = None):
         return await control("resume", req or ControlRequest())
 
-    @app.post("/round/stop", dependencies=peer_only)
+    @app.post("/round/stop", dependencies=control_only)
     async def round_stop(req: ControlRequest | None = None):
         return await control("stop", req or ControlRequest())
 
@@ -537,7 +678,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                  sender=req.node_id, receiver=cfg.node_id, detail={"epoch": req.epoch})
         return {"status": "accepted", "node_id": cfg.node_id, "epoch": r.known_epoch}
 
-    @app.post("/membership/leave", dependencies=peer_only)
+    @app.post("/membership/leave", dependencies=[Depends(require_self_or_directory)])
     async def membership_leave():
         """Planned departure: the directory schedules the chain without me; my neighbours bridge to each other."""
         if cfg.directory is None:

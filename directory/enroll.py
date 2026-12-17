@@ -1,7 +1,7 @@
 """The hub's side of join-code enrollment (the node's side and the protocol: node/enroll.py).
 
 The organiser creates a join code from the dashboard's admin page (the directory's admin
-API, directory/app.py): single use, expiring (30 minutes by default), stored only as its
+API, directory/app.py): single use, expiring (4 hours by default; five wrong tries revoke it), stored only as its
 SHA-256. A hospital POSTs /enroll with the code's id, a proof that it holds the code, its
 display name, a certificate signing request for its own TLS key, the public half of its
 update-signing key and the hash of a directory credential it made itself. Its private keys
@@ -9,8 +9,10 @@ never leave it.
 
 If the code is valid, the directory marks it used (atomically: one winner), issues the
 node a certificate from the network CA, generates its node id and an observer ingest token
-for it alone, and answers with everything a kit would hold except private keys. Every
-attempt, accepted or not, is written to the audit log.
+for it alone, and answers with everything a kit would hold except private keys and the
+network's shared secret: an enrolled hospital is identified to its peers by its pinned
+certificate, and the dashboard's credential (the hub's admin token) reaches it only as a
+SHA-256, when it registers. Every attempt, accepted or not, is written to the audit log.
 
 Names: the display name is free text, chosen by the person enrolling, and it is what the
 dashboard, the logs and the audit trail show. No two hospitals may share one (compared
@@ -22,7 +24,6 @@ pins, signatures and chain placement are keyed on the id and its keys, never the
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import secrets
 import time
@@ -42,7 +43,9 @@ from node.config import engine_settings
 
 from .store import Store
 
-DEFAULT_TTL_MINUTES = 30
+# long enough for the first install's download (about 2 GB, which can take over half an hour) to finish before
+# the hospital enrolls; the code is still single use, and five wrong tries revoke it (Store.code_failure)
+DEFAULT_TTL_MINUTES = 4 * 60
 MAX_TTL_MINUTES = 24 * 60
 NAME = re.compile(r"^[^\x00-\x1f\x7f]{2,60}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -59,7 +62,6 @@ class EnrollmentConfig:
     node_template: str  # a node config: its engine settings are the ones every hospital of this network shares
     observer_port: int = 8200
     code_ttl_minutes: int = DEFAULT_TTL_MINUTES
-    shared_secret_file: str | None = None  # the network secret; default $MEDCHAIN_SHARED_SECRET
 
     @classmethod
     def from_yaml(cls, raw: dict | None) -> "EnrollmentConfig | None":
@@ -69,15 +71,6 @@ class EnrollmentConfig:
         if missing:
             raise ValueError(f"directory enrollment block: missing {missing}")
         return cls(**{k: raw[k] for k in cls.__dataclass_fields__ if k in raw})
-
-    @property
-    def shared_secret(self) -> str:
-        secret = (Path(self.shared_secret_file).read_text().strip() if self.shared_secret_file
-                  else os.environ.get("MEDCHAIN_SHARED_SECRET", ""))
-        if not secret:
-            raise EnrollmentError(503, "the hub has no network secret to hand out (set MEDCHAIN_SHARED_SECRET for "
-                                       "the directory)")
-        return secret
 
 
 def name_key(name: str) -> str:
@@ -210,7 +203,6 @@ class Enroller:
         code_row, key, csr, addresses = self.check(req)
         name = " ".join(str(req["display_name"]).split())
         data_slice = self.pick_slice(code_row["data_slice"])
-        secret = self.cfg.shared_secret
         ca_cert = x509.load_pem_x509_certificate(Path(self.cfg.ca_cert).read_bytes())
         ca_key = serialization.load_pem_private_key(Path(self.cfg.ca_key).read_bytes(), password=None)
         node_id = self.new_node_id(name)
@@ -236,7 +228,6 @@ class Enroller:
                           "tls_certificate": Path(self.directory_cert).read_text()},
             "observer": {"port": self.cfg.observer_port, "tls_certificate": Path(self.cfg.observer_cert).read_text(),
                          "token": token},
-            "shared_secret": secret,
             "engine": engine,
             "data_slice": {"name": data_slice, "csv": (Path(self.cfg.slices_dir) / data_slice).read_text()},
             "nonce": req.get("nonce"),

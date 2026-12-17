@@ -88,7 +88,7 @@ async function call(method, path, body) {
 
 export default function JoinCodes() {
   const [listing, setListing] = useState(null);
-  const [ttl, setTtl] = useState(30);
+  const [ttl, setTtl] = useState(240);
   const [slice, setSlice] = useState("");
   const [created, setCreated] = useState(null);
   const [message, setMessage] = useState("");
@@ -143,7 +143,7 @@ export default function JoinCodes() {
   return (
     <section className="section">
       <div className="page">
-        <SectionHeading eyebrow="Admin" title="Join codes" tagline="one code, one hospital, thirty minutes" />
+        <SectionHeading eyebrow="Admin" title="Join codes" tagline="one code, one hospital, four hours" />
         <div className="assess-grid">
           <form className="card assess-form" onSubmit={create} data-testid="join-code-form">
             <label className="field">

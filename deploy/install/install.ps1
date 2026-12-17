@@ -145,7 +145,7 @@ function Install-MedChain($Outcome) {
         Ok "This laptop is already enrolled ($id); keeping its keys"
     } else {
         Say ""
-        Say "Enrolling this laptop. The organiser gives you a join code (it works once, for 30 minutes)."
+        Say "Enrolling this laptop. The organiser gives you a join code (it works once, and expires a few hours after they make it: 4 hours unless they chose otherwise)."
         # unattended (the name given in MEDCHAIN_DISPLAY_NAME): never fall back to asking, as install.sh
         $unattended = [bool]$env:MEDCHAIN_DISPLAY_NAME
         $name = if ($env:MEDCHAIN_DISPLAY_NAME) { [string]$env:MEDCHAIN_DISPLAY_NAME } else { "" }

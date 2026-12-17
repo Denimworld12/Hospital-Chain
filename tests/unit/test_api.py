@@ -103,3 +103,57 @@ def test_run_survives_an_unreachable_neighbour(client):
     assert m["run_state"] == "completed"
     assert [h["round"] for h in m["history"]] == [1, 2, 3]
     assert all(h["neighbours_heard"] == 0 for h in m["history"])
+
+
+def test_the_dashboards_admin_token_controls_runs_and_reads_the_model(tmp_path):
+    """The hub's admin token (the dashboard's credential) works where the node has its hash; the node never holds
+    the token itself."""
+    import hashlib
+
+    token = "the-hubs-admin-token"
+    cfg = tmp_path / "node.yaml"
+    cfg.write_text(f"""node_id: test-node
+port: 18998
+data_slice: {ROOT / 'data/slices/hospital-a.csv'}
+shared_secret: {SECRET}
+admin_token_sha256: {hashlib.sha256(token.encode()).hexdigest()}
+checkpoint_dir: {tmp_path / 'ckpt'}
+neighbours:
+  - id: peer
+    url: http://127.0.0.1:9
+training: {{rounds: 2}}
+timing: {{heartbeat_interval_s: 5, round_timeout_s: 0.3, round_pause_s: 0}}
+""")
+    with TestClient(create_app(load_config(cfg), database=NullDatabase())) as c:
+        assert c.get("/model").status_code == 401
+        assert c.get("/model", headers={wire.H_ADMIN: "wrong"}).status_code == 401
+        before = c.get("/model", headers={wire.H_ADMIN: token}).json()
+        assert before["run_id"] is None and before["round"] is None
+        assert before["weights"] == [0.0] * 16 and len(before["features"]) == 16 and before["features"][-1] == "intercept"
+        assert c.post("/round/start", json={}, headers={wire.H_ADMIN: "wrong"}).status_code == 401
+        r = c.post("/round/start", json={}, headers={wire.H_ADMIN: token}).json()
+        assert r["status"] == "started"
+        deadline = time.time() + 20
+        while time.time() < deadline and c.get("/metrics").json()["run_state"] != "completed":
+            time.sleep(0.2)
+        m = c.get("/model", headers=AUTH).json()  # without TLS the shared secret also reads it
+        assert m["run_id"] == r["run_id"] and m["round"] == 2 and m["run_state"] == "completed"
+        assert any(w != 0 for w in m["weights"]) and m["patients"] == 303
+        score = m["held_out"]
+        assert score["n_test"] == 76 and 0.5 < score["accuracy"] <= 1 and 0.5 < score["auc"] <= 1
+        assert token not in cfg.read_text()
+
+
+def test_leave_is_only_for_the_node_itself(client):
+    """/membership/leave: a loopback call with this node's credential (the test client is not on loopback)."""
+    assert client.post("/membership/leave", headers=AUTH).status_code == 403
+
+
+def test_without_tls_a_node_needs_the_shared_secret(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(f"node_id: b\nport: 1\ndata_slice: {ROOT / 'data/slices/hospital-a.csv'}\n")
+    with pytest.raises(ValueError, match="needs `shared_secret`"):
+        load_config(p)
+    p.write_text(p.read_text() + "shared_secret: s\nadmin_token_sha256: not-a-hash\n")
+    with pytest.raises(ValueError, match="admin_token_sha256"):
+        load_config(p)

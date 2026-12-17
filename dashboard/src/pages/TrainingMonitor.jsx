@@ -1,6 +1,7 @@
 import microscope from "@assets/microscope.svg";
 import { MetricChart } from "../components/Charts.jsx";
 import ConsensusPanel, { NetworkLoss } from "../components/Consensus.jsx";
+import ConsensusModel from "../components/ConsensusModel.jsx";
 import { Eyebrow, Illustration, SectionHeading, StatusDot } from "../components/ui.jsx";
 
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -20,6 +21,7 @@ export default function TrainingMonitor({ snapshot }) {
           title="Training monitor"
           tagline="each hospital learns on its own patients"
         />
+        <ConsensusModel runId={snapshot?.run?.run_id} />
         <ConsensusPanel snapshot={snapshot} />
         <NetworkLoss snapshot={snapshot} />
         <div className="card-grid">

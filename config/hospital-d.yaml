@@ -26,11 +26,10 @@ tls:
   ca: /pki/ca.crt
 signing_key: /pki/hospital-d/signing.key
 
-# Pre-shared secret every peer (and the dashboard relay) sends in the
-# X-MedChain-Secret header on /snapshot, /round/*, GET /membership and
-# /membership/leave. Same value on all nodes. (Who sent an /update is proven by
-# its signature, not by this.)
-shared_secret: medchain-demo-secret
+# No shared secret: with TLS a peer is known by its pinned certificate. The dashboard
+# starts and stops runs with the hub's admin token, which this node learns (as a
+# SHA-256 only) when it registers with the directory (node/main.py lists who may
+# call what).
 
 # Only this hospital's own slice is mounted into its container.
 data_slice: /data/hospital-d.csv

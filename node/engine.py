@@ -19,6 +19,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Sequence
 
+import numpy as np
+
 
 @dataclass(frozen=True)
 class LocalRoundResult:
@@ -92,3 +94,7 @@ class Engine(ABC):
     @abstractmethod
     def evaluate(self) -> Evaluation:
         """Metrics on this node's local held-out split."""
+
+    @abstractmethod
+    def model_weights(self) -> np.ndarray:
+        """A copy of this node's current model, [coefficients..., intercept] (GET /model)."""

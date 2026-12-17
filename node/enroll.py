@@ -4,7 +4,7 @@
                           (the code comes from --code or $MEDCHAIN_JOIN_CODE)
 
 The organiser creates a join code on the dashboard's admin page: single use, expires after
-30 minutes. This node then:
+4 hours by default (the hub's setting; five wrong tries revoke it). This node then:
 
 1. makes its own keys, here, and never sends a private one anywhere: a TLS key (sent only
    as a certificate signing request), an Ed25519 update-signing key (its public half) and
@@ -23,10 +23,10 @@ The display name is free text and is what the dashboard, the logs and the audit 
 show; the hub refuses one another hospital already has. The hub answers with: a
 certificate for this node's TLS key, signed by the network CA; the
 CA certificate; the directory's document key and TLS certificate (pinned from then on); the
-observer's TLS certificate and port and an ingest token for this hospital alone; the
-network secret (written to `pki/network/shared_secret`, never printed); the engine settings
+observer's TLS certificate and port and an ingest token for this hospital alone; the engine settings
 every hospital shares; the data slice the organiser assigned; and a generated node id. The
-node id, not the display name, is the hospital's identity on the wire.
+node id, not the display name, is the hospital's identity on the wire. It does not get the
+network's shared secret: its peers know it by its pinned certificate.
 
 Nothing secret is printed. Running it again on an enrolled kit does nothing (`--force`
 re-enrolls with a new join code and new keys).
@@ -68,7 +68,6 @@ DIRECTORY_PORT = 8100
 NODE_PORT = 8000
 IMAGE_VERSION = "v1.1.0"  # the published node image that has this module (.github/workflows/image.yml)
 NODE_COMPOSE = Path(__file__).resolve().parents[1] / "deploy" / "node.yml"
-SECRET_FILE = "/pki/network/shared_secret"  # inside the node's container (deploy/node.yml mounts ./pki at /pki)
 HOSTNAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 
 
@@ -255,15 +254,14 @@ def kit_env(answer: dict, hub_host: str, hub_port: int, advertise: str, port: in
     host = f"[{hub_host}]" if ":" in hub_host else hub_host
     lines = [
         f"# MedChain hospital node settings for {answer['display_name']} ({answer['node_id']}), written by",
-        "# `python -m node.enroll` (join-code enrollment). Read by deploy/node.yml. The keys are in pki/;",
-        "# the network's shared secret is in pki/network/shared_secret. Nothing here needs editing.",
+        "# `python -m node.enroll` (join-code enrollment). Read by deploy/node.yml. The keys are in pki/.",
+        "# Nothing here needs editing.",
         "",
         f"NODE_ID={answer['node_id']}",
         f"NODE_PORT={port}",
         f"ADVERTISE_ADDR={advertise}:{port}",
         f"DIRECTORY_URL=https://{host}:{hub_port}",
         f"OBSERVER_URL=https://{host}:{answer['observer']['port']}",
-        f"SHARED_SECRET_FILE={SECRET_FILE}",
         f"IMAGE_VERSION={image_version}",
         *([f"MEDCHAIN_IMAGE={image}"] if image else []),
         "# Rounds over a real network take longer than on one machine: give each one time.",
@@ -289,7 +287,6 @@ def write_kit(out: Path, answer: dict, keys: Keys, env: str) -> None:
     _write(pki / "directory" / "tls.crt", answer["directory"]["tls_certificate"])
     _write(pki / "observer" / "tls.crt", answer["observer"]["tls_certificate"])
     _write(pki / "observer" / "token", answer["observer"]["token"] + "\n", private=True)
-    _write(pki / "network" / "shared_secret", answer["shared_secret"] + "\n", private=True)
     _write(out / "data" / f"{node_id}.csv", answer["data_slice"]["csv"])
     engine = {"display_name": answer["display_name"], **answer["engine"]}
     _write(out / "config" / "node.yaml", f"# {answer['display_name']} ({node_id}): the engine settings every hospital "

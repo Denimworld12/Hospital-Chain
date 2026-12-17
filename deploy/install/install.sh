@@ -79,10 +79,19 @@ HUB=${MEDCHAIN_HUB:-}
 HUB=$(printf '%s' "$HUB" | tr -d '[:space:]')
 [ -n "$HUB" ] || problem "No hub address given." "Ask the organiser for their hub address (a 100.x.y.z Tailscale IP)."
 case "$HUB" in *:*) HUB_HOST=${HUB%:*}; HUB_PORT=${HUB##*:} ;; *) HUB_HOST=$HUB; HUB_PORT=$DIRECTORY_PORT ;; esac
-curl -sk --max-time 6 "https://$HUB_HOST:$HUB_PORT/health" 2>/dev/null | grep -q '"directory"' ||
+HEALTH=$(curl -sk --max-time 6 "https://$HUB_HOST:$HUB_PORT/health" 2>/dev/null </dev/null)
+printf '%s' "$HEALTH" | grep -q '"directory"' ||
   problem "The organiser's hub at $HUB_HOST:$HUB_PORT does not answer." \
           "Check the address with the organiser, that their hub is running, and that their computer shows as connected in your Tailscale menu. A work VPN can block Tailscale: disconnect it."
 ok "The hub at $HUB_HOST:$HUB_PORT answers"
+# how long a join code lasts on this hub, in words: its /health says (a hub from before v1.1.1 does not)
+CODE_TTL=$(printf '%s' "$HEALTH" | sed -n 's/.*"code_ttl_minutes": *\([0-9][0-9]*\).*/\1/p')
+if [ -z "$CODE_TTL" ]; then CODE_LASTS="a limited time"
+elif [ $((CODE_TTL % 60)) -eq 0 ] && [ "$CODE_TTL" -ge 60 ]; then
+  CODE_LASTS="$((CODE_TTL / 60)) hour"; [ "$CODE_TTL" -gt 60 ] && CODE_LASTS="${CODE_LASTS}s"
+else
+  CODE_LASTS="$CODE_TTL minute"; [ "$CODE_TTL" -gt 1 ] && CODE_LASTS="${CODE_LASTS}s"
+fi
 
 # ---- 4. Disk space -----------------------------------------------------------------------------
 [ -d "$DIR" ] || CREATED_DIR=1
@@ -101,7 +110,7 @@ if [ -n "$NODE_ID" ] && [ -f "$DIR/pki/$NODE_ID/tls.crt" ]; then
   RERUN=1
   ok "This computer is already enrolled ($NODE_ID); keeping its keys"
 else
-  printf '\nEnrolling this computer. The organiser gives you a join code (it works once, for 30 minutes).\n'
+  printf '\nEnrolling this computer. The organiser gives you a join code (it works once, for %s after they make it).\n' "$CODE_LASTS"
   NAME=${MEDCHAIN_DISPLAY_NAME:-}
   CODE=${MEDCHAIN_JOIN_CODE:-}
   if [ -n "$NAME" ] && { [ "${#NAME}" -lt 2 ] || [ "${#NAME}" -gt 60 ]; }; then

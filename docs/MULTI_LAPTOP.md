@@ -22,7 +22,8 @@ plugged in.
    step 1 of the kit way below (only that step). Open Docker Desktop and wait for
    **Engine running**.
 2. The organiser gives you a **join code** (it looks like `K7QM-2XRT-9VBD-H4NC-PW3Z`,
-   works **once** and expires after **30 minutes**) and the command to paste, with
+   works **once** and expires after **4 hours** unless the organiser chose otherwise;
+   the install script tells you how long) and the command to paste, with
    their hub's address already in it.
 3. **Windows:** open **PowerShell** (Start menu, type "PowerShell") and paste:
 
@@ -284,9 +285,10 @@ its keys; everyone else joins with a code), start the hub (step 2), open the das
 as `admin` (set `MEDCHAIN_ADMIN_PASSWORD`, at least 10 characters, in `hub.env`
 first: without it nobody can log in). On **JOIN CODES**, press **Create a join code**: it is shown once.
 Give it to one friend with the install command the page shows (it has your hub's
-address, `HUB_ADDRESS` in `hub.env`, in it). Each code works once and expires (30
-minutes by default); **Revoke** cancels one. Nobody types or receives the network
-secret by hand: it travels inside the enrollment. Watch **NODES** for each laptop's
+address, `HUB_ADDRESS` in `hub.env`, in it). Each code works once and expires (4
+hours by default, enough for the friend's first download; five wrong tries revoke
+it); **Revoke** cancels one. No hospital receives a network-wide secret: the others
+know it by its pinned key, and only your dashboard can start or stop runs. Watch **NODES** for each laptop's
 signed facts. The install scripts need the `v1.1.0` image and tag published (below);
 to try a test tag first, set `INSTALLER_VERSION` in `hub.env`.
 
@@ -342,7 +344,7 @@ Docker on your own laptop. Docker is all you need: no Python, no `make`.
    ```
 
    This writes `kits/hospital-a.zip` and so on, plus `kits/directory/`, your hub kit
-   with a filled `hub.env`. It also prints the network's shared secret; keep it.
+   with a filled `hub.env`.
    Send each hospital its own zip privately. A kit holds that hospital's keys.
 2. **Start the hub:** `make hub`. Without `make` (a stock Windows laptop has none),
    run what it runs, from the repository folder:

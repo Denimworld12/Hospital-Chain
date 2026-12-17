@@ -23,7 +23,7 @@ SECRET = "kit-test-secret"
 
 
 def run(tmp_path, *extra):
-    return provision.main(["--peers", PEERS, "--directory", DIRECTORY, "--secret", SECRET, "--out", str(tmp_path),
+    return provision.main(["--peers", PEERS, "--directory", DIRECTORY, "--out", str(tmp_path),
                            *extra])
 
 
@@ -81,7 +81,7 @@ def test_kit_has_every_file_with_the_real_addresses_and_only_its_own_keys(tmp_pa
     assert cfg.directory.credential_ref == "file:/pki/hospital-b/credential"
     assert cfg.directory.tls_pin_ref == "file:/pki/directory/tls.crt"
     assert cfg.tls.ca == "/pki/ca.crt" and cfg.signing_key == "/pki/hospital-b/signing.key"
-    assert cfg.shared_secret == SECRET and cfg.data_slice == "/data/hospital-b.csv"
+    assert cfg.shared_secret == "" and cfg.data_slice == "/data/hospital-b.csv", "no network secret: TLS pins peers"
     assert cfg.checkpoint_dir == "/data/checkpoints" and cfg.state_dir == "/data"
     assert cfg.image_version == provision.IMAGE_VERSION
     # telemetry is pushed to the observer on the hub (the directory's host by default), pinned, with its token
@@ -103,7 +103,8 @@ def test_kit_has_every_file_with_the_real_addresses_and_only_its_own_keys(tmp_pa
     readme = (kit / "README.md").read_text()
     assert "docker compose --project-directory . -f deploy/node.yml up -d" in readme
     assert "exec node python scripts/preflight.py" in readme and "exec node python -m node.leave" in readme
-    for text in ("https://100.101.1.99:8100", "https://100.101.1.99:8200", SECRET, "docs/MULTI_LAPTOP.md"):
+    assert "X-MedChain-Secret" not in readme and "SHARED_SECRET" not in (kit / ".env").read_text()
+    for text in ("https://100.101.1.99:8100", "https://100.101.1.99:8200", "docs/MULTI_LAPTOP.md"):
         assert text in readme
     with zipfile.ZipFile(tmp_path / "hospital-b.zip") as z:
         assert {"hospital-b/README.md", "hospital-b/.env", "hospital-b/deploy/node.yml",
@@ -115,7 +116,7 @@ def test_one_run_provisions_every_hospital_and_the_hub(tmp_path, monkeypatch):
                            "--image", "registry.example:5000/medchain-node:1"]) == 0
     ids = ("hospital-a", "hospital-b", "hospital-c")
     cfgs = {n: kit_config(tmp_path / n, monkeypatch) for n in ids}
-    assert len({c.shared_secret for c in cfgs.values()}) == 1 and cfgs["hospital-a"].shared_secret != "medchain-demo-secret"
+    assert not any(c.shared_secret for c in cfgs.values()), "with TLS a kit carries no network-wide secret"
     assert cfgs["hospital-c"].port == 9443
     env = provision.read_env((tmp_path / "hospital-a/.env").read_text())
     assert (env["MEDCHAIN_IMAGE"], env["IMAGE_VERSION"]) == ("registry.example:5000/medchain-node", "1")
@@ -137,7 +138,7 @@ def test_one_run_provisions_every_hospital_and_the_hub(tmp_path, monkeypatch):
     # its hub.env runs deploy/hub.yml: laid out like the example, listening on the hub's Tailscale IP
     hub = provision.read_env((d / "hub.env").read_text())
     assert set(hub) - {"MEDCHAIN_IMAGE"} == set(provision.read_env((ROOT / "deploy/hub.env.example").read_text()))
-    assert hub["HUB_KIT"] == str(d.resolve()) and hub["MEDCHAIN_SHARED_SECRET"] == cfgs["hospital-a"].shared_secret
+    assert hub["HUB_KIT"] == str(d.resolve()) and not any("SECRET" in k for k in hub)
     assert (hub["DIRECTORY_PORT"], hub["OBSERVER_PORT"], hub["HUB_BIND_IP"]) == ("8100", "8200", "100.101.1.99")
     assert hub["HUB_ADDRESS"] == "100.101.1.99", "the dashboard's install commands point hospitals here"
     assert "#HUB_BIND_IP=0.0.0.0" in (d / "hub.env").read_text()
@@ -204,7 +205,7 @@ def test_adding_a_hospital_later_reuses_the_network_and_admits_it(tmp_path, monk
     data = tmp_path / "e.csv"
     data.write_bytes((ROOT / "data/slices/hospital-e.csv").read_bytes())
     peers = PEERS + ",hospital-e=10.0.0.5:8105"
-    assert provision.main(["--peers", peers, "--directory", DIRECTORY, "--hospital", "hospital-e", "--secret", SECRET,
+    assert provision.main(["--peers", peers, "--directory", DIRECTORY, "--hospital", "hospital-e",
                            "--data", f"hospital-e={data}", "--out", str(tmp_path)]) == 0
     assert (tmp_path / ".pki" / "ca.crt").read_bytes() == ca, "same CA"
     assert (tmp_path / ".pki" / "hospital-a" / "signing.key").read_bytes() == a_key, "nobody else is re-keyed"
@@ -221,7 +222,7 @@ def test_adding_a_hospital_later_reuses_the_network_and_admits_it(tmp_path, monk
 def test_a_changed_address_gets_a_new_certificate(tmp_path):
     assert run(tmp_path, "--hospital", "hospital-a") == 0
     moved = PEERS.replace("100.101.1.10", "100.101.1.77")
-    assert provision.main(["--peers", moved, "--directory", DIRECTORY, "--secret", SECRET, "--hospital", "hospital-a",
+    assert provision.main(["--peers", moved, "--directory", DIRECTORY, "--hospital", "hospital-a",
                            "--out", str(tmp_path), "--force"]) == 0
     assert "100.101.1.77" in sans(tmp_path / "hospital-a" / "pki/hospital-a/tls.crt")
 

@@ -270,9 +270,9 @@ class QGADMMEngine(Engine):
                 self.state.lambdas[m] = self.state.lambdas[m] + self.alpha * self.rho * (left - right)
 
     def _hats(self, m: str) -> tuple[np.ndarray, np.ndarray]:
-        l, r = self.pos.edge_with(m)
+        left, right = self.pos.edge_with(m)
         get = lambda nid: self.state.theta_hat if nid == self.pos.node_id else self.state.mirrors[nid]  # noqa: E731
-        return get(l), get(r)
+        return get(left), get(right)
 
     def residuals(self) -> dict[str, float]:
         with self.lock:
@@ -281,6 +281,10 @@ class QGADMMEngine(Engine):
                 left, right = self._hats(m)
                 out[edge_key(self.pos.edge_with(m))] = float(np.linalg.norm(left - right))
             return out
+
+    def model_weights(self) -> np.ndarray:
+        with self.lock:
+            return self.state.theta.copy()
 
     def evaluate(self) -> Evaluation:
         with self.lock:

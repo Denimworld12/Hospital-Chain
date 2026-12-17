@@ -45,13 +45,13 @@ services:
       DIRECTORY_CONFIG: /config/directory.yaml
       # the audit log and the hospitals' keys on record (the observer checks per-hospital tokens against them)
       DATABASE_URL: postgresql://medchain:medchain@postgres:5432/medchain
-      # handed to hospitals that enroll with a join code, so nobody types it
-      MEDCHAIN_SHARED_SECRET: ${MEDCHAIN_SHARED_SECRET:?set MEDCHAIN_SHARED_SECRET (the kits' shared secret) in hub.env}
     volumes:
       - ${HUB_KIT:?set HUB_KIT (the directory kit folder) in hub.env}/config/directory.yaml:/config/directory.yaml:ro
       - ${HUB_KIT}/pki:/pki:ro
       - directory-data:/data
-      - hub-secrets:/hub  # the admin token the dashboard's admin page uses (made on first start)
+      # the hub's admin token (made on first start): the dashboard's credential for the directory's admin API
+      # and, as its SHA-256 handed to each hospital when it registers, for the nodes' /round/*, /assess*, /model
+      - hub-secrets:/hub
       # join codes hand out a data slice and the engine settings every hospital shares
       - ./data/slices:/slices:ro
       - ./config/hospital-a.yaml:/templates/node.yaml:ro
@@ -98,13 +98,12 @@ services:
     environment:
       DATABASE_URL: postgresql://medchain:medchain@postgres:5432/medchain
       HEARTBEAT_STALE_S: "15"
-      # the network's shared secret (from provision.py), for the Start / Pause / Assess relay
-      MEDCHAIN_SHARED_SECRET: ${MEDCHAIN_SHARED_SECRET:?set MEDCHAIN_SHARED_SECRET (the kits' shared secret) in hub.env}
       # the relay reaches the hospitals over HTTPS at their registered addresses: trust the network CA
       NODE_EXTRA_CA_CERTS: /pki/ca.crt
       # the one admin account (dashboard/server/auth.js), user admin: unset, nobody can log in
       DASHBOARD_ADMIN_PASSWORD: ${MEDCHAIN_ADMIN_PASSWORD:-}
-      # the admin page's join codes, with the admin token the directory writes to hub-secrets
+      # the hub's admin token the directory writes to hub-secrets: the dashboard's own credential, for the admin
+      # page's join codes and for Start / Pause / Stop, risk assessment and the consensus model on the nodes
       DIRECTORY_ADMIN_URL: https://directory:${DIRECTORY_PORT:-8100}
       DIRECTORY_ADMIN_TOKEN_FILE: /hub/admin_token
       # the install commands the Join codes page shows: where hospitals reach this hub
