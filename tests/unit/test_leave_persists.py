@@ -92,7 +92,8 @@ def test_the_directory_refuses_a_hospital_that_left_until_it_asks_to_rejoin(net,
     c = restart(net, "hospital-c")
     wait_until(lambda: c.status()["in_chain"], 20, "c rejoined")
     assert directory_chain(net) == ABC
-    assert left.read(c.cfg) is None, "the rejoin request is used up"
+    # the node clears the request when the directory's answer reaches it, which can be just after in_chain flips
+    wait_until(lambda: left.read(c.cfg) is None, 20, "the rejoin request is used up")
     assert registered.check()[0] == 0
     # and a plain restart from now on keeps it in, as before
     c = restart(net, "hospital-c")
