@@ -34,7 +34,8 @@ never takes the dual step at either end, whether or not the resync succeeds.
 Networked convergence: each node only computes the residuals of its own edges, so
 nodes gossip their recent per-edge residuals in a header. The first node that sees
 every edge below epsilon for 3 consecutive rounds proposes a stop round a chain's
-length ahead; the proposal travels with the packets and every node stops after the
+length plus 1 plus 3 rounds ahead (a fresh streak for neighbours to confirm it with
+their own evidence); the proposal travels with the packets and every node stops after the
 same round.
 
 A proposal is a claim by another hospital, so it never ends a run on its own: a
