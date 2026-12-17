@@ -133,6 +133,7 @@ def test_two_different_epoch_5_documents_pause_the_run_with_membership_equivocat
     # delivering the other document to a hospital directly is refused and alarms too
     resp = push(a, evil)
     assert resp.status_code == 409 and "membership_equivocation" in resp.json()["detail"]
+    wait_until(lambda: alarms(a), 5, "a's alarm is written")  # audit rows reach the db through a writer thread
     assert alarms(a)[0]["detail"]["kind"] == "two documents for one epoch"
     # and so is a later document whose history runs through the other epoch-5 document (the same fork: one alarm)
     six = fork(evil, key, "built on the fork", epoch=6, prev=evil.digest())
@@ -141,6 +142,7 @@ def test_two_different_epoch_5_documents_pause_the_run_with_membership_equivocat
     # a fork first seen through `prev` alone is caught too: d holds the evil epoch 5, this epoch 6 names honest
     six_honest = fork(honest, key, "built on the honest history", epoch=6, prev=honest.digest())
     assert push(d, six_honest).status_code == 409
+    wait_until(lambda: any(x["detail"]["theirs"] == honest.digest() for x in alarms(d)), 5, "d's alarm is written")
     alarm = next(x for x in alarms(d) if x["detail"]["theirs"] == honest.digest())
     assert alarm["detail"]["kind"] == "prev is not the document I hold for the epoch before"
     assert alarm["detail"]["epoch"] == 5 and alarm["detail"]["mine"] == evil.digest()
