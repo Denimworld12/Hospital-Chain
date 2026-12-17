@@ -607,7 +607,7 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **INVI
   recorded under your name), the training-order diagram, and the open invites with **CANCEL**. The banner lists
   what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
-- The five tabs are **NETWORK** (**MEMBERS**, **JOIN CODES**), **RUNS**,
+- The five tabs are **NETWORK** (**MEMBERS**, **INVITES**), **RUNS**,
   **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
   **SECURITY** (**AUDIT LOG**, **SIGNED CHECK-INS**) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
 - **RUNS** is where runs start and end. With no run going, its **Next run** card shows what a run
