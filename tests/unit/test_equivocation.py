@@ -102,9 +102,12 @@ def test_two_different_epoch_5_documents_pause_the_run_with_membership_equivocat
     for doc in (honest, evil):
         doc.verify(key.public_key())
     assert honest.digest() != evil.digest()
-    # a and b are shown one history, c and d the other (same chain order, so each applies at once)
+    # a and b are shown one history, c and d the other (same chain order, so each applies at once). The run is
+    # live, so a neighbour may already have learned a document from a peer's /update before the push reaches
+    # it: that is "stale" (it holds this very document), or a 409 alarm if it already holds the other one.
     for node, doc in ((a, honest), (b, honest), (c, evil), (d, evil)):
-        assert push(node, doc).json()["status"] == "applied"
+        resp = push(node, doc)
+        assert resp.status_code == 409 or resp.json()["status"] in ("applied", "stale")
 
     # b and c are neighbours, so whichever of them first sees the other's document raises the alarm: from the
     # signed X-MedChain-Log-Head on an /update, or when it fetches the neighbour's newer epoch-5 document
