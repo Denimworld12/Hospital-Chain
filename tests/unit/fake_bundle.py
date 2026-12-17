@@ -4,11 +4,18 @@ node and answers as the environment says (ENROLL_EXIT, REGISTER_EXIT and REGISTE
 """
 
 import hashlib
+import importlib.util
 import json
 import shutil
 import tarfile
 import zipfile
 from pathlib import Path
+
+from chain_harness import ROOT
+
+_spec = importlib.util.spec_from_file_location("build_bundle", ROOT / "packaging" / "bundle" / "build_bundle.py")
+build_bundle = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(build_bundle)
 
 SEP = "\x1f"
 VERSION = "v9.9.9"
@@ -60,7 +67,7 @@ def archive(dest: Path, target: str, bash: str | None = None, sums: bool = True,
     dest.mkdir(parents=True, exist_ok=True)
     zipped = target.startswith("windows")
     tree = write_tree(dest / ".tree", bash, windows=zipped)
-    path = dest / f"medchain-node-{VERSION}-{target}.{'zip' if zipped else 'tar.gz'}"
+    path = dest / build_bundle.archive_name(target, VERSION)
     if zipped:
         with zipfile.ZipFile(path, "w") as z:
             for f in sorted(tree.rglob("*")):
@@ -73,7 +80,7 @@ def archive(dest: Path, target: str, bash: str | None = None, sums: bool = True,
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if tamper:
             digest = "0" * 64
-        (dest / "SHA256SUMS").write_text(f"{'1' * 64}  medchain-node-{VERSION}-other.tar.gz\n{digest}  {path.name}\n")
+        (dest / "SHA256SUMS").write_text(f"{'1' * 64}  {build_bundle.archive_name('linux-arm64', VERSION)}\n{digest}  {path.name}\n")
     return path
 
 

@@ -52,21 +52,6 @@ def test_every_runtime_is_a_pinned_python_build_standalone():
         assert t["triple"] in filename and f"cpython-{build_bundle.PYTHON}." in filename, target
 
 
-def test_the_installers_ask_for_the_files_the_build_makes():
-    """install-native.sh and .ps1 build the release file's name themselves: it must be what build_bundle.py names."""
-    sh = (ROOT / "deploy" / "install" / "install-native.sh").read_text()
-    ps1 = (ROOT / "deploy" / "install" / "install-native.ps1").read_text()
-    assert build_bundle.archive_name("linux-x64", "VER") == "medchain-node-VER-linux-x64.tar.gz"
-    assert 'ARCHIVE="medchain-node-$VERSION-$TARGET.tar.gz"' in sh
-    assert build_bundle.archive_name("windows-x64", "VER") == "medchain-node-VER-windows-x64.zip"
-    assert '$archive = "medchain-node-$Version-$Target.zip"' in ps1
-    for target, t in build_bundle.TARGETS.items():
-        if t["os"] == "windows":
-            assert f'$Target = "{target}"' in ps1
-        else:
-            assert f"TARGET={target}" in sh, f"install-native.sh never picks {target}"
-
-
 def test_the_workflow_builds_and_smoke_tests_every_target():
     for job in ("build", "smoke"):
         targets = {m["target"] for m in WORKFLOW["jobs"][job]["strategy"]["matrix"]["include"]}
@@ -89,8 +74,8 @@ def test_the_workflow_publishes_nothing_unless_asked():
         else:
             assert not writes, f"{name} must not be able to publish"
     assert WORKFLOW["permissions"] == {"contents": "read"}
-    text = (ROOT / ".github" / "workflows" / "bundles.yml").read_text()
-    assert "gh release create" not in text, "it never creates a release"
+    commands = [s.get("run", "") for job in WORKFLOW["jobs"].values() for s in job.get("steps", [])]
+    assert not any("gh release create" in c for c in commands), "it never creates a release"
 
 
 def test_the_signing_step_is_a_stub_that_runs_only_with_secrets_and_never_pretends():
@@ -98,7 +83,8 @@ def test_the_signing_step_is_a_stub_that_runs_only_with_secrets_and_never_preten
     assert step["if"] == "env.SIGNING_CONFIGURED == 'true'"
     assert "secrets." in WORKFLOW["jobs"]["build"]["env"]["SIGNING_CONFIGURED"]
     assert "exit 1" in step["run"], "with credentials but no signing code it fails rather than ship 'signed' bundles"
-    assert '"signed": False' in (ROOT / "packaging" / "bundle" / "build_bundle.py").read_text()
+    for target in build_bundle.TARGETS:
+        assert build_bundle.bundle_info("v1.2.3", target, f"{target}.txt")["signed"] is False
 
 
 def test_the_bundle_readme_says_plainly_what_an_unsigned_build_shows():

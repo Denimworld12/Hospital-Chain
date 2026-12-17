@@ -309,7 +309,11 @@ public static class MedChainAcceptAnyCert {
                 Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue
             }
             $versionDir = Join-Path $programs $Version
-            if (Test-Path $versionDir) { Remove-Item -Recurse -Force $versionDir }
+            if (Test-Path $versionDir) {
+                $same = Join-Path $program "medchain-node.cmd"
+                if (Test-Path $same) { & $same stop --kit $Dir *> $null }
+                Remove-Item -Recurse -Force $versionDir
+            }
             New-Item -ItemType Directory -Force -Path $versionDir | Out-Null
             Move-Item (Join-Path $unpacked "medchain-node") $program
         } finally {

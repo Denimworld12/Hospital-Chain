@@ -1409,6 +1409,11 @@ summary. Compare the 2 GB node image. Intel Macs get torch 2.2.2, numpy 1.26.4 a
 onnxruntime 1.23.2, the last versions with Intel macOS wheels; the unit tests pass on those
 versions too.
 
+**Release step:** the hub's Join codes page leads with the Docker command until the hub is
+told its release carries these files. When a release does (the bundles workflow uploaded them),
+flip `NATIVE_BUNDLES=1` in the hub's `.env` (with `INSTALLER_VERSION` set to that release); the
+page then leads with the native commands and keeps Docker underneath.
+
 **The installers** are `deploy/install/install-native.sh` (macOS and Linux) and
 `deploy/install/install-native.ps1` (Windows). They take the same steps and give the same
 answers as the Docker installers (`install.sh`, `install.ps1`), which stay as the

@@ -176,7 +176,7 @@ def test_it_downloads_the_release_file_for_this_computer_and_checks_it(tmp_path)
     r, argvs = run_installer(tmp_path, bundle="release", **UNATTENDED)
     assert r.returncode == 0, r.stdout + r.stderr
     curls = read(tmp_path / "calls.log.curl")
-    assert f"https://releases.invalid/{fake_bundle.VERSION}/medchain-node-{fake_bundle.VERSION}-linux-x64.tar.gz" in curls
+    assert f"https://releases.invalid/{fake_bundle.VERSION}/{fake_bundle.build_bundle.archive_name('linux-x64', fake_bundle.VERSION)}" in curls
     assert f"https://releases.invalid/{fake_bundle.VERSION}/SHA256SUMS" in curls
     assert "The download matches the release's checksum" in r.stdout
     assert not list((tmp_path / "MedChain" / "program").glob(".download*")), "the download folder is gone"

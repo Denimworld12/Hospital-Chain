@@ -49,34 +49,61 @@ function CopyButton({ text, label = "Copy", testId }) {
   );
 }
 
-// The one command a hospital runs, for its own system: natively (only Tailscale needed), or with Docker instead.
-function InstallCommands({ install }) {
+// The one command a hospital runs, for its own system. The hub says whether its release carries the native downloads
+// (install.native): then they lead and Docker is the alternative; otherwise Docker leads.
+function CommandList({ commands, id, systems, lead }) {
+  return systems.map((s) => (
+    <div key={s.id} data-testid={`${id}-${s.id}`}>
+      <p>{lead(s)}</p>
+      <pre className="join-code__cmd">{commands[s.id]}</pre>
+      <CopyButton text={commands[s.id]} label={`Copy the ${s.label} command`} testId={`copy-${id}-${s.id}`} />
+    </div>
+  ));
+}
+
+export function InstallCommands({ install }) {
   if (!install) return null;
   const commands = installCommands(install);
+  const dockerSystems = SYSTEMS.filter((s) => s.id !== "linux");
+  const native = (
+    <CommandList commands={commands.native} id="install" systems={SYSTEMS} lead={(s) => `${s.label} (${s.where}):`} />
+  );
+  const docker = (
+    <CommandList
+      commands={commands.docker}
+      id="install-docker"
+      systems={dockerSystems}
+      lead={(s) => `${s.id === "macos" ? "macOS or Linux" : s.label}, with Docker running:`}
+    />
+  );
   return (
     <div className="card join-code">
       <p className="field__label">On the hospital's computer</p>
-      {SYSTEMS.map((s) => (
-        <div key={s.id} data-testid={`install-${s.id}`}>
-          <p>{s.label} ({s.where}):</p>
-          <pre className="join-code__cmd">{commands.native[s.id]}</pre>
-          <CopyButton text={commands.native[s.id]} label={`Copy the ${s.label} command`} testId={`copy-install-${s.id}`} />
-        </div>
-      ))}
-      <p>
-        It asks for the hospital&apos;s name and the join code; checks Tailscale, this hub and disk space; downloads
-        MedChain for that computer (no Docker or Python needed) and starts the hospital. This needs release{" "}
-        {install.version} to include the native downloads.
-      </p>
-      <details>
-        <summary>With Docker instead</summary>
-        {SYSTEMS.filter((s) => s.id !== "linux").map((s) => (
-          <div key={s.id}>
-            <p>{s.id === "macos" ? "macOS or Linux" : s.label}, with Docker running:</p>
-            <pre className="join-code__cmd" data-testid={`install-docker-${s.id}`}>{commands.docker[s.id]}</pre>
-          </div>
-        ))}
-      </details>
+      {install.native ? (
+        <>
+          {native}
+          <p>
+            It asks for the hospital&apos;s name and the join code; checks Tailscale, this hub and disk space;
+            downloads MedChain for that computer (no Docker or Python needed) and starts the hospital.
+          </p>
+          <details>
+            <summary>With Docker instead</summary>
+            {docker}
+          </details>
+        </>
+      ) : (
+        <>
+          {docker}
+          <p>
+            It asks for the hospital&apos;s name and the join code, checks Tailscale, this hub and Docker, and starts
+            the hospital.
+          </p>
+          <details data-testid="native-later">
+            <summary>Available once your hub&apos;s release includes native downloads</summary>
+            {native}
+          </details>
+        </>
+      )}
     </div>
   );
 }

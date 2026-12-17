@@ -30,6 +30,9 @@ const TICK_MS = Number(process.env.SNAPSHOT_INTERVAL_MS || 1000);
 const UPDATES_TICK_MS = Number(process.env.UPDATES_INTERVAL_MS || 250);
 // the published install scripts (deploy/install/) the Join codes page links to, at their release tag
 const INSTALLER_VERSION = process.env.INSTALLER_VERSION || "v1.1.0";
+// true once that release carries the native node bundles (.github/workflows/bundles.yml): the page then leads with
+// the native commands, otherwise with Docker
+const NATIVE_BUNDLES = ["1", "true"].includes(String(process.env.NATIVE_BUNDLES || "").toLowerCase());
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
 pool.on("error", (err) => console.warn("postgres pool error:", err.message));
@@ -161,7 +164,7 @@ async function adminRoute(req, res, url, user) {
     const out = await directoryAdmin("GET", "/join-codes");
     // what the install commands on the page fill in: where hospitals reach this hub's directory
     const hub = process.env.HUB_ADDRESS ? `${process.env.HUB_ADDRESS}:${process.env.HUB_DIRECTORY_PORT || 8100}` : null;
-    return send(res, out.status, { ...out.body, install: { hub, version: INSTALLER_VERSION } });
+    return send(res, out.status, { ...out.body, install: { hub, version: INSTALLER_VERSION, native: NATIVE_BUNDLES } });
   }
   if (url.pathname === "/api/admin/join-codes" && req.method === "POST") {
     const body = await readJson(req);

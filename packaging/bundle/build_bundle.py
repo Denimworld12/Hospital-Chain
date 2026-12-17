@@ -93,6 +93,13 @@ def archive_name(target: str, version: str) -> str:
     return f"{NAME}-{version}-{target}.{t['archive']}"
 
 
+def bundle_info(version: str, target: str, lockname: str) -> dict:
+    t = TARGETS[target]
+    return {"version": version, "target": target, "triple": t["triple"], "python": PYTHON,
+            "commit": commit(), "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "lock": lockname, "signed": False}
+
+
 def deb_name(target: str, version: str) -> str:
     return f"{NAME}_{version.removeprefix('v')}_{TARGETS[target]['deb']}.deb"
 
@@ -358,9 +365,7 @@ def build(target: str, version: str, out_dir: Path, cache: Path, deb: bool, inst
         copy_app(app)
         # the app's code on the bundle's sys.path, relative to site-packages so the folder can move anywhere
         (site / "medchain.pth").write_text(os.path.relpath(app, site).replace(os.sep, "/") + "\n")
-        info = {"version": version, "target": target, "triple": t["triple"], "python": PYTHON,
-                "commit": commit(), "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "lock": lockfile.name, "signed": False}
+        info = bundle_info(version, target, lockfile.name)
         (app / "BUNDLE.json").write_text(json.dumps(info, indent=2) + "\n")
         # the risk-assessment model, trained by the bundle's own libraries (node/Dockerfile trains it the same way)
         run(py, "-I", "-m", "node.assess.train_tabular", "--csv", ROOT / "data/cardio/cardio_train.csv",

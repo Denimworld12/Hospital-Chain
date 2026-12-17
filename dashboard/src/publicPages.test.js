@@ -176,6 +176,18 @@ test("the join guide shows each system its own native install command, and says 
   assert.doesNotMatch(t, /Install Docker/);
 });
 
+test("the Join codes page leads with Docker until the hub says its release carries native downloads", async () => {
+  const { InstallCommands } = await server.ssrLoadModule("/src/pages/JoinCodes.jsx");
+  const show = (native) => renderToStaticMarkup(createElement(InstallCommands, { install: { hub: "100.1.1.1:8100", version: "v1.2.0", native } }));
+  const off = show(false);
+  assert.match(off, /data-testid="install-docker-macos"/);
+  assert.match(off, /<details data-testid="native-later"><summary>Available once your hub&#x27;s release includes native downloads/);
+  assert.ok(off.indexOf("install-docker-macos") < off.indexOf("install-native.sh"), "Docker is the primary command");
+  const on = show(true);
+  assert.ok(on.indexOf("install-native.sh") < on.indexOf("install-docker-macos"), "native is the primary command");
+  assert.doesNotMatch(on, /native-later/);
+});
+
 test("both pages say what really leaves a hospital, and the limits of the privacy claim", () => {
   for (const [name, Page] of Object.entries(pages)) {
     const t = text(render(Page).html);
