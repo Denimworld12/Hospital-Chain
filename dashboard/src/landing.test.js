@@ -13,8 +13,8 @@ import { SIGN_IN } from "./routes.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({ root, configFile: `${root}/vite.config.js`, server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
-const { renderToStaticMarkup } = await vite.ssrLoadModule("react-dom/server");
-const { createElement } = await vite.ssrLoadModule("react");
+const { renderToStaticMarkup } = await import("react-dom/server");
+const { createElement } = await import("react");
 const { default: Landing } = await vite.ssrLoadModule("/src/pages/Landing.jsx");
 const html = renderToStaticMarkup(createElement(Landing));
 const text = html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/\s+/g, " ");

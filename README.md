@@ -379,7 +379,8 @@ what MedChain does in four steps, the measured numbers (each 2-bit Q-GADMM updat
 smaller than 32-bit at today's model size, `experiments/out/summary.json`), an honest-limits
 line (a research network on public UCI data, not a clinical product, not a blockchain) and
 four ways in: **VIEW THE DEMO** (`/demo`), **JOIN AS A HOSPITAL** (`/join`), **HOW IT WORKS**
-(`/how-it-works`) and **SIGN IN**. The landing page has no form: a hospital's join code goes
+(`/how-it-works`) and **SIGN IN**. Only **SIGN IN** works so far: the other three pages are
+not built yet, and their addresses currently return to the landing page. The landing page has no form: a hospital's join code goes
 only into the installer on its own computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens under `/app` (`/app/training`, `/app/nodes`, `/app/join-codes` and so on: each page
