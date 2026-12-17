@@ -438,6 +438,16 @@ def test_a_noisy_own_edge_and_a_lagging_view_still_reach_the_agreed_stop(tmp_pat
     assert a.stop_at == 10 and a.db.events("stop_accepted")  # the agreed round, not a split finish
 
 
+def test_the_earliest_pending_offer_is_kept(tmp_path):
+    """Offers arrive from both sides on different rounds: the earliest is the agreed one; a later one (from a
+    relay or a hostile neighbour) never pushes it back."""
+    b = scheduler(tmp_path, "hospital-b")
+    b.state, b.run_id, b.current_round = "running", "run-1", 3
+    for r in (30, 20, 25):
+        b._offer_stop(r)
+    assert b._stop_offer == 20
+
+
 def test_a_chain_change_drops_a_pending_stop_offer(tmp_path):
     from node.membership import Membership
 
