@@ -109,6 +109,18 @@ describe("runs.js: the Runs tab's words", () => {
     assert.equal(finishedRun(base([], running())), null, "a live run is not finished");
   });
 
+  test("after every hospital restarts, the snapshot's stalled run reads as the end the hospitals recorded", () => {
+    const stalled = base(chain.map((id) => node(id, "alive")), running({ state: "stalled" }));
+    const agreed = finishedRun(stalled, { result: "agreed", converged_round: 250 });
+    assert.equal(agreed.title, "Run run-13 agreed at round 250");
+    assert.equal(agreed.tone, "ok");
+    assert.equal(finishedRun(stalled, { result: "stopped", ended_round: 40 }).title, "Run run-13 was stopped at round 40");
+    assert.match(finishedRun(stalled, { result: "no-agreement", reason: { kind: "round-limit" } }).title, /ended without agreement/);
+    // only a run with no recorded end stopped making progress
+    assert.equal(finishedRun(stalled, { result: "unfinished" }).title, "Run run-13 stopped making progress");
+    assert.equal(finishedRun(stalled).title, "Run run-13 stopped making progress");
+  });
+
   test("history tags: how the run ended first, then a forced start and a removed member", () => {
     const tags = historyTags({ result: "no-agreement", total_rounds: 400, reason: { kind: "wait-limit" },
       forced: { past: [{ node_id: "b", display_name: "St Mary's" }] }, removed: [{ node_id: "c", display_name: "Northfield Clinic" }] });
@@ -228,6 +240,11 @@ describe("the Runs page", () => {
     const out = page(s);
     assert.match(text(section(out, "finished-run")), /Run run-13 ended without agreement It used all 400 rounds/);
     assert.ok(out.indexOf('data-testid="finished-run"') < out.indexOf('data-testid="next-run"'));
+  });
+
+  test("a stalled run shows no verdict until the history has said how it ended", () => {
+    const s = base(chain.map((id) => node(id, "alive")), running({ state: "stalled" }));
+    assert.equal(section(page(s), "finished-run"), null);
   });
 
   test("the history loads from /api/runs: a placeholder until it answers", () => {

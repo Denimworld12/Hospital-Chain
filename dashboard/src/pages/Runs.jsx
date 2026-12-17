@@ -325,7 +325,8 @@ export default function Runs({ snapshot, connection, onStart }) {
         )}
         {snapshot && !active && (
           <>
-            <FinishedRun snapshot={snapshot} entry={entry} />
+            {/* a "stalled" run waits for the history: the hospitals may have recorded how it really ended */}
+            {!(run?.state === "stalled" && history.runs == null) && <FinishedRun snapshot={snapshot} entry={entry} />}
             <NextRun snapshot={snapshot} connection={connection} onStart={onStart} />
           </>
         )}

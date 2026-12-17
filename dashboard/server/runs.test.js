@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { listRuns, RUN_EVENTS, runHistory } from "./runs.js";
+import { listRuns, RUN_EVENTS, runHistory, runsLimit } from "./runs.js";
 
 const run = (id, started, extra = {}) => ({ run_id: id, total_rounds: 400, engine: "Q-GADMM b=2",
   initiated_by: "dashboard", started_at: new Date(started), ...extra });
@@ -128,4 +128,50 @@ test("with no runs, listRuns asks nothing more", async () => {
   const out = await listRuns({ query: async () => { n += 1; return { rows: [] }; } });
   assert.deepEqual(out, { runs: [] });
   assert.equal(n, 1);
+});
+
+test("the wait limit outranks a stop: a run that ended for everyone at the limit reads as that", () => {
+  const events = [
+    ev("r1", "a", "run_stopped", {}, 186),
+    ev("r1", "c", "run_ended_without_consensus", { ended: "wait limit", waiting_for: ["b"], wait_limit_s: 7200 }, 186),
+  ];
+  const [out] = runHistory([run("r1", "2026-12-17T08:00:00Z")], events, names);
+  assert.equal(out.result, "no-agreement");
+  assert.equal(out.reason.kind, "wait-limit");
+});
+
+test("malformed audit rows from a hospital lose their bad fields, never the history", () => {
+  const events = [
+    ev("r1", "a", "run_start_forced", { forced_by: { x: 1 }, stale: [null, 7, "b", { display_name: "no id" },
+      { node_id: "b", display_name: { x: 1 } }] }),
+    ev("r1", "a", "run_waiting", { for: [{ id: "b" }, null, "c"] }, 3),
+    ev("r1", "a", "run_wait_ended", { outcome: "removed", removed: "b" }, 4),
+    ev("r1", "a", "run_failed", { error: { code: 5 } }, 4, "not a date"),
+    { run_id: "r1", node_id: "a", event: "run_stopped", detail: null, round: 4, ts: null },
+    ev("r1", "a", "run_waiting", ["not", "an", "object"], 5),
+    null,
+  ];
+  const [out] = runHistory([run("r1", "2026-12-17T08:00:00Z")], events, names);
+  assert.deepEqual(out.forced.past, [{ node_id: "b", display_name: "St Mary's" }]);
+  assert.equal(out.forced.by, null);
+  assert.deepEqual(out.waited_for, [{ node_id: "c", display_name: "Northfield Clinic" }]);
+  assert.deepEqual(out.removed, []);
+  assert.equal(out.result, "stopped");
+  assert.equal(out.ended_at, null, "no valid end time: none, not a crash");
+  const failed = runHistory([run("r2", "2026-12-17T08:00:00Z")], [ev("r2", "a", "run_failed", { error: { code: 5 } }, 4)]);
+  assert.deepEqual(failed[0].reason, { kind: "failed", error: '{"code":5}' }, "an error is always words");
+});
+
+test("a run whose events cannot be read at all is listed with no end, and the others still read", () => {
+  const broken = { run_id: "r1", node_id: "a", event: "run_completed", round: 3, ts: new Date(),
+    get detail() { throw new Error("bad row"); } };
+  const out = runHistory([run("r1", "2026-12-17T08:00:00Z"), run("r2", "2026-12-17T09:00:00Z")],
+    [broken, ev("r2", "a", "run_stopped", {}, 9)], names);
+  assert.deepEqual(out.map((r) => [r.run_id, r.result]), [["r2", "stopped"], ["r1", "unfinished"]]);
+  assert.equal(out[1].started_at, "2026-12-17T08:00:00.000Z");
+});
+
+test("a RUNS_LIMIT that is not a positive whole number falls back to 50", () => {
+  assert.equal(runsLimit("20"), 20);
+  for (const bad of [undefined, "", "abc", "0", "-3", "2.5"]) assert.equal(runsLimit(bad), 50, String(bad));
 });

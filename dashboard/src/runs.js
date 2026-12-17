@@ -141,9 +141,15 @@ export function historyTags(entry, liveState = null) {
   return tags;
 }
 
+// The snapshot's word for a run that is over, as a history result (server/runs.js).
+const RESULT_OF_STATE = { ended_without_consensus: "no-agreement", stopped: "stopped", failed: "failed",
+  completed: "completed", stalled: "stalled" };
+
 // How the newest run ended, for the finished-run card: { tone, title, body, next } (Banner tone, plain words; next
 // is what to try, or null), or null while it is still going or there is no run. `entry` is that run's history
-// entry (GET /api/runs), when it has loaded: it carries the reasons the hospitals recorded.
+// entry (GET /api/runs), when it has loaded: it carries the reasons the hospitals recorded, and an end they
+// recorded wins over the snapshot's state. (Once every hospital has restarted after a run, none reports being in it
+// and the snapshot calls it "stalled", though the hospitals recorded how it really ended.)
 export function finishedRun(snapshot, entry = null) {
   const run = snapshot?.run;
   if (!run || ACTIVE.has(run.state)) return null;
@@ -162,7 +168,10 @@ export function finishedRun(snapshot, entry = null) {
   const removed = entry?.removed?.length ? ` It went on without ${names(entry.removed)} after you removed `
     + `${itThem(entry.removed.length)}.` : "";
 
-  if (run.state === "ended_without_consensus" || entry?.result === "no-agreement") {
+  const recorded = entry?.result && entry.result !== "unfinished" ? entry.result : null;
+  const outcome = recorded || RESULT_OF_STATE[run.state] || null;
+
+  if (outcome === "no-agreement") {
     if (reason?.kind === "wait-limit") {
       const who = reason.waiting_for?.length ? names(reason.waiting_for) : "a hospital that stopped answering";
       const limit = reason.wait_limit_s != null ? ` within ${agoText(reason.wait_limit_s)}` : " in time";
@@ -178,26 +187,26 @@ export function finishedRun(snapshot, entry = null) {
       next: forced ? "Start again when every hospital is online." : "Start again when every hospital is online; a run "
         + "with all of them agrees more often." };
   }
-  if (run.state === "stopped" || entry?.result === "stopped") {
+  if (outcome === "stopped") {
     const waiting = reason?.while_waiting_for?.length ? ` while it waited for ${names(reason.while_waiting_for)}` : "";
     return { tone: "info", title: `Run ${id} was stopped${round != null ? ` at round ${round}` : ""}`,
       body: `It was stopped${waiting} before the hospitals agreed, so there is no agreed model. ${keeps}${forced}${removed}`,
       next: "Start a new run when you are ready." };
   }
-  if (run.state === "failed" || entry?.result === "failed") {
+  if (outcome === "failed") {
     return { tone: "attention", title: `Run ${id} failed`,
       body: `A hospital reported an error${reason?.error ? ` (${reason.error})` : ""}, so the run ended. ${keeps} `
         + "The activity log on the Security tab says where it stopped.",
       next: "Start a new run once the hospital is working again." };
   }
-  if (run.state === "stalled") {
+  if (outcome === "stalled") {
     return { tone: "attention", title: `Run ${id} stopped making progress`,
       body: `No online hospital is working on it any more, so it ended without an agreed model. ${keeps}`,
       next: "Start a new run when the hospitals are online." };
   }
-  if (run.state === "completed") {
+  if (outcome === "agreed" || outcome === "completed") {
     const at = entry?.converged_round ?? snapshot?.consensus?.converged_round;
-    if (entry?.result === "agreed" || at != null) {
+    if (outcome === "agreed" || at != null) {
       return { tone: "ok", title: `Run ${id} agreed${at != null ? ` at round ${at}` : ""}`,
         body: `The hospitals agreed on one shared model.${forced}${removed}${notTaken}`, next: null };
     }
