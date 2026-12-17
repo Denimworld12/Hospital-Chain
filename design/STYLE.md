@@ -61,7 +61,7 @@ heading-lg 56/1.14/1.74px, display 88/0.82/0px.
 
 ## Components
 
-- **Primary button** (`START TRAINING ROUND`): indigo fill, white text, 32px
+- **Primary button** (`START A RUN`): indigo fill, white text, 32px
   radius, 24px/48px padding, uppercase 13px at ~0.1em, no border, no shadow.
 - **Secondary button** (`PAUSE`): transparent, 2px burnt-orange border and
   text, 32px radius, 24px/48px padding, uppercase, optional arrow.

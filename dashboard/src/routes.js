@@ -17,18 +17,33 @@ export const GUIDE_PAGES = [
 ];
 export const APP = "/app";
 
-export const APP_ROUTES = [
-  { path: "/app", label: "Topology" },
-  { path: "/app/training", label: "Training monitor" },
-  { path: "/app/communication", label: "Communication" },
-  { path: "/app/nodes", label: "Nodes" },
-  { path: "/app/audit", label: "Audit log" },
-  { path: "/app/assessment", label: "Risk assessment" },
-  { path: "/app/join-codes", label: "Join codes" },
+// The dashboard's pages in groups: the top bar shows the groups, and a group of more than one page shows
+// its pages under it. /app is the Overview (what is happening and what to do next).
+export const APP_GROUPS = [
+  { label: "Overview", routes: [{ path: "/app", label: "Overview" }] },
+  { label: "Network", routes: [{ path: "/app/topology", label: "Topology" }, { path: "/app/nodes", label: "Nodes" }] },
+  {
+    label: "Training",
+    routes: [{ path: "/app/training", label: "Training monitor" }, { path: "/app/communication", label: "Communication" }],
+  },
+  { label: "Hospitals", routes: [{ path: "/app/join-codes", label: "Join codes" }] },
+  { label: "Audit", routes: [{ path: "/app/audit", label: "Audit log" }] },
+  { label: "Tools", routes: [{ path: "/app/assessment", label: "Risk assessment (demo)" }] },
 ];
 
+export const APP_ROUTES = APP_GROUPS.flatMap((g) => g.routes);
+
+// The group a dashboard page belongs to (the Overview's for anything else).
+export function groupOf(path) {
+  return APP_GROUPS.find((g) => g.routes.some((r) => r.path === path)) || APP_GROUPS[0];
+}
+
 // The old hash routes (#/training, ...), so a bookmark from before /app keeps working.
-const LEGACY_HASH = Object.fromEntries(APP_ROUTES.map((r) => [`#${r.path.slice(APP.length) || "/"}`, r.path]));
+// (#/ was the topology page before the Overview took /app.)
+const LEGACY_HASH = {
+  ...Object.fromEntries(APP_ROUTES.map((r) => [`#${r.path.slice(APP.length) || "/"}`, r.path])),
+  "#/": "/app/topology",
+};
 
 const trim = (path) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 

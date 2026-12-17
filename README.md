@@ -118,7 +118,7 @@ command fetches everything it needs. The same steps are on the dashboard's publi
 4. Start it: `docker compose up -d --build --wait` (or `make up`). This starts three
    hospitals, the directory, the observer, Postgres and the dashboard.
 5. Open <http://localhost:8080>, press **SIGN IN**, log in as `admin` with that password
-   and press **START TRAINING ROUND**. `docker compose down` stops it.
+   and press **START A RUN**, then **START TRAINING** in the dialog. `docker compose down` stops it.
 
 **Next:** [Running it](#running-it) explains each step. [Windows step by step](#windows-step-by-step-docker-and-tailscale-only)
 sets up a hub that hospitals on other laptops join. [Running on separate machines](#running-on-separate-machines)
@@ -389,7 +389,8 @@ slice of the public UCI data once, at enrolment. The
 landing page has no form: a hospital's join code goes only into the installer on its own
 computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
-opens under `/app` (`/app/training`, `/app/nodes`, `/app/join-codes` and so on: each page
+opens on its **OVERVIEW** at `/app` (the other pages are `/app/topology`, `/app/training`,
+`/app/nodes`, `/app/join-codes` and so on: each page
 has its own address, so a reload or a bookmark comes back to it, and a bookmark from before
 `/app` is sent on to its page). The public pages (landing, sign-in and the two guides below) are only the UI's static
 files: they show no live data. Everything with data needs the admin's session: every
@@ -425,11 +426,30 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **JOIN
 [Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **NODES**
 shows each hospital's signed proof of origin.
 
-- Press **START TRAINING ROUND** in the top bar. While a run is going, **STOP** ends it on every
-  hospital (the way out of a run a dead neighbour keeps from finishing). The button changes to show
-  `TRAINING: ROUND n OF 400`, and a **PAUSE** button becomes active.
-- Use the top navigation (**TOPOLOGY**, **TRAINING MONITOR**,
-  **COMMUNICATION**, **AUDIT LOG**) to watch the run live. With
+- The **OVERVIEW** says what the network is doing and the one thing to do next: invite the
+  first hospital (a link to **JOIN CODES**), invite one more, wait for a hospital that is down,
+  start a run, or watch the run that is going. Under it are the four numbers that matter
+  (hospitals online, network training loss, bytes this round, proofs verified), the chain with
+  each hospital's status, the network loss chart, and what needs attention (a hospital that is
+  down, a refused signed status, a failed run, a hospital that never took part in a run,
+  updates that did not arrive).
+- The top navigation is in groups: **OVERVIEW**, **NETWORK** (**TOPOLOGY**, **NODES**),
+  **TRAINING** (**TRAINING MONITOR**, **COMMUNICATION**), **HOSPITALS** (**JOIN CODES**),
+  **AUDIT** (**AUDIT LOG**) and **TOOLS** (**RISK ASSESSMENT (DEMO)**). A group of more than one
+  page lists its pages in a second row.
+- **START A RUN** (in the bar under the navigation on every page, and on the Overview) opens
+  a dialog that shows the engine every hospital is configured with (`engine:` and `bits:` in
+  `config/*.yaml`; a running network cannot switch engines, so changing it means changing every
+  node's config and restarting them) and the hospitals that will train, before anything starts.
+  The button is disabled while it could only fail, and says why next to it: with fewer than two
+  online hospitals in the chain ("Needs 2 online hospitals (1 now)."), while a hospital in the
+  chain is down (a run would stall at its neighbours: wait for it, or remove it on **NODES**),
+  while the hospitals report different engines, while a run is going, or while the dashboard
+  has no live connection. The engine shown is the one the online hospitals report now, not the
+  last run's, and with no run going the bar under the navigation shows it as "next run". While a run is going the button shows
+  `TRAINING: ROUND n OF 400`, **PAUSE** becomes active, and **STOP** ends the run on every
+  hospital (the way out of a run a dead neighbour keeps from finishing).
+- Use **NETWORK** and **TRAINING** to watch the run live. With
   `engine: qgadmm`, watch the consensus panel ("disagreement between
   neighbours") collapse and the **CONSENSUS REACHED** pill fire, the network
   training loss fall, the communication counters fill with measured packet
@@ -441,6 +461,15 @@ shows each hospital's signed proof of origin.
   held-out patients; the card shows their patient-weighted mean) and its
   largest weights.
 - **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
+
+The Overview on a fresh hub, and during a run, and the Start dialog. (These three were
+captured from the dashboard UI fed a sample snapshot, not from a live stack.)
+
+![Overview on a fresh hub: next step "Invite your first hospital", START A RUN disabled with "Needs 2 online hospitals (0 now)."](docs/screenshots/overview-empty.png)
+
+![Overview during a run: TRAINING: ROUND 42 OF 200, four hospitals online, network loss, bytes this round, proofs verified, the chain and the network loss chart](docs/screenshots/overview.png)
+
+![Start a training run dialog: the configured engine (Q-GADMM b=2), the four online hospitals, CANCEL and START TRAINING](docs/screenshots/start-dialog.png)
 
 The per-hospital cards show each hospital's loss on its own held-out patients.
 Some hospitals improve; a hospital whose patients differ most from the rest can
@@ -1120,7 +1149,7 @@ That is about 2 to 4 clicks, 2 pastes and one typed name.
 
 - **Check the friend arrived.** **NODES** lists the friend's hospital as **SIGNATURE
   VERIFIED**, with their computer's name, Windows version and Tailscale name.
-- **Train.** Press **START TRAINING ROUND**. With two hospitals it converged at round 43 to
+- **Train.** Press **START A RUN**, then **START TRAINING**. With two hospitals it converged at round 43 to
   45, about 15 seconds later.
 - **Stop.** **STOP** ends a run on every hospital, even when one went dark mid-run.
 - **Remove.** **REMOVE** on NODES takes a dead laptop out of the chain.

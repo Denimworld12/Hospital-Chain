@@ -2,6 +2,7 @@ import microscope from "@assets/microscope.svg";
 import { MetricChart } from "../components/Charts.jsx";
 import ConsensusPanel, { NetworkLoss } from "../components/Consensus.jsx";
 import ConsensusModel from "../components/ConsensusModel.jsx";
+import { Link } from "../router.js";
 import { Eyebrow, Illustration, SectionHeading, StatusDot } from "../components/ui.jsx";
 
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -57,7 +58,11 @@ export default function TrainingMonitor({ snapshot }) {
             );
           })}
         </div>
-        {nodes.length === 0 && <p className="empty">Waiting for hospital nodes to register...</p>}
+        {nodes.length === 0 && (
+          <p className="empty">
+            Waiting for hospital nodes to register... <Link to="/app/join-codes">Invite a hospital</Link> with a join code.
+          </p>
+        )}
       </div>
       <Illustration src={microscope} rotate={-7} className="training__accent" />
     </section>

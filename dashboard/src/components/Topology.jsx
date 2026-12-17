@@ -7,6 +7,7 @@ import ecg from "@assets/ecg-wave.svg";
 import { useEffect, useRef, useState } from "react";
 import { Illustration, SectionHeading, StatusDot } from "./ui.jsx";
 import { subscribeUpdates } from "../useSnapshot.js";
+import { Link } from "../router.js";
 import { H, W, chainLinks, chainMembers, layout } from "../topologyLayout.js";
 
 const ART = { lg: hospitalLg, md: hospitalMd, sm: hospitalSm };
@@ -98,7 +99,9 @@ export default function Topology({ snapshot }) {
           tagline="each hospital talks only to its neighbours"
         />
         {placed.length === 0 ? (
-          <p className="empty">Waiting for hospital nodes to register...</p>
+          <p className="empty">
+            Waiting for hospital nodes to register... <Link to="/app/join-codes">Invite a hospital</Link> with a join code.
+          </p>
         ) : (
           <svg className={`topo${placed.some((p) => p.dense) ? " topo--dense" : ""}`} viewBox={`0 0 ${W} ${H}`} role="img"
             aria-label={`Hospital network topology: a chain of ${placed.length}`} data-chain={topology.chain.join(",")}>

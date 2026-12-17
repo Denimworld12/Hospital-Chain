@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { APP_ROUTES, GUIDE_PAGES, resolve, safeNext, signInFor } from "./routes.js";
+import { APP_GROUPS, APP_ROUTES, GUIDE_PAGES, groupOf, resolve, safeNext, signInFor } from "./routes.js";
 
 test("the landing page and the sign-in page are public pages", () => {
   assert.deepEqual(resolve("/"), { kind: "landing", path: "/" });
@@ -23,11 +23,26 @@ test("the How it works and Join as a hospital guides are public pages", () => {
 
 test("every dashboard page lives under /app", () => {
   assert.deepEqual(APP_ROUTES.map((r) => r.path), [
-    "/app", "/app/training", "/app/communication", "/app/nodes", "/app/audit", "/app/assessment", "/app/join-codes",
+    "/app", "/app/topology", "/app/nodes", "/app/training", "/app/communication", "/app/join-codes", "/app/audit",
+    "/app/assessment",
   ]);
   for (const { path } of APP_ROUTES) assert.deepEqual(resolve(path), { kind: "app", path });
   assert.deepEqual(resolve("/app/"), { kind: "app", path: "/app" });
   assert.deepEqual(resolve("/app/nodes/"), { kind: "app", path: "/app/nodes" });
+});
+
+test("the dashboard opens on the Overview, with its pages in groups", () => {
+  assert.deepEqual(APP_GROUPS.map((g) => g.label), ["Overview", "Network", "Training", "Hospitals", "Audit", "Tools"]);
+  assert.deepEqual(APP_GROUPS[0].routes, [{ path: "/app", label: "Overview" }]);
+  assert.equal(groupOf("/app").label, "Overview");
+  assert.equal(groupOf("/app/topology").label, "Network");
+  assert.equal(groupOf("/app/nodes").label, "Network");
+  assert.equal(groupOf("/app/communication").label, "Training");
+  assert.equal(groupOf("/app/join-codes").label, "Hospitals");
+  assert.equal(groupOf("/app/assessment").label, "Tools");
+  assert.equal(groupOf("/app/nope").label, "Overview");
+  // every page is in exactly one group
+  assert.equal(new Set(APP_ROUTES.map((r) => r.path)).size, APP_ROUTES.length);
 });
 
 test("an unknown page goes to the dashboard's home under /app and to the landing page elsewhere", () => {
@@ -38,7 +53,7 @@ test("an unknown page goes to the dashboard's home under /app and to the landing
 });
 
 test("a bookmark of an old hash page opens that page under /app", () => {
-  assert.deepEqual(resolve("/", "#/"), { redirect: "/app" });
+  assert.deepEqual(resolve("/", "#/"), { redirect: "/app/topology" }); // #/ was the topology page
   assert.deepEqual(resolve("/", "#/training"), { redirect: "/app/training" });
   assert.deepEqual(resolve("/", "#/join-codes"), { redirect: "/app/join-codes" });
   assert.deepEqual(resolve("/", "#/something-else"), { kind: "landing", path: "/" });

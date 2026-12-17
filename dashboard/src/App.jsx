@@ -1,7 +1,9 @@
 import { useState } from "react";
 import favicon from "@assets/favicon.svg";
 import Topology from "./components/Topology.jsx";
-import { EngineChip, PillButton } from "./components/ui.jsx";
+import StartDialog from "./components/StartDialog.jsx";
+import { PillButton } from "./components/ui.jsx";
+import Overview from "./pages/Overview.jsx";
 import TrainingMonitor from "./pages/TrainingMonitor.jsx";
 import Communication from "./pages/Communication.jsx";
 import AuditLog from "./pages/AuditLog.jsx";
@@ -10,21 +12,25 @@ import Nodes from "./pages/Nodes.jsx";
 import JoinCodes from "./pages/JoinCodes.jsx";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { Link } from "./router.js";
-import { APP_ROUTES } from "./routes.js";
+import { APP_GROUPS, groupOf } from "./routes.js";
+import { configuredEngines, startReadiness } from "./overview.js";
 
-function ControlStrip({ snapshot }) {
+// The run's state and its buttons, on every page. Start opens the Start dialog (engine and hospitals first);
+// with nothing it could start, it is disabled and says why instead of failing after the click.
+function ControlStrip({ snapshot, connection, onStart }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const run = snapshot?.run;
   const state = run?.state || "idle";
   const running = state === "running" || state === "paused";
+  const ready = startReadiness(snapshot, connection);
+  const engines = configuredEngines(snapshot);
   const round = Math.max(0, ...(snapshot?.nodes || []).filter((n) => n.status === "alive").map((n) => n.current_round || 0));
 
   const act = async (action) => {
     setBusy(true);
     setMessage("");
     try {
-      // no round count: each node runs its configured training.rounds (config/*.yaml)
       const res = await control(action);
       if (!res.ok) setMessage(res.detail || res.error || "The nodes refused the request.");
     } catch {
@@ -38,9 +44,9 @@ function ControlStrip({ snapshot }) {
     <div className="control-strip">
       <div className="page control-strip__inner">
         <div className="control-strip__status">
-          <EngineChip label={snapshot?.engine || "naive gossip baseline"} />
           <span className="control-strip__run" data-testid="run-state">
-            {run ? `${run.run_id} / ${state}` : "No training run yet"}
+            {run ? `${run.run_id} / ${state} / ${run.engine || snapshot?.engine}` : "No training run yet"}
+            {!running && engines.length > 0 && <span data-testid="configured-engine"> / next run: {engines.join(", ")}</span>}
             {run?.missing?.length > 0 && (
               <span className="bad" data-testid="run-missing">
                 {" "}- incomplete: {run.missing.map((n) => n.display_name).join(", ")} never took part
@@ -49,8 +55,12 @@ function ControlStrip({ snapshot }) {
           </span>
         </div>
         <div className="control-strip__actions">
-          <PillButton variant="primary" onClick={() => act("start")} disabled={busy || running} aria-busy={running}>
-            {running ? `Training: round ${round} of ${run.total_rounds}` : "Start training round"}
+          {!running && !ready.ok && (
+            <span className="control-strip__reason" id="start-reason" data-testid="start-reason">{ready.reason}</span>
+          )}
+          <PillButton variant="primary" onClick={onStart} disabled={busy || !ready.ok} aria-busy={running}
+            aria-describedby={!running && !ready.ok ? "start-reason" : undefined} data-testid="start-run">
+            {running ? `Training: round ${round} of ${run.total_rounds}` : "Start a run"}
           </PillButton>
           {state === "paused" ? (
             <PillButton variant="secondary" onClick={() => act("resume")} disabled={busy}>
@@ -75,9 +85,46 @@ function ControlStrip({ snapshot }) {
   );
 }
 
+// The top bar's groups of pages; a group's link opens its first page.
+function Nav({ route, username, onLogout }) {
+  const group = groupOf(route);
+  return (
+    <nav className="nav" aria-label="Dashboard sections">
+      {APP_GROUPS.map((g) => (
+        <Link key={g.label} to={g.routes[0].path} className={`nav__item${g === group ? " nav__item--active" : ""}`}
+          aria-current={route === g.routes[0].path ? "page" : undefined}>
+          {g.label}
+        </Link>
+      ))}
+      <button type="button" className="nav__item logout" onClick={onLogout} title={`Logged in as ${username}`}>
+        Log out
+      </button>
+    </nav>
+  );
+}
+
+// The pages of the current group, under the top bar (only for a group of more than one page).
+function SubNav({ group, route }) {
+  return (
+    <nav className="subnav" aria-label={`${group.label} pages`}>
+      <div className="page subnav__inner">
+        {group.routes.map((r) => (
+          <Link key={r.path} to={r.path} className={`subnav__item${route === r.path ? " subnav__item--active" : ""}`}
+            aria-current={route === r.path ? "page" : undefined}>
+            {r.label}
+          </Link>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 // The dashboard, under /app (main.jsx renders it only for a signed-in organiser); route is the page's path.
 export default function App({ route, username, onLogout }) {
   const { snapshot, connection } = useSnapshot();
+  const [starting, setStarting] = useState(false);
+  const start = () => setStarting(true);
+  const group = groupOf(route);
 
   return (
     <>
@@ -87,23 +134,16 @@ export default function App({ route, username, onLogout }) {
             <img src={favicon} alt="" width="28" height="28" />
             <span>MedChain</span>
           </Link>
-          <nav className="nav" aria-label="Dashboard pages">
-            {APP_ROUTES.map((r) => (
-              <Link key={r.path} to={r.path} className={`nav__item${route === r.path ? " nav__item--active" : ""}`}
-                aria-current={route === r.path ? "page" : undefined}>
-                {r.label}
-              </Link>
-            ))}
-            <button type="button" className="nav__item logout" onClick={onLogout} title={`Logged in as ${username}`}>
-              Log out
-            </button>
-          </nav>
+          <Nav route={route} username={username} onLogout={onLogout} />
           <span className={`live live--${connection}`}>{connection === "live" ? "Live" : connection}</span>
         </div>
       </header>
-      <ControlStrip snapshot={snapshot} />
+      {group.routes.length > 1 && <SubNav group={group} route={route} />}
+      <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />
+      <StartDialog open={starting} snapshot={snapshot} connection={connection} onClose={() => setStarting(false)} />
       <main>
-        {route === "/app" && <Topology snapshot={snapshot} />}
+        {route === "/app" && <Overview snapshot={snapshot} connection={connection} onStart={start} />}
+        {route === "/app/topology" && <Topology snapshot={snapshot} />}
         {route === "/app/training" && <TrainingMonitor snapshot={snapshot} />}
         {route === "/app/communication" && <Communication snapshot={snapshot} />}
         {route === "/app/nodes" && <Nodes snapshot={snapshot} />}
