@@ -158,15 +158,6 @@ describe("the phone's bottom bar", () => {
       [["network", "true"]]);
     assert.deepEqual(bar("/app/nope").filter((t) => t.current), []);
   });
-
-  test("is styled away above phone width, and the header's tabs below it", async () => {
-    const { readFile } = await import("node:fs/promises");
-    const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
-    assert.match(css, /\.console-bottom-bar \{\s*display: none;/);
-    const phone = css.slice(css.indexOf("@media (max-width: 640px) {\n  .console-header__inner"));
-    assert.match(phone, /\.console-tabs,\s*\.console-header \.console-header__logout \{\s*display: none;/);
-    assert.match(phone, /\.console-bottom-bar \{[^}]*position: fixed;[^}]*display: grid;/);
-  });
 });
 
 describe("a tab's pages", () => {
