@@ -52,6 +52,12 @@ residual for one of my own edges is ignored, and one for another edge is taken
 from that edge's endpoint over any relayed copy. `run_completed` says
 `converged: true` exactly when this node detected consensus itself.
 
+Known limit: detection proves only the edges to honest neighbours. A hostile
+neighbour can zero its own edge with me (echoing my model) and forge every
+residual it relays, so a hospital whose every neighbour is hostile (a chain end
+next to the attacker) can be made to stop at any round, logged as converged.
+With one honest neighbour, a stop waits until that edge converged too.
+
 Membership changes (node/membership.py) land only at a round boundary, the same
 round on every node, so the head/tail schedule never breaks: positions are
 recomputed from the new chain (1, 3, 5, ... heads; 2, 4, ... tails), a removed
@@ -284,9 +290,11 @@ class ChainRoundScheduler(Runner):
     def _absorb(self, meta: Mapping[str, str], sender: str) -> None:
         # Known limit: for an edge whose endpoints are both not my neighbours, the first relayed value wins, so a
         # hostile hospital can pre-fill residuals for edges it does not own. A stop is still adopted or proposed
-        # only after I detected consensus myself, on a window where my own edges were freshly exchanged, so a
-        # relaying attacker can at most trim the lead rounds after that detection. Authenticated per-edge residuals
-        # are follow-up work, together with the ledger / k-of-n run control.
+        # only after I detected consensus myself, on a window where my own edges were freshly exchanged. That
+        # proves only my edges to honest neighbours: if every neighbour is hostile (a chain end next to the
+        # attacker), it can echo my model, forge the rest and stop me at any round (module docstring). With one
+        # honest neighbour, an attacker can trim only the lead rounds after that edge converged. Authenticated
+        # per-edge residuals are follow-up work, together with the ledger / k-of-n run control.
         raw = meta.get(wire.H_VIEW)
         if raw:
             own = {edge_key(self.pos.edge_with(m)) for m in self.pos.neighbours}

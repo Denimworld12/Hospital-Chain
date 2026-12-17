@@ -450,6 +450,101 @@ def test_a_chain_change_drops_a_pending_stop_offer(tmp_path):
     assert b._stop_offer is None and b.stop_at is None
 
 
+def test_a_chain_change_clears_the_latched_consensus_and_it_must_be_earned_again(tmp_path):
+    """converged_round latches for the membership epoch only: kept across a chain change, a node would never
+    re-detect (the proposer runs only while it is unset) and would adopt any offer on the new chain unseen."""
+    from node.membership import Membership
+
+    b = scheduler(tmp_path, "hospital-b")
+    b.state, b.run_id = "running", "run-1"
+    for r in (1, 2, 3):  # every edge fresh and below epsilon: consensus on a-b-c-d
+        b._absorb(view({r: {"hospital-c|hospital-d": 0.0}}), "hospital-c")
+        b.current_round = r
+        finish(b, r, completed={"hospital-a", "hospital-c"})
+    assert b.converged_round == 3 and b.stop_at is not None
+    doc = b.membership
+    smaller = Membership(epoch=doc.epoch + 1, chain=tuple(CHAIN4[:3]), members=dict(doc.members), reason="d left")
+    b._apply_membership(smaller, 4)
+    assert b.converged_round is None and b.stop_at is None
+    b.current_round = 4
+    b._offer_stop(30)
+    finish(b, 4, completed={"hospital-a", "hospital-c"})  # one fresh round on the new chain is not a streak
+    assert b.stop_at is None and b._stop_offer == 30 and b.converged_round is None
+
+
+def test_rounds_from_before_the_current_chain_never_count_toward_consensus(tmp_path):
+    a = scheduler(tmp_path, "hospital-a")
+    a.state, a.run_id = "running", "run-1"
+    settled = {"hospital-a|hospital-b": 0.0, "hospital-b|hospital-c": 0.0, "hospital-c|hospital-d": 0.0}
+    a.view = {r: dict(settled) for r in (2, 3, 4)}  # a converged streak, run on the old chain
+    a.epoch_start_round = 5
+    assert not a._detect_consensus() and a.converged_round is None
+    a.current_round = 5
+    finish(a, 5, completed=())  # nothing fresh on the new chain yet
+    assert a.converged_round is None and a.stop_at is None
+
+
+def test_a_joiner_takes_a_neighbours_stop_as_an_offer_not_as_its_own_stop(tmp_path):
+    import asyncio
+
+    d = scheduler(tmp_path, "hospital-d")
+
+    async def no_snapshot(*a, **kw):
+        return None
+
+    d._fetch_snapshot = no_snapshot
+    asyncio.run(d._prepare_join({"hospital-c": {"stop_at": 9, "current_round": 4}}))
+    assert d.stop_at is None and d._stop_offer == 9  # a hostile /status cannot end the joiner's run
+
+
+def test_a_rejoiner_takes_a_neighbours_stop_as_an_offer_not_as_its_own_stop(tmp_path):
+    import asyncio
+
+    class Status:
+        def json(self):
+            return {"run_id": "run-1", "run_state": "running", "current_round": 6, "total_rounds": 50,
+                    "stop_at": 12}
+
+    class Client:
+        async def get(self, url):
+            return Status()
+
+    b = scheduler(tmp_path, "hospital-b", client=Client())
+    b.engine.state.run_id, b.engine.state.round_no = "run-1", 5
+    b.engine.restore = lambda path: True
+    b.engine.relink = lambda pos: (set(), set())
+    b.engine.adopt_rejoin = lambda snaps: None
+    b.launch = lambda: None
+
+    async def no_snapshot(*a, **kw):
+        return None
+
+    b._fetch_snapshot = no_snapshot
+    assert asyncio.run(b.rejoin(attempts=1, delay_s=0)) == "rejoined"
+    assert b.stop_at is None and b._stop_offer == 12
+
+
+def test_an_offer_i_have_not_verified_is_still_relayed_so_the_chain_stops_together(tmp_path):
+    """Each receiver verifies a stop itself, so an unverified offer is passed on: honest neighbours that have
+    detected consensus need the agreed round to stop on the same round, not a round later."""
+    import asyncio
+    from types import SimpleNamespace
+
+    b = scheduler(tmp_path, "hospital-b")
+    b.state, b.run_id, b.current_round = "running", "run-1", 3
+    b._offer_stop(20)
+    b.engine.package_update = lambda r: SimpleNamespace(seq=r, base=None, produces=None)
+    sent = []
+
+    async def post(n, pkg, run_id, r, extra):
+        sent.append((n.id, extra.get(wire.H_STOP)))
+        return n, True, True
+
+    b._post_update = post
+    asyncio.run(b._send_all("run-1", 3))
+    assert b.stop_at is None and sorted(sent) == [("hospital-a", "20"), ("hospital-c", "20")]
+
+
 def test_a_snapshot_with_non_finite_values_is_refused_on_resync(tmp_path):
     import asyncio
 
@@ -525,6 +620,52 @@ def test_a_relaying_attacker_cannot_end_honest_runs_before_their_own_consensus(t
             for acc in s.db.events("stop_accepted"):
                 assert acc["detail"]["stop_at"] >= acc["round_num"], (s.cfg.node_id, acc)
                 assert acc["detail"]["proposed"] >= acc["round_num"], (s.cfg.node_id, acc)
+        # not vacuous: honest hospitals do reach consensus (about round 80) and stop on it
+        stopped = [s for s in honest if s.status()["current_round"] < 400]
+        assert stopped and all(s.db.events("run_completed")[-1]["detail"]["converged_round"] for s in stopped)
+    finally:
+        for s in nodes.values():
+            s.stop()
+
+
+# -- live: the documented limit of the stop gate -------------------------------------------------------------
+
+
+def test_a_forging_only_neighbour_can_still_end_a_leafs_run_early_a_documented_limit(tmp_path):
+    """Re-review repro, pinned as a known limit (README "Forged residuals"): a - b - evil - d. Evil echoes d's
+    model back (so d's only fresh own edge reads ~0), forges every other residual as 0 and relays "stop next
+    round". Leaf d has no honest neighbour, so its own detection proves nothing: it stops around round 15
+    (honest consensus: round ~88), logged converged. If this starts failing, authenticated per-edge residuals
+    have landed: update the README known limits and turn this into a regression test for the fix."""
+    import json
+
+    chain = ["hospital-a", "hospital-b", "evil", "hospital-d"]
+    cfgs = write_configs(tmp_path, chain, secure=True, rounds=300, rho=5.0)
+    nodes = {n: NodeServer(p).start() for n, p in cfgs.items()}
+    try:
+        eng, runner = nodes["evil"].engine, nodes["evil"].runner
+        train, finish_round = eng.train_round, runner._finish_round
+
+        def echo(r):
+            out = train(r)
+            with eng.lock:
+                eng.state.theta = eng.state.mirrors["hospital-d"].copy()
+            return out
+
+        async def relay(run_id, r, *a, **kw):
+            await finish_round(run_id, r, *a, **kw)
+            runner.stop_at, runner._stop_offer = None, r + 1
+
+        eng.train_round = echo
+        runner._view_header = lambda: json.dumps({str(k): {e: 0.0 for e in runner.edges} for k in
+                                                  range(max(1, runner.current_round - 6), runner.current_round + 1)})
+        runner._finish_round = relay
+        assert nodes["hospital-a"].post("/round/start", json={"rounds": 300}).json()["status"] == "started"
+        d = nodes["hospital-d"]
+        wait_until(lambda: d.status()["run_state"] not in ("running", "paused"), 120, "hospital-d stops", 0.2)
+        done = wait_until(lambda: d.db.events("run_completed"), 5, "run_completed audit")[-1]["detail"]
+        assert d.status()["current_round"] < 40, d.status()  # honest consensus on this chain is round ~88
+        assert done["converged"] is True and done["ended"] == "consensus", done
     finally:
         for s in nodes.values():
             s.stop()

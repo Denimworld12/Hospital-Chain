@@ -824,11 +824,22 @@ it is not once hospitals run on separate machines. So:
     value. That needs Byzantine-robust aggregation, which is follow-up work.
   - **Forged residuals.** A hostile hospital can still pre-fill residuals for
     edges it does not own (both endpoints are not this node's neighbours; the
-    first relayed value wins). The stop gate limits the damage: a node adopts or
-    proposes a stop only after it has detected consensus itself, on rounds where
-    its own edges were freshly exchanged and below epsilon, so a relaying
-    attacker can at most trim the last few lead rounds. Authenticated per-edge
-    residuals are follow-up work, together with the ledger / k-of-n run control.
+    first relayed value wins). The stop gate limits this: a node stops early
+    only after it detected consensus itself, on rounds where its own edges were
+    freshly exchanged and below epsilon. That proves only the edges to honest
+    neighbours. A hostile neighbour can zero its own edge with you by echoing
+    your model back, and forge every residual it relays. So a hospital whose
+    every neighbour is hostile can be made to stop at any round, logged as
+    converged: for example a chain end next to the attacker stopped at round 16
+    instead of 88 (`test_a_forging_only_neighbour_can_still_end_a_leafs_run_early_a_documented_limit`).
+    A hospital with at least one honest neighbour stops only once that honest
+    edge has converged too; an attacker can then trim the remaining lead rounds.
+    Authenticated per-edge residuals are follow-up work, together with the
+    ledger / k-of-n run control.
+  - **Upgrade every hospital together.** A node from before these checks still
+    adopts any proposed stop at once, and new nodes relay unverified proposals,
+    so old nodes stay exposed until all are upgraded. An old proposer also gives
+    a shorter lead, so a new node may miss its stop and run on alone.
   - **The gossip baseline** checks only the size and finiteness of a
     neighbour's weights, so one finite but absurd packet can still ruin its
     model. It is the comparison baseline, not the production engine.
