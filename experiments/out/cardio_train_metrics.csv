@@ -1,0 +1,5 @@
+dataset,model,roc_auc,pr_auc,accuracy,balanced_accuracy,precision,recall,specificity,f1_score,log_loss,brier_score,tp,fp,tn,fn
+cardio_train.csv,XGBoost,0.8029,0.7872,0.7363,0.7358,0.7582,0.6857,0.7858,0.7201,0.5384,0.1797,4662,1487,5456,2137
+cardio_train.csv,Gradient Boosting,0.8027,0.7884,0.7348,0.7343,0.7565,0.6842,0.7844,0.7186,0.5386,0.1798,4652,1497,5446,2147
+cardio_train.csv,Random Forest,0.8015,0.7886,0.7319,0.7312,0.7614,0.6673,0.7952,0.7112,0.541,0.1806,4537,1422,5521,2262
+cardio_train.csv,Logistic Regression,0.7779,0.7597,0.7151,0.7146,0.7321,0.6691,0.7602,0.6991,0.573,0.1932,4549,1665,5278,2250

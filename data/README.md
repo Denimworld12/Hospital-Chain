@@ -36,6 +36,7 @@ data is a planned follow-up.
 | Data | Source | License | In the repo |
 | --- | --- | --- | --- |
 | `cardio/cardio_train.csv` | Kaggle [Cardiovascular Disease dataset](https://www.kaggle.com/datasets/sulianova/cardiovascular-disease-dataset) (Svetlana Ulianova): 70,000 patients, general/international, semicolon-delimited, `age` in days, `cardio` target. The same file HEALIGRAM trains on (SHA-256 `21a705d2...a10c`). | Kaggle lists it as "Unknown" | Yes (2.9 MB). The node image trains the tabular model from it at build time; the CSV is not in the final image. |
+| `cardio/framingham_cardiovascular.csv` | NHLBI / Boston University Framingham Heart Study cohort (4,240 patients, `TenYearCHD` target), fetched from [sta210-sp20/datasets](https://raw.githubusercontent.com/sta210-sp20/datasets/master/framingham.csv). Shares the same core cardiovascular parameters (`age`, `male`, `BMI`, `sysBP`, `diaBP`, `totChol`, `glucose`, `currentSmoker`). | Public educational / NHLBI Framingham teaching extract | Yes (187 KB). Used by `experiments/cardio_peer_benchmark.py` for peer-dataset validation. |
 | ECG images | Mendeley [ECG Images dataset of Cardiac Patients](https://doi.org/10.17632/gwbz3fsgp8.2) (Khan & Hussain, 2021): 928 12-lead ECG printouts from the Ch. Pervaiz Elahi Institute of Cardiology, Multan, Pakistan | CC BY 4.0 | No (~615 MB). `prepare_ecg.py` downloads it; only the model trained on it, `models/ecg-resnet18.onnx`, is committed. |
 
 Column coding for `cardio_train.csv`: `gender` 1 = female, 2 = male (the
