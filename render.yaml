@@ -1,0 +1,52 @@
+# Render Blueprint for the public, read-only MedChain demo hub (deploy/demo-hub.yml, README "The demo hub") on
+# Render's FREE plan. Step-by-step for a non-engineer, what the free plan gives up and how to remove it:
+# docs/DEMO_HUB_HOSTING.md. tests/unit/test_demo_hub_hosting.py checks these fields against that page.
+#
+# Built from this repository (the demo hub's image is not published to a registry: .github/workflows/image.yml
+# publishes only the hospital node's image), with the same Dockerfile and command `make demo-hub` uses.
+
+services:
+  - type: web
+    name: medchain-demo-hub
+    runtime: docker
+    # The free plan: 0.1 CPU and 512 MB. Leave it written out: without `plan`, Render picks a paid plan.
+    plan: free
+    # Frankfurt, also a Koyeb free region. It cannot be changed after creation; others: oregon, ohio, virginia,
+    # singapore.
+    region: frankfurt
+    dockerfilePath: ./dashboard/Dockerfile
+    dockerContext: .
+    # the dashboard image's default command runs a real hub; this one runs the demo hub instead
+    dockerCommand: node server/demo-hub.js
+    # Render's own restart check (it does not count as visitor traffic: docs/DEMO_HUB_HOSTING.md, "Keeping it awake")
+    healthCheckPath: /healthz
+    # redeploy when main changes something the image is built from
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - dashboard/**
+        - assets/**
+        - design/**
+        - docs/figures/**
+    envVars:
+      # the port the hub listens on (Render's default would be 10000)
+      - key: PORT
+        value: "8080"
+      # the same values as deploy/demo-hub.yml
+      - key: DEMO_HOLD_S
+        value: "12"
+      - key: DEMO_MAX_CLIENTS
+        value: "200"
+      - key: DEMO_MAX_PER_ADDRESS
+        value: "16"
+      - key: DEMO_MAX_CONNECTS_PER_MINUTE
+        value: "30"
+      - key: SNAPSHOT_INTERVAL_MS
+        value: "1000"
+      # Render's proxy is the only thing that can reach the service, and it connects from a private address that
+      # Render does not publish: trusting the private ranges lets the per-address limits count each viewer's own
+      # address (the last X-Forwarded-For entry, which the proxy appends) instead of the proxy's.
+      - key: DEMO_TRUSTED_PROXIES
+        value: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7
+      # DEMO_ALLOWED_ORIGIN is added after the first deploy, once the public address is known
+      # (docs/DEMO_HUB_HOSTING.md, Render step 9).
