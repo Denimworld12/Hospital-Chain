@@ -1,7 +1,6 @@
 import hospitalLg from "@assets/hospital-building.svg";
 import hospitalMd from "@assets/hospital-building-md.svg";
 import hospitalSm from "@assets/hospital-building-sm.svg";
-import blobGold from "@assets/blob-gold.svg";
 import stethoscope from "@assets/stethoscope.svg";
 import ecg from "@assets/ecg-wave.svg";
 import { useEffect, useRef, useState } from "react";
@@ -88,7 +87,6 @@ export default function Topology({ snapshot }) {
   const placed = layout(chainMembers(topology, nodes));
   const heardAt = snapshotTime(snapshot);
   const links = chainLinks(placed);
-  const centre = placed[Math.floor(placed.length / 2)];
   const alive = placed.filter((n) => n.status === "alive").length;
   const left = nodes.filter((n) => (topology.left || []).includes(n.node_id));
   const { flights, now } = useFlights();
@@ -96,8 +94,9 @@ export default function Topology({ snapshot }) {
   return (
     <section className="topology section section--white" id="topology">
       <div className="page">
+        {/* plain words for a stranger: no membership epoch or heartbeat period (the demo is this page's home) */}
         <SectionHeading
-          eyebrow={`${alive} of ${placed.length} hospitals in the chain online${topology.epoch != null ? ` / membership epoch ${topology.epoch}` : ""} / heartbeat every 5s`}
+          eyebrow={`${alive} of ${placed.length} hospitals in the chain online`}
           title="Network topology"
           tagline="each hospital talks only to its neighbours"
         />
@@ -108,9 +107,6 @@ export default function Topology({ snapshot }) {
         ) : (
           <svg className={`topo${placed.some((p) => p.dense) ? " topo--dense" : ""}`} viewBox={`0 0 ${W} ${H}`} role="img"
             aria-label={`Hospital network topology: a chain of ${placed.length}`} data-chain={topology.chain.join(",")}>
-            {centre && (
-              <image href={blobGold} x={centre.x - 170} y={centre.y - 205} width="340" height="320" className="topo__blob" />
-            )}
             {links.map(([a, b]) => {
               const down = a.status !== "alive" || b.status !== "alive";
               const g = linkGeometry(a, b);
@@ -134,6 +130,8 @@ export default function Topology({ snapshot }) {
             {placed.map((p) => (
               <g key={p.node_id} className="topo__node" data-node={p.node_id} data-status={p.status} data-position={p.position}
                 data-role={p.role}>
+                {/* the Q-GADMM update group (head or tail) is for experts: a tooltip, never the label */}
+                <title>{`${p.display_name}: ${p.role} group in Q-GADMM's alternating updates`}</title>
                 <image
                   href={ART[p.art]}
                   x={p.x - p.size / 2}
@@ -149,7 +147,7 @@ export default function Topology({ snapshot }) {
                   {p.display_name}
                 </text>
                 <text x={p.x} y={p.y + p.size * 0.28 + 30} className="topo__meta" textAnchor="middle">
-                  {p.position}. {p.role} / {p.status === "alive" ? `round ${p.current_round || 0}` : shortStatus(memberStatus(p, heardAt))}
+                  {p.position}. {p.status === "alive" ? `round ${p.current_round || 0}` : shortStatus(memberStatus(p, heardAt))}
                 </text>
                 {!p.dense && p.patients != null && (
                   <text x={p.x} y={p.y + p.size * 0.28 + 50} className="topo__meta" textAnchor="middle">
@@ -160,10 +158,25 @@ export default function Topology({ snapshot }) {
             ))}
           </svg>
         )}
+        {/* on a phone the drawing would shrink past reading: the chain is drawn top to bottom instead (demo.css) */}
+        {placed.length > 0 && (
+          <ol className="topo-rows" aria-label="The chain, in training order" data-testid="topology-rows">
+            {placed.map((n) => (
+              <li key={n.node_id} className="topo-rows__item" data-node={n.node_id}>
+                <span className="topo-rows__name">{n.position}. {n.display_name}</span>
+                <MemberStatus node={n} now={heardAt} />
+                <span className="topo-rows__meta">
+                  {n.status === "alive" ? `round ${n.current_round || 0}` : shortStatus(memberStatus(n, heardAt))}
+                  {n.patients != null && ` / ${n.patients} patients`}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
         <ul className="topo__legend">
           {placed.map((n) => (
             <li key={n.node_id}>
-              {n.position}. {n.display_name} ({n.role}): <MemberStatus node={n} now={heardAt} />
+              {n.position}. {n.display_name}: <MemberStatus node={n} now={heardAt} />
             </li>
           ))}
           {left.map((n) => (

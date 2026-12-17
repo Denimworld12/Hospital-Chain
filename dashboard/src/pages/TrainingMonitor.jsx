@@ -6,11 +6,14 @@ import { Link } from "../router.js";
 import { Eyebrow, Illustration, SectionHeading } from "../components/ui.jsx";
 import MemberStatus from "../components/MemberStatus.jsx";
 import { snapshotTime } from "../memberStatus.js";
+import { useReadOnly } from "../capabilities.js";
+import { plainEngine } from "../demoCopy.js";
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 const loss = (v) => (v == null ? "-" : Number(v).toFixed(2));
 
 export default function TrainingMonitor({ snapshot }) {
+  const readOnly = useReadOnly();
   // chain members in chain order, then hospitals that left (their history from this run stays visible)
   const chain = snapshot?.topology?.chain || [];
   const rank = (n) => (chain.includes(n.node_id) ? chain.indexOf(n.node_id) : chain.length);
@@ -22,7 +25,7 @@ export default function TrainingMonitor({ snapshot }) {
     <section className="section">
       <div className="page">
         <SectionHeading
-          eyebrow={`Engine: ${snapshot?.engine || "naive gossip baseline"}`}
+          eyebrow={`Engine: ${readOnly ? plainEngine(snapshot?.engine) : snapshot?.engine || "naive gossip baseline"}`}
           title="Training monitor"
           tagline="each hospital learns on its own patients"
         />

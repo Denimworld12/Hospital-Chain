@@ -3,6 +3,20 @@ import blobGoldRaw from "@assets/blob-gold.svg?raw";
 import blobSageRaw from "@assets/blob-sage.svg?raw";
 import blobOrangeRaw from "@assets/blob-orange.svg?raw";
 
+// The first thing a keyboard reaches on every page: a link past the repeated header to the page's <main id="main">
+// (which takes focus: tabIndex -1). Hidden until focused (styles.css, "Skip link"). It moves focus itself, so the
+// address does not gain a #main.
+export function SkipLink() {
+  const skip = (e) => {
+    const main = document.getElementById("main");
+    if (!main) return;
+    e.preventDefault();
+    main.focus();
+    main.scrollIntoView();
+  };
+  return <a className="skip-link" href="#main" onClick={skip} data-testid="skip-link">Skip to content</a>;
+}
+
 export function PillButton({ variant = "primary", children, ...props }) {
   return (
     <button type="button" className={`pill pill--${variant}`} {...props}>

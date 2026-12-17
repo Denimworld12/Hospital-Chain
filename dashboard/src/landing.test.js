@@ -17,7 +17,8 @@ const { createElement } = await import("react");
 const { default: Landing } = await vite.ssrLoadModule("/src/pages/Landing.jsx");
 const html = renderToStaticMarkup(createElement(Landing));
 const text = html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/\s+/g, " ");
-const hrefs = [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]);
+// (the skip link, the page's first link, goes to its own <main id="main">: not a page of the site)
+const hrefs = [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]).filter((h) => h !== "#main");
 const count = (re) => [...html.matchAll(re)].length;
 test.after(() => vite.close());
 const summary = JSON.parse(readFileSync(new URL("../../experiments/out/summary.json", import.meta.url), "utf8"));

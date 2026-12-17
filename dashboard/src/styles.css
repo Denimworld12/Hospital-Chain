@@ -135,9 +135,38 @@ a {
   transform: translateY(-1px);
 }
 
+/* indigo ring, with a cream gap between it and the pill: honey gold on cream is 1.5:1 (WCAG 1.4.11 asks 3:1) */
 .pill:focus-visible {
-  outline: 2px solid var(--color-honey-gold);
-  outline-offset: 3px;
+  outline: 2px solid var(--color-deep-indigo);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--mc-canvas);
+}
+
+/* ---- Skip link: the first stop for a keyboard, shown only when focused ------ */
+
+.skip-link {
+  position: absolute;
+  left: var(--spacing-16);
+  top: -100px;
+  z-index: 100;
+  padding: var(--spacing-8) var(--spacing-16);
+  background: var(--color-deep-indigo);
+  color: var(--color-pure-white);
+  font-family: var(--font-body);
+  font-weight: 500;
+  border-radius: var(--radius-buttons);
+  text-decoration: none;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: var(--spacing-8);
+  outline: 2px solid var(--color-ink-black);
+  outline-offset: 2px;
+}
+
+main:focus {
+  outline: none;
 }
 
 /* a link styled as a pill (public pages: their actions are navigation, not commands) */
@@ -998,7 +1027,7 @@ a.pill {
 .field select:focus-visible,
 .toggle input:focus-visible,
 .assess-file input:focus-visible + span {
-  outline: 2px solid var(--color-honey-gold);
+  outline: 2px solid var(--color-deep-indigo);
   outline-offset: 2px;
 }
 

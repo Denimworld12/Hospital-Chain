@@ -1,0 +1,187 @@
+/* The read-only demo's frame and its phone layout (components/DemoShell.jsx), the demo hub's notice page
+   (components/DemoHubNotice.jsx), and two tables and charts the demo shares with the console. Loaded after styles.css. */
+
+.demo-bottom-bar,
+.topo-rows {
+  display: none;
+}
+
+/* "Actually sent" and its kin: the legend's words in ink, whatever colour the swatch beside them is */
+.comm-legend__text {
+  color: var(--color-ink-black);
+}
+
+.comm-engine--plain {
+  font-size: var(--text-body-sm);
+}
+
+.demo-hub-notice {
+  max-width: 62ch;
+}
+
+/* ---- Phone ------------------------------------------------------------------ */
+
+@media (max-width: 600px) {
+  /* the demo's pages move to a bar at the bottom: the header keeps the brand and the Demo badge */
+  .demo-nav {
+    display: none;
+  }
+
+  .demo-topbar .topbar__inner {
+    min-height: 56px;
+    flex-wrap: nowrap;
+  }
+
+  .demo-bottom-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    padding: 4px 2px calc(4px + env(safe-area-inset-bottom));
+    background: var(--color-pure-white);
+    border-top: var(--mc-hairline);
+  }
+
+  .demo-bottom-bar__item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 52px;
+    min-width: 0;
+    padding: 4px 0;
+    font-family: var(--font-body);
+    font-size: 11px;
+    text-decoration: none;
+    color: var(--mc-text);
+  }
+
+  .demo-bottom-bar__item span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .demo-bottom-bar__item--active {
+    color: var(--color-deep-indigo);
+    font-weight: 600;
+    box-shadow: inset 0 3px 0 var(--color-deep-indigo);
+  }
+
+  .demo-bottom-bar__item:focus-visible {
+    outline: 2px solid var(--color-deep-indigo);
+    outline-offset: -2px;
+  }
+
+  /* room under the footer for the bar */
+  .footer:has(+ .demo-bottom-bar) {
+    padding-bottom: calc(var(--spacing-40) + 64px + env(safe-area-inset-bottom));
+  }
+
+  /* the chain top to bottom, one hospital a row, instead of the drawing shrunk past reading */
+  .topology .topo,
+  .topology .topo__legend {
+    display: none;
+  }
+
+  .topo-rows {
+    display: block;
+    list-style: none;
+    margin: var(--spacing-24) 0 0;
+    padding: 0;
+  }
+
+  .topo-rows__item {
+    position: relative;
+    display: grid;
+    gap: 4px;
+    padding: var(--spacing-12) var(--spacing-16);
+    margin-bottom: var(--spacing-24);
+    background: var(--color-pure-white);
+    border: var(--mc-hairline);
+    border-radius: 12px;
+  }
+
+  /* the link to the next hospital in the chain */
+  .topo-rows__item:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: calc(-1 * var(--spacing-24) - 1px);
+    height: var(--spacing-24);
+    border-left: 2px dashed var(--color-deep-indigo);
+  }
+
+  .topo-rows__name {
+    font-weight: 600;
+  }
+
+  .topo-rows__meta {
+    font-size: var(--text-body-sm);
+  }
+
+  /* corner drawings never sit under a page's title on a phone */
+  .topology__accent,
+  .training__accent,
+  .comm__accent {
+    display: none;
+  }
+
+  /* Audit log on a phone: each row a stack of labelled lines, not a table scrolled sideways */
+  .journal-wrap {
+    overflow-x: visible;
+  }
+
+  .journal,
+  .journal tbody,
+  .journal tr,
+  .journal td {
+    display: block;
+    width: 100%;
+  }
+
+  .journal thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .journal tr {
+    background: var(--color-cream-paper);
+    border: var(--mc-hairline);
+    border-radius: 8px;
+    margin-bottom: var(--spacing-8);
+    padding: var(--spacing-8) 0;
+  }
+
+  .journal td {
+    display: flex;
+    gap: var(--spacing-12);
+    border: 0;
+    padding: 2px var(--spacing-12);
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .journal td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 6.5em;
+    font-family: var(--font-label);
+    font-size: var(--text-caption);
+    letter-spacing: var(--mc-nav-tracking);
+    text-transform: uppercase;
+  }
+
+  .journal .num {
+    text-align: left;
+  }
+}

@@ -27,7 +27,8 @@ export function parseUrl(req) {
   }
 }
 
-export function serveStatic(dist, req, res) {
+// `page`, when given, rewrites index.html's text before it is sent (the demo hub marks its page with it).
+export function serveStatic(dist, req, res, { page = null } = {}) {
   const url = parseUrl(req);
   if (!url) return send(res, 400, { detail: "bad request" });
   let pathname;
@@ -43,6 +44,8 @@ export function serveStatic(dist, req, res) {
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, "index.html");
   if (!fs.existsSync(file)) return send(res, 404, { detail: "dashboard not built" });
   const type = TYPES[path.extname(file)] || "application/octet-stream";
-  res.writeHead(200, { "Content-Type": type, "Cache-Control": file.endsWith("index.html") ? "no-store" : "public, max-age=3600" });
+  const html = file.endsWith("index.html");
+  if (html && page) return send(res, 200, page(fs.readFileSync(file, "utf8")), type);
+  res.writeHead(200, { "Content-Type": type, "Cache-Control": html ? "no-store" : "public, max-age=3600" });
   fs.createReadStream(file).pipe(res);
 }

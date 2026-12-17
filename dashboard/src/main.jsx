@@ -11,18 +11,20 @@ import "@design/tokens.css";
 import "./styles.css";
 import App from "./App.jsx";
 import Login from "./pages/Login.jsx";
+import DemoHubNotice from "./components/DemoHubNotice.jsx";
+import { isDemoHub } from "./hub.js";
 import { useAuth } from "./auth.js";
 import { PUBLIC_VIEWS } from "./publicViews.js";
 import { Redirect, navigate, useLocation } from "./router.js";
-import { DEMO, resolve, safeNext, signInFor } from "./routes.js";
+import { resolve, safeNext, signInFor } from "./routes.js";
 
 // The signed-in part: the sign-in page and everything under /app. Only these ask the server who is
 // signed in; nothing of the dashboard (not even the snapshot stream) runs until the organiser has.
 function Private({ page, path, search }) {
   const auth = useAuth();
   if (auth.status === "loading") return null;
-  // a demo hub has no accounts: its way in is the demo
-  if (auth.status === "demo-hub") return <Redirect to={DEMO} />;
+  // a demo hub has no accounts: say so (its page is normally marked, and Router shows this without asking)
+  if (auth.status === "demo-hub") return <DemoHubNotice path={path} />;
   if (page === "signin") {
     const next = safeNext(new URLSearchParams(search).get("next"));
     // signed in (already, or just now): on to the page that sent the browser here
@@ -47,6 +49,8 @@ function Router() {
   const View = PUBLIC_VIEWS[route.kind];
   if (View) return <View path={route.path} />;
   if (route.kind === "demo") return <App route={route.path} demo />;
+  // the public demo hub has no accounts: /signin and /app say so, with no call to the hub
+  if (isDemoHub()) return <DemoHubNotice path={route.path} />;
   return <Private page={route.kind} path={route.path} search={search} />;
 }
 

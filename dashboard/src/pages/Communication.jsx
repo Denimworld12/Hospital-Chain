@@ -1,6 +1,8 @@
 import networkChain from "@assets/network-chain.svg";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import { EngineChip, Eyebrow, Illustration, SectionHeading, engineInfo, formatBytes } from "../components/ui.jsx";
+import { useReadOnly } from "../capabilities.js";
+import { plainEngine } from "../demoCopy.js";
 
 const axis = { stroke: "var(--color-ink-black)", strokeWidth: 1 };
 const tick = { fill: "var(--color-ink-black)", fontSize: 12, fontFamily: "var(--font-body)" };
@@ -10,6 +12,21 @@ const roundLabel = (rows = []) => (round) => {
   return h != null ? `Round ${round} - ${h} hospitals` : `Round ${round}`;
 };
 const ratio = (a, b) => (a > 0 && b > 0 ? (a / b).toFixed(1) : "-");
+// legend words in ink: the "actually sent" swatch is honey gold, which as text on white is 1.6:1 (WCAG asks 4.5:1)
+export const legendText = (value) => <span className="comm-legend__text">{value}</span>;
+
+// What the engine sends, for a stranger (the read-only demo): no d, no (b, R) header fields, no script paths.
+function PlainEngineNote({ family, bits, d }) {
+  if (family !== "qgadmm") return <EngineNote family={family} bits={bits} d={d} />;
+  return (
+    <p className="note" data-testid="engine-note">
+      Each update sends {bits} bits per number instead of 32, plus a small 8-byte header.
+      {d ? <> This model has only {d} numbers, so the header is most of each update: it is
+        about {ratio(4 * d, Math.ceil((bits * d) / 8) + 8)}x smaller than 32-bit.</> : null} For a much larger model it
+      would be close to {32 / bits}x smaller.
+    </p>
+  );
+}
 
 function EngineNote({ family, bits, d }) {
   const dims = d ? `d = ${d}` : "this model";
@@ -37,6 +54,7 @@ function EngineNote({ family, bits, d }) {
 }
 
 export default function Communication({ snapshot }) {
+  const readOnly = useReadOnly();
   const c = snapshot?.comm || {};
   const label = snapshot?.engine || "naive gossip baseline";
   const { family, bits } = engineInfo(label);
@@ -48,9 +66,14 @@ export default function Communication({ snapshot }) {
     <section className="section">
       <div className="page">
         <SectionHeading eyebrow="Model updates only, never patient rows" title="Communication" tagline="what actually crosses the wire" />
-        <div className="comm-engine">
-          <EngineChip label={label} />
-        </div>
+        {/* read-only, the engine is one line of text: the row of engines reads as buttons it is not */}
+        {readOnly ? (
+          <p className="comm-engine comm-engine--plain" data-testid="engine-plain">Engine: {plainEngine(snapshot?.engine)}</p>
+        ) : (
+          <div className="comm-engine">
+            <EngineChip label={label} />
+          </div>
+        )}
         <div className="comm-grid">
           <div className="comm-counter-wrap">
             <Eyebrow>Bytes sent this round{c.round ? ` - round ${c.round}` : ""}</Eyebrow>
@@ -94,8 +117,9 @@ export default function Communication({ snapshot }) {
                 <span className="bar-row__value">{formatBytes(sent)} B</span>
               </div>
               <p className="comm-ratio" data-testid="comm-ratio">
-                Whole run: 32-bit would cost <strong>{formatBytes(c.ref32_total_bytes || 0)} B</strong> (4 x d = {c.d ?? "-"}{" "}
-                parameters x {formatBytes(c.messages_total || 0)} messages); we sent <strong>{formatBytes(c.total_bytes || 0)} B</strong>
+                Whole run: 32-bit would cost <strong>{formatBytes(c.ref32_total_bytes || 0)} B</strong>{" "}
+                {readOnly ? <>(4 bytes for each of the model&apos;s {c.d ?? "-"} numbers, in</>
+                  : <>(4 x d = {c.d ?? "-"} parameters x</>} {formatBytes(c.messages_total || 0)} messages); we sent <strong>{formatBytes(c.total_bytes || 0)} B</strong>
                 {c.total_bytes > 0 && (
                   <>
                     {" "}={" "}
@@ -107,14 +131,14 @@ export default function Communication({ snapshot }) {
                   </>
                 )}
                 .
-                {admm && c.coordinate_bytes_total > 0 && (
+                {admm && !readOnly && c.coordinate_bytes_total > 0 && (
                   <>
                     {" "}Coordinates alone, without the 8-byte header: {formatBytes(c.coordinate_bytes_total)} B ={" "}
                     {ratio(c.ref32_total_bytes, c.coordinate_bytes_total)}x less.
                   </>
                 )}
               </p>
-              <EngineNote family={family} bits={bits} d={c.d} />
+              {readOnly ? <PlainEngineNote family={family} bits={bits} d={c.d} /> : <EngineNote family={family} bits={bits} d={c.d} />}
             </div>
           </div>
         </div>
@@ -125,7 +149,7 @@ export default function Communication({ snapshot }) {
               <XAxis dataKey="round" axisLine={axis} tickLine={axis} tick={tick} />
               <YAxis axisLine={axis} tickLine={axis} tick={tick} width={56} />
               <Tooltip cursor={{ fill: "rgba(255, 196, 0, 0.12)" }} labelFormatter={roundLabel(c.per_round)} contentStyle={{ border: "1px solid #000", borderRadius: 8, fontFamily: "var(--font-body)" }} />
-              <Legend wrapperStyle={{ fontFamily: "var(--font-label)", fontSize: 12, letterSpacing: "0.133em", textTransform: "uppercase" }} />
+              <Legend formatter={legendText} wrapperStyle={{ fontFamily: "var(--font-label)", fontSize: 12, letterSpacing: "0.133em", textTransform: "uppercase" }} />
               <Bar dataKey="ref32_bytes" name="32-bit would cost" fill="var(--mc-bar-full)" isAnimationActive={false} />
               <Bar dataKey="bytes" name="Actually sent" fill="var(--mc-bar-sent)" isAnimationActive={false} />
             </BarChart>

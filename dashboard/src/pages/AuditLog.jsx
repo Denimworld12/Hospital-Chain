@@ -1,4 +1,5 @@
 import { SectionHeading, formatBytes } from "../components/ui.jsx";
+import { useReadOnly } from "../capabilities.js";
 
 function time(ts) {
   const d = new Date(ts);
@@ -11,13 +12,23 @@ function Party({ id, names }) {
   return names[id] && names[id] !== id ? <span title={id}>{names[id]}</span> : id;
 }
 
+// On a phone each row is a stack of labelled lines (styles: demo.css, "Audit log on a phone"): every cell carries its
+// column's name in data-label.
 export default function AuditLog({ snapshot }) {
+  const readOnly = useReadOnly();
   const rows = snapshot?.audit || [];
   const names = Object.fromEntries((snapshot?.nodes || []).map((n) => [n.node_id, n.display_name]));
   return (
     <section className="section">
       <div className="page">
-        <SectionHeading eyebrow="Every /update, logged by its receiver" title="Audit log" tagline="a journal of every weight update" />
+        <SectionHeading eyebrow={readOnly ? "Every model update, logged by the hospital that received it" : "Every /update, logged by its receiver"}
+          title="Audit log" tagline="a journal of every weight update" />
+        {readOnly && (
+          <p className="note" data-testid="audit-own-copy">
+            Each hospital keeps its own log, so an event every hospital goes through, such as a run finishing, appears
+            once per hospital.
+          </p>
+        )}
         <div className="journal-wrap">
           <table className="journal" data-testid="audit-log">
             <thead>
@@ -34,13 +45,13 @@ export default function AuditLog({ snapshot }) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} data-event={r.event}>
-                  <td>{time(r.ts)}</td>
-                  <td>{r.event.replaceAll("_", " ")}</td>
-                  <td>{r.round ?? "-"}</td>
-                  <td><Party id={r.sender} names={names} /></td>
-                  <td><Party id={r.receiver} names={names} /></td>
-                  <td className="num">{r.payload_bytes != null ? formatBytes(r.payload_bytes) : "-"}</td>
-                  <td className="checksum" title={r.checksum || ""}>
+                  <td data-label="Time">{time(r.ts)}</td>
+                  <td data-label="Event">{r.event.replaceAll("_", " ")}{readOnly && r.node_id && !r.receiver && <> ({names[r.node_id] || r.node_id})</>}</td>
+                  <td data-label="Round">{r.round ?? "-"}</td>
+                  <td data-label="From"><Party id={r.sender} names={names} /></td>
+                  <td data-label="To"><Party id={r.receiver} names={names} /></td>
+                  <td className="num" data-label="Bytes">{r.payload_bytes != null ? formatBytes(r.payload_bytes) : "-"}</td>
+                  <td className="checksum" data-label="Checksum" title={r.checksum || ""}>
                     {r.checksum ? `${r.checksum.slice(0, 16)}...` : "-"}
                     {r.detail?.verified === false && <span className="bad"> mismatch</span>}
                   </td>

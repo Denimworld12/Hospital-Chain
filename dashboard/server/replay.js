@@ -125,6 +125,25 @@ export function publicSnapshot(s) {
   return out;
 }
 
+// A snapshot whose model card was recorded before the card said whether every hospital had finished (no `all_done`,
+// no `max_residual`: recordings made before the hub stopped reading weights mid-run), with those two filled in from
+// what the same snapshot recorded: the largest gap between neighbours at the card's round (the consensus series),
+// and all_done when the run completed at consensus and every hospital in the chain stopped on the card's round,
+// completed. Weights are never filled in (`final` stays unset): the demo shows no model. A current card, or a
+// snapshot with no card, comes back as it is.
+export function completeModelCard(s) {
+  const m = s?.model;
+  if (!isObject(m) || !m.available || "all_done" in m) return s;
+  const row = list(s.consensus?.series, (r) => r).find((r) => r?.round === m.round);
+  const gaps = row ? Object.entries(row).filter(([k, v]) => k !== "round" && typeof v === "number").map(([, v]) => v) : [];
+  const chain = s.topology?.chain || [];
+  const members = list(s.nodes, (n) => n).filter((n) => chain.includes(n?.node_id));
+  const allDone = m.run_state === "completed" && m.converged_round != null && chain.length > 0
+    && members.length === chain.length
+    && members.every((n) => n.run_state === "completed" && n.current_round === m.round);
+  return { ...s, model: { ...m, max_residual: m.max_residual ?? (gaps.length ? Math.max(...gaps) : null), all_done: allDone } };
+}
+
 // A recording from timed snapshots ([{ t, snapshot }], t in seconds, ascending) and timed update events
 // ([{ t, rows }], rows as the /ws "update" message carries them). Every snapshot goes through publicSnapshot.
 export function encodeRecording(snapshots, updateEvents = [], { recordedAt = new Date().toISOString() } = {}) {

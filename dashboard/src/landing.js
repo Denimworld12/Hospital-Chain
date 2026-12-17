@@ -69,6 +69,14 @@ export const WAYS_IN = [
   },
 ];
 
+// On the public demo hub (src/hub.js) there are no accounts, so the organiser's way in is a hub of their own.
+export const DEMO_HUB_ORGANISER = {
+  eyebrow: "The organiser",
+  title: "Run your own network",
+  body: "This is the public demo: it has no accounts and controls nothing. To run a network of your own, set up a hub on your own computer.",
+  label: "Set up a hub",
+};
+
 export const HONEST_LIMITS =
   "A research network on public UCI heart-disease data. Not a clinical product. \"Chain\" means the training topology, not a blockchain.";
 

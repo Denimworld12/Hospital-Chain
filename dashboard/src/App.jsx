@@ -1,5 +1,4 @@
 import { useState } from "react";
-import favicon from "@assets/favicon.svg";
 import Topology from "./components/Topology.jsx";
 import StartDialog from "./components/StartDialog.jsx";
 import { PillButton } from "./components/ui.jsx";
@@ -14,13 +13,15 @@ import Models from "./pages/Models.jsx";
 import Settings from "./pages/Settings.jsx";
 import Runs from "./pages/Runs.jsx";
 import DemoBanner from "./components/DemoBanner.jsx";
+import { DemoBottomBar, DemoHeader } from "./components/DemoShell.jsx";
 import { BottomBar, ConsoleHeader, TabPages } from "./components/ConsoleShell.jsx";
+import { SkipLink } from "./components/ui.jsx";
 import { NotFound } from "./components/NotFound.jsx";
 import { Capabilities, useReadOnly } from "./capabilities.js";
 import { control, useSnapshot } from "./useSnapshot.js";
-import { Link } from "./router.js";
 import { APP_HOME, DEMO_ROUTES, pageOf } from "./routes.js";
 import { configuredEngines, runStateLabel, startReadiness } from "./overview.js";
+import { demoRunLabel } from "./demoCopy.js";
 
 // The run's state in one line, on every demo page (read-only: the demo has no buttons). The organiser's Start,
 // Pause and Stop live on the Runs tab (pages/Runs.jsx). Start opens the Start dialog (engine and hospitals first);
@@ -54,7 +55,8 @@ function ControlStrip({ snapshot, connection, onStart }) {
       <div className="page control-strip__inner">
         <div className="control-strip__status">
           <span className="control-strip__run" data-testid="run-state">
-            {run ? `${run.run_id} / ${runStateLabel(state)} / ${run.engine || snapshot?.engine}` : "No training run yet"}
+            {readOnly ? demoRunLabel(run)
+              : run ? `${run.run_id} / ${runStateLabel(state)} / ${run.engine || snapshot?.engine}` : "No training run yet"}
             {!running && !readOnly && engines.length > 0 && <span data-testid="configured-engine"> / next run: {engines.join(", ")}</span>}
             {run?.missing?.length > 0 && (
               <span className="bad" data-testid="run-missing">
@@ -100,20 +102,6 @@ function ControlStrip({ snapshot, connection, onStart }) {
   );
 }
 
-// The read-only demo's top bar: its pages in one row (no organiser groups, no log out).
-function DemoNav({ route }) {
-  return (
-    <nav className="nav" aria-label="Demo pages">
-      {DEMO_ROUTES.map((r) => (
-        <Link key={r.path} to={r.path} className={`nav__item${route === r.path ? " nav__item--active" : ""}`}
-          aria-current={route === r.path ? "page" : undefined}>
-          {r.label}
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
 // The organiser console, under /app (main.jsx renders it only for a signed-in organiser); route is the page's path.
 // Its frame is the five tabs (components/ConsoleShell.jsx); a path that is no console page shows the not-found page.
 // Start, Pause and Stop live on the Runs tab (pages/Runs.jsx); every page's header carries the run chip.
@@ -133,29 +121,19 @@ export default function App({ route, username, onLogout, demo = false }) {
   return (
     <Capabilities.Provider value={{ readOnly: demo }}>
       {demo ? (
-        <header className="topbar">
-          <div className="page topbar__inner">
-            <Link className="brand" to="/">
-              <img src={favicon} alt="" width="28" height="28" />
-              <span>MedChain</span>
-            </Link>
-            {!realHub && <DemoNav route={route} />}
-            {!realHub && (
-              <span className={`live live--${connection === "live" ? "demo" : connection}`}>
-                {connection === "live" ? "Demo" : connection}
-              </span>
-            )}
-          </div>
-        </header>
+        <DemoHeader route={route} connection={connection} realHub={realHub} />
       ) : (
-        <ConsoleHeader route={route} snapshot={snapshot} connection={connection} username={username} onLogout={onLogout} />
+        <>
+          <SkipLink />
+          <ConsoleHeader route={route} snapshot={snapshot} connection={connection} username={username} onLogout={onLogout} />
+        </>
       )}
       {demo && <DemoBanner loop={snapshot?.demo} connection={connection} />}
       {!demo && <TabPages route={route} />}
       {/* the demo shows nothing until its first frame: no placeholder engine or "0 of 0 hospitals" */}
       {demo && !waiting && <ControlStrip snapshot={snapshot} connection={connection} onStart={start} />}
       {!demo && <StartDialog open={starting} snapshot={snapshot} connection={connection} onClose={() => setStarting(false)} />}
-      <main hidden={waiting} className={demo ? undefined : "console-main"}>
+      <main hidden={waiting} className={demo ? undefined : "console-main"} id="main" tabIndex={-1}>
         {!demo && !page && <NotFound path={route} to={APP_HOME} label="Go to Network" />}
         {!demo && page === "network" && (
           <Network snapshot={snapshot} connection={connection} username={username} onStart={start} />
@@ -182,6 +160,7 @@ export default function App({ route, username, onLogout, demo = false }) {
         </div>
       </footer>
       {!demo && <BottomBar route={route} />}
+      {demo && !realHub && <DemoBottomBar route={route} />}
     </Capabilities.Provider>
   );
 }
