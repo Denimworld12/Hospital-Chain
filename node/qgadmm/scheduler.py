@@ -514,7 +514,9 @@ class ChainRoundScheduler(Runner):
                                   "reason": "no packet within round_timeout_s or neighbour down; reused the stale mirror",
                                   "engine": self.engine.label})
         if self.converged_round is None and self._own_converged() and self._detect_consensus():
-            self._propose_stop(r + len(self.pos.chain) + 1)
+            # the lead covers the gossip hops plus a fresh streak, so a neighbour whose residuals wobble at the
+            # noise floor can still confirm the stop with its own evidence before the agreed round
+            self._propose_stop(r + len(self.pos.chain) + 1 + CONVERGED_STREAK)
             self.db.audit(node_id=self.cfg.node_id, event="consensus_detected", run_id=run_id, round_num=r,
                           detail={"converged_round": self.converged_round, "stop_at": self.stop_at,
                                   "epsilon": self.cfg.epsilon, "engine": self.engine.label, "epoch": self.epoch,

@@ -18,6 +18,7 @@ from node.engine import NeighborUpdate
 from node.qgadmm import quantizer as qz
 from node.qgadmm import engine as qengine
 from node.qgadmm.engine import QGADMMEngine, fingerprint
+from node.qgadmm.scheduler import CONVERGED_STREAK
 from node.qgadmm.state import ChainPosition
 from node.trainer import LocalTrainer
 from test_qgadmm import SLICES
@@ -396,7 +397,7 @@ def test_no_stop_from_stale_edges_even_when_the_whole_view_looks_converged(tmp_p
     for r in (5, 6, 7):  # the same view with the exchange completing: now it is real consensus
         a._absorb(view({r: {"hospital-b|hospital-c": 0.0, "hospital-c|hospital-d": 0.0}}), "hospital-b")
         finish(a, r, completed={"hospital-b"})
-    assert a.converged_round == 7 and a.stop_at == 7 + len(CHAIN4) + 1
+    assert a.converged_round == 7 and a.stop_at == 7 + len(CHAIN4) + 1 + CONVERGED_STREAK
 
 
 def test_an_offer_needs_my_own_consensus_and_a_stale_one_is_dropped(tmp_path):
