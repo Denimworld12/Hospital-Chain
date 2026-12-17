@@ -213,10 +213,13 @@ def test_flapping_neighbour_holds_the_run_each_time_and_it_still_finishes(chain)
     for k in range(3):
         wait_until(lambda: nodes["hospital-a"].runner.current_round >= 4 + 6 * k, 60, f"round {4 + 6 * k}")
         cut.on = True
-        wait_until(lambda: nodes["hospital-a"].status().get("waiting"), 20, f"wait {k + 1}")
+        # both neighbours of hospital-b must hold before the cut heals, or one of them sees no wait this time
+        wait_until(lambda: all(nodes[n].status().get("waiting") for n in ("hospital-a", "hospital-c")), 20,
+                   f"wait {k + 1}")
         time.sleep(1.0)
         cut.on = False
-        wait_until(lambda: not nodes["hospital-a"].status().get("waiting"), 20, f"resume {k + 1}")
+        wait_until(lambda: not any(nodes[n].status().get("waiting") for n in ("hospital-a", "hospital-c")), 20,
+                   f"resume {k + 1}")
     wait_until(lambda: ended(nodes), 120, "the run finishes", 0.2)
     for n in ("hospital-a", "hospital-c"):
         s = nodes[n]
@@ -224,8 +227,12 @@ def test_flapping_neighbour_holds_the_run_each_time_and_it_still_finishes(chain)
         assert not s.db.events("round_degraded")
         waits, ends = s.db.events("run_waiting"), s.db.events("run_wait_ended")
         assert len(ends) == 3 and {e["detail"]["outcome"] for e in ends} == {"continued"}
-        assert len({w["detail"]["since"] for w in waits}) == 3 and {tuple(w["detail"]["for"]) for w in waits} == {
-            ("hospital-b",)}, "three waits, each naming hospital-b"
+        # hospital-c may also be waiting on hospital-a, which is itself held at the boundary by the cut
+        named = {("hospital-b",)} if n == "hospital-a" else {("hospital-b",), ("hospital-a",)}
+        assert len({w["detail"]["since"] for w in waits}) == 3 and {tuple(w["detail"]["for"]) for w in waits} <= named, (
+            "three waits, each naming a silent neighbour")
+        if n == "hospital-a":
+            assert {tuple(w["detail"]["for"]) for w in waits} == named
         totals = [e["detail"]["total_waited_s"] for e in ends]
         assert totals == sorted(totals) and totals[0] > 0, "every wait in the run adds to the total"
 
