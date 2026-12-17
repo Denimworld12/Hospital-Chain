@@ -88,7 +88,11 @@ def main(argv: list[str] | None = None) -> int:
     if not wait_until_out(cfg, ctx):
         print(f"the directory took {cfg.node_id} out, but its node has not reached the boundary yet; it stays out "
               "either way", file=sys.stderr)
-    print(f"{cfg.node_id} left the network and stays out, also after a restart; {left.REJOIN_HOW}")
+    print(f"\n{cfg.node_id} left the network. What that means:\n"
+          "  - the chain goes on without it: its two neighbours connect to each other directly;\n"
+          "  - it stays out: a restart, a reboot or running the installer again does not put it back, and the\n"
+          "    hub refuses it too;\n"
+          f"  - {left.REJOIN_HOW}.")
     return 0
 
 

@@ -24,7 +24,8 @@ What it does, and only this:
     POST /admin/members/{id}/leave
                      the organiser asks a running hospital to leave: relayed to that node's own
                      POST /membership/leave with the directory's pinned certificate (a node takes
-                     that call only from itself or from the directory).
+                     that call only from itself or from the directory). Kept like any leave: the
+                     hospital stays out until its own operator rejoins; the organiser cannot undo it.
 
 A registration's answer also carries the SHA-256 of that hospital's own control token: the
 dashboard's credential on that one node, which it then accepts on /round/*, /assess* and

@@ -8,6 +8,7 @@ dir (`<node_id>.left.json`, node/left.py) and in the directory's store. Only an 
 """
 
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -51,6 +52,7 @@ def test_a_hospital_that_left_stays_out_after_its_node_restarts(net):
     wait_until(lambda: not c.status()["in_chain"], 20, "c is out")
     assert left.read(c.cfg)["left"] is True, "the leave is kept in the node's state dir"
     before = len(registrations(net, "hospital-c"))
+    events_before = len(net.directory.store.events(10000))
 
     c = restart(net, "hospital-c")
     time.sleep(1.5)  # a node that registered would be back in the chain by now
@@ -59,7 +61,12 @@ def test_a_hospital_that_left_stays_out_after_its_node_restarts(net):
     assert not st["in_chain"]
     assert directory_chain(net) == ["hospital-a", "hospital-b"], "the restart did not put c back"
     assert len(registrations(net, "hospital-c")) == before, "c did not even ask the directory"
-    assert c.db.events("left_stays_out")
+    # not even a refused attempt: the node itself kept c out (the directory's 409 is only the backstop, for a node
+    # that lost its file, or a directory that lost its record)
+    every = net.directory.store.events(10000)  # newest first
+    new = every[:len(every) - events_before]
+    assert not [e for e in new if e["node_id"] == "hospital-c"], new
+    assert [e["detail"]["why"] for e in c.db.events("left_stays_out")] == ["left before this start"]
 
 
 def test_the_directory_refuses_a_hospital_that_left_until_it_asks_to_rejoin(net, monkeypatch):
@@ -114,3 +121,31 @@ def test_the_leave_command_waits_until_the_hospital_is_out(net, monkeypatch, cap
     assert "left the network" in capsys.readouterr().out
     assert leave_cli.main([]) == 0, "already left: Leave again still lets the stop run"
     assert directory_chain(net) == ["hospital-a", "hospital-b"]
+
+
+def test_the_leave_command_mid_run_returns_only_once_the_boundary_has_passed(net, monkeypatch, capsys):
+    """During a run the leave lands a few rounds ahead: the command waits for it, so the `down` after it never stops
+    a hospital its neighbours still train with."""
+    net.up(*ABC)
+    net.start("hospital-a")
+    b = net.nodes["hospital-b"]
+    wait_until(lambda: b.runner.current_round >= 3, 60, "round 3")
+    monkeypatch.setenv("NODE_CONFIG", str(net.cfgs["hospital-b"]))
+    assert leave_cli.main([]) == 0
+    at = net.directory.store.latest().effective_round
+    assert at is not None and at > 3, "the leave was scheduled for a round boundary ahead"
+    st = b.status()
+    assert not st["in_chain"] and not st["pending_epochs"] and st["run_state"] == "left", st
+    assert max(m["round_num"] for m in b.db.metrics) == at - 1, "b trained up to the boundary before the command returned"
+    out = capsys.readouterr().out
+    assert f"training on until round {at}" in out and "stays out" in out and "--rejoin" in out
+
+
+@pytest.mark.parametrize("damaged", ["", "{", "[]", '{"left": "yes"}', '{"rejoin": true}'])
+def test_a_damaged_left_file_still_counts_as_a_leave(tmp_path, damaged):
+    """Fail closed: a hospital that withdrew never comes back because its record got damaged."""
+    cfg = SimpleNamespace(state_dir=str(tmp_path), node_id="hospital-c")
+    left.path(cfg).write_text(damaged)
+    assert left.has_left(cfg) and not left.wants_rejoin(cfg)
+    left.clear(cfg)
+    assert left.read(cfg) is None and not left.has_left(cfg)

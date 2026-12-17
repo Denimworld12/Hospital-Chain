@@ -85,5 +85,7 @@ def when(ts) -> str:
 
 
 def describe(cfg: NodeConfig, rec: dict) -> str:
-    """One plain line for the log, /status and the install scripts."""
-    return f"{cfg.node_id} left the network on {when(rec.get('left_at'))} and stays out; {REJOIN_HOW}"
+    """One plain line for the log, /status and the install scripts. A leave the organiser asked for from the
+    dashboard (relayed by the directory) is kept the same way as the hospital's own."""
+    return (f"{cfg.node_id} left the network on {when(rec.get('left_at'))} (by its own Leave, or one the organiser "
+            f"asked for) and stays out, also after a restart; {REJOIN_HOW}")
