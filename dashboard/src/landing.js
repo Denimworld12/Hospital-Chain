@@ -1,0 +1,70 @@
+// The public landing page's words and where its actions go (pages/Landing.jsx renders them). Plain data
+// only, so node --test checks the copy: the four ways in, the honest limits, and that the numbers match
+// the measured results in experiments/out/summary.json.
+//
+// The landing page shows no live data and takes nothing from the visitor: no form, no join code (a
+// hospital types its code only into the installer on its own computer), no server call, no live stream.
+
+import { HOW_IT_WORKS, JOIN, SIGN_IN } from "./routes.js";
+
+// The public pages the landing page sends people to (routes.js): How it works and the hospital guide are
+// public pages of their own, like this one. The recorded demo is not built yet: until it is, its action has
+// no address (to: null) and the page shows "Demo coming soon" as plain text, never a link that goes nowhere.
+
+// The four ways in, in the order the hero shows them (sign in also sits top right).
+export const ACTIONS = [
+  { id: "join", label: "Join as a hospital", to: JOIN, variant: "primary" },
+  { id: "how", label: "How it works", to: HOW_IT_WORKS, variant: "secondary" },
+  { id: "demo", label: "Demo coming soon", to: null, variant: "soon" },
+  { id: "signin", label: "Sign in", to: SIGN_IN, variant: "link" },
+];
+
+export const NAV = [
+  { label: "How it works", to: HOW_IT_WORKS },
+  { label: "Join as a hospital", to: JOIN },
+];
+
+export const STEPS = [
+  { title: "Train at home", body: "Each hospital trains the model on its own patients, on its own computer." },
+  { title: "Share updates, not records", body: "Training never sends a patient row anywhere: signed, compressed model updates go only to the hospital's neighbours in the chain. The organiser's hub also gets training numbers (loss, accuracy, row counts) and, when it asks, model weights, never rows." },
+  { title: "Agree on one model", body: "Step by step the chain reaches one shared model that every hospital holds." },
+  { title: "Join or leave any time", body: "A hospital can join with a one-time code from its organiser and can leave whenever it wants, even mid-run." },
+];
+
+// Measured: Q-GADMM with 2-bit updates against 32-bit floats (summary.json, payload_ratio_vs_32bit,
+// measured_d16_b2): at today's 16-weight model each update is 5.3x smaller. The larger-model figures in
+// by_bits are packet-size arithmetic, not a trained model, and the copy says so.
+export const PAYLOAD_RATIO = 5.3;
+export const LARGE_MODEL_RATIO = 16;
+
+export const PROOF = [
+  { figure: `${PAYLOAD_RATIO}×`, label: "smaller updates", body: `than 32-bit at today's model size (2-bit Q-GADMM, measured); packet arithmetic puts it near ${LARGE_MODEL_RATIO}× for much larger models.` },
+  { figure: "TLS", label: "plus signed updates", body: "Hospitals talk over TLS with pinned certificates, and each update is signed by the hospital that sent it." },
+  { figure: "0", label: "patient rows in an update", body: "Updates carry model parameters, never patient rows, and no central server trains the model. In this research network the hub hands each hospital its slice of the public UCI data once, when it enrols." },
+];
+
+export const WAYS_IN = [
+  {
+    id: "demo",
+    eyebrow: "Curious",
+    title: "Watch a run",
+    body: "A recorded run replayed in the real dashboard: hospitals joining, training and agreeing on one model. It is not built yet.",
+  },
+  {
+    id: "join",
+    eyebrow: "A hospital",
+    title: "Join the network",
+    body: "What you need, what runs on your computer and what leaves it. Your organiser sends the one-time code; you type it into the installer on your own computer, never into this site.",
+  },
+  {
+    id: "signin",
+    eyebrow: "The organiser",
+    title: "Run the network",
+    body: "Sign in to watch the live network, start a training run and invite hospitals.",
+  },
+];
+
+export const HONEST_LIMITS =
+  "A research network on public UCI heart-disease data. Not a clinical product. \"Chain\" means the training topology, not a blockchain.";
+
+export const action = (id) => ACTIONS.find((a) => a.id === id);

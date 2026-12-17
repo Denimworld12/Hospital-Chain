@@ -1,0 +1,207 @@
+/* The public landing page (Landing.jsx). Tokens only (design/tokens.css); layering cream -> white -> indigo. */
+
+.landing__nav {
+  align-items: center;
+}
+
+.landing__signin {
+  padding: var(--spacing-12) var(--spacing-24);
+}
+
+/* Burnt orange on cream is 2.8:1, too faint for 13px button text (WCAG AA needs 4.5:1). On this page the
+   outlined button uses the same orange darkened to 70% (about 5.3:1 on cream, 5.6:1 on white). */
+.landing .pill--secondary {
+  color: color-mix(in srgb, var(--color-burnt-orange) 70%, var(--color-ink-black));
+  border-color: color-mix(in srgb, var(--color-burnt-orange) 70%, var(--color-ink-black));
+}
+
+/* a way in whose page is not built yet: a label, not a link */
+.landing__soon {
+  align-self: center;
+  padding: var(--spacing-8) var(--spacing-16);
+}
+
+.landing__way .landing__soon {
+  align-self: flex-start;
+}
+
+.landing__link {
+  font-family: var(--font-label);
+  font-size: var(--mc-button-text);
+  letter-spacing: var(--mc-nav-tracking);
+  text-transform: uppercase;
+  color: var(--color-deep-indigo);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  align-self: center;
+}
+
+.landing__link:focus-visible {
+  outline: 2px solid var(--color-honey-gold);
+  outline-offset: 3px;
+}
+
+.landing__illo {
+  z-index: 0;
+  opacity: 0.85;
+}
+
+.landing__illo--network {
+  width: 220px;
+  right: 24px;
+  top: 40px;
+}
+
+.landing__illo--hospital {
+  width: 180px;
+  right: -60px;
+  bottom: -40px;
+}
+
+/* ---- Four steps --------------------------------------------------------- */
+
+.landing__steps {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-24);
+}
+
+.landing__step {
+  border: var(--mc-hairline);
+  box-shadow: none;
+}
+
+.landing__step p {
+  margin: 0;
+  font-size: var(--text-body-sm);
+  line-height: var(--leading-body-sm);
+}
+
+.landing__step-n {
+  display: block;
+  font-family: var(--font-display);
+  font-size: var(--text-heading);
+  line-height: 1;
+  color: var(--color-burnt-orange);
+}
+
+.landing__step-title,
+.landing__way-title {
+  font-family: var(--font-label);
+  font-weight: 500;
+  font-size: var(--text-body);
+  letter-spacing: var(--mc-nav-tracking);
+  text-transform: uppercase;
+  color: var(--color-deep-indigo);
+  margin: var(--spacing-8) 0;
+}
+
+.landing__more {
+  position: relative;
+  z-index: 1;
+  margin: var(--spacing-32) 0 0;
+  font-size: var(--text-body-sm);
+}
+
+/* ---- Proof strip: the one dark section ---------------------------------- */
+
+.landing__proof {
+  background: var(--color-deep-indigo);
+  color: var(--color-pure-white);
+}
+
+.landing__proof-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-40);
+}
+
+.landing__proof .eyebrow {
+  color: var(--color-honey-gold);
+}
+
+.landing__figure {
+  font-family: var(--font-display);
+  font-size: var(--text-display);
+  line-height: var(--leading-display);
+  margin: 0 0 var(--spacing-12);
+}
+
+.landing__fact-body {
+  margin: 0;
+  font-size: var(--text-body-sm);
+  line-height: var(--leading-body-sm);
+}
+
+/* ---- Three ways in ------------------------------------------------------ */
+
+.landing__ways {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-32);
+}
+
+.landing__way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--spacing-24);
+}
+
+.landing__way p:not(.eyebrow) {
+  flex: 1;
+  margin: 0 0 var(--spacing-24);
+  font-size: var(--text-body-sm);
+  line-height: var(--leading-body-sm);
+}
+
+/* the honest-limits line, under the hero's actions */
+.landing__limits {
+  max-width: 440px;
+  margin-top: var(--spacing-24);
+  padding-left: var(--spacing-12);
+  border-left: 2px solid var(--color-burnt-orange);
+}
+
+.landing__footnote {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .landing__steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .landing__proof-grid,
+  .landing__ways {
+    grid-template-columns: 1fr;
+  }
+
+  .landing__illo {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  /* keep the top bar to one row: the page's own links cover the nav, Sign in stays */
+  .landing__nav .nav__item {
+    display: none;
+  }
+
+  .landing .hero__accent {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .landing__steps {
+    grid-template-columns: 1fr;
+  }
+}

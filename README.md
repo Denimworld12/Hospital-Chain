@@ -376,7 +376,18 @@ model weights can say something about the data they were trained on.
 
 ### 2. Open the dashboard
 
-Open <http://localhost:8080> in a browser. It opens on MedChain's public landing page;
+Open <http://localhost:8080> in a browser. It opens on MedChain's public landing page:
+what MedChain does in four steps, the measured numbers (each 2-bit Q-GADMM update is 5.3x
+smaller than 32-bit at today's model size, `experiments/out/summary.json`; the near-16x for
+much larger models is packet arithmetic), an honest-limits line (a research network on public
+UCI data, not a clinical product, not a blockchain) and four ways in: **JOIN AS A HOSPITAL**
+(`/join`), **HOW IT WORKS** (`/how-it-works`), the recorded demo (shown as "Demo coming soon",
+not a link, until it is built) and **SIGN IN**. Its copy claims only what the network does:
+training never sends a patient row anywhere, the hub also gets training numbers, proofs and
+(when it asks) model weights, and in this research network the hub hands each hospital its
+slice of the public UCI data once, at enrolment. The
+landing page has no form: a hospital's join code goes only into the installer on its own
+computer, never into the site.
 **SIGN IN** goes to the sign-in page (`/signin`), and after logging in the dashboard
 opens under `/app` (`/app/training`, `/app/nodes`, `/app/join-codes` and so on: each page
 has its own address, so a reload or a bookmark comes back to it, and a bookmark from before
@@ -386,7 +397,7 @@ files: they show no live data. Everything with data needs the admin's session: e
 (`dashboard/server/auth.js`), and a signed-out visit to an `/app` page goes to the
 sign-in page first and back to that page after.
 
-![The public landing page at the hub's address: MedChain, collaborative training network, and SIGN IN](docs/screenshots/landing.png)
+![The public landing page at the hub's address: MedChain, collaborative training network, with JOIN AS A HOSPITAL, HOW IT WORKS, DEMO COMING SOON, SIGN IN and the honest-limits line](docs/screenshots/landing.png)
 
 Two more public pages explain MedChain to anyone, with no account: **How it works**
 (`/how-it-works`: the four steps, the [architecture and round-flow figures](#how-it-fits-together),
