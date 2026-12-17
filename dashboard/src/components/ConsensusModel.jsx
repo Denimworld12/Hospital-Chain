@@ -72,15 +72,21 @@ export default function ConsensusModel({ runId }) {
             </dl>
             <p className="consensus__meta">
               Each hospital scores its copy on its own held-out patients, which never leave it; the score here is
-              their patient-weighted mean. Largest weights:{" "}
-              {top.map((x, i) => (
-                <span key={x.f}>
-                  {i > 0 && ", "}
-                  <code>{x.f}</code> {x.w >= 0 ? "+" : ""}
-                  {num(x.w, 2)}
-                </span>
-              ))}
-              . Each hospital serves its copy at <code>GET /model</code>.
+              their patient-weighted mean.{" "}
+              {top.length > 0 && (
+                <>
+                  Largest weights:{" "}
+                  {top.map((x, i) => (
+                    <span key={x.f}>
+                      {i > 0 && ", "}
+                      <code>{x.f}</code> {x.w >= 0 ? "+" : ""}
+                      {num(x.w, 2)}
+                    </span>
+                  ))}
+                  .{" "}
+                </>
+              )}
+              Each hospital serves its copy at <code>GET /model</code>.
             </p>
           </>
         ) : (

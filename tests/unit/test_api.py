@@ -157,3 +157,28 @@ def test_without_tls_a_node_needs_the_shared_secret(tmp_path):
     p.write_text(p.read_text() + "shared_secret: s\nadmin_token_sha256: not-a-hash\n")
     with pytest.raises(ValueError, match="admin_token_sha256"):
         load_config(p)
+
+
+def test_model_endpoint_serves_an_mlp_node(tmp_path):
+    """GET /model with `model: mlp`: the held-out score uses the MLP itself, and its weights are not labelled
+    as one weight per feature."""
+    cfg = tmp_path / "node.yaml"
+    cfg.write_text(f"""node_id: test-node
+port: 18997
+data_slice: {ROOT / 'data/slices/hospital-a.csv'}
+shared_secret: {SECRET}
+engine: qgadmm
+bits: 8
+model: mlp
+chain: [test-node, peer]
+checkpoint_dir: {tmp_path / 'ckpt'}
+neighbours:
+  - id: peer
+    url: http://127.0.0.1:9
+""")
+    with TestClient(create_app(load_config(cfg), database=NullDatabase())) as c:
+        m = c.get("/model", headers=AUTH).json()
+        assert m["model"] == "mlp" and len(m["model_spec"]) == 32 and len(m["weights"]) == 545
+        assert m["features"] == [] and len(m["inputs"]) == 15
+        assert m["held_out"]["n_test"] == 76 and 0 <= m["held_out"]["auc"] <= 1
+        assert c.get("/status").json()["model_spec"] == m["model_spec"]

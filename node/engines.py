@@ -46,7 +46,7 @@ def build_engine(cfg: NodeConfig, trainer: LocalTrainer) -> Engine:
     return QGADMMEngine(
         trainer.X_train, trainer.y_train, trainer.X_test, trainer.y_test,
         position=pos, rho=cfg.rho, alpha=cfg.alpha, bits=bits, local_epochs=cfg.local_epochs, lr=cfg.lr,
-        seed=seed,
+        seed=seed, model=cfg.model,
     )
 
 
