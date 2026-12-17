@@ -530,7 +530,8 @@ class ChainRoundScheduler(Runner):
         if model != self.engine.spec_hash:  # same d is not the same model: never adopt another model's weights
             log.error("snapshot from %s refused: model spec %s, mine is %s", m, model, self.engine.spec_hash)
             self.db.audit(node_id=self.cfg.node_id, event="snapshot_rejected", run_id=self.run_id, sender=m,
-                          receiver=self.cfg.node_id, detail={"reason": f"model spec {model} is not {self.engine.spec_hash}"})
+                          receiver=self.cfg.node_id,
+                          detail={"reason": f"model spec {model} is not {self.engine.spec_hash}"})
             return None
         snap = qengine.parse_snapshot(body, self.engine.d, int(resp.headers[wire.H_SEQ]),
                                       int(resp.headers[wire.H_MIRROR_SEQ]))
