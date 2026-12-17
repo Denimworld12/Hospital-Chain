@@ -38,7 +38,7 @@ const CARDS = [
     + "slices."],
   ["What the organiser can do",
     "Start, pause and stop runs; admit and remove hospitals; read each node's model, its scores and its proof "
-    + "of origin; send a node risk assessments; and, in this release, hand each hospital its data slice."],
+    + "of origin; and, in this release, hand each hospital its data slice."],
   ["What the organiser can't do",
     "Hold a hospital's private keys: a hospital that joins with a code makes its own on its own computer. Use the "
     + "dashboard's credential for one node to reach another. Swap a hospital's key unnoticed everywhere: "

@@ -1,7 +1,7 @@
 import { SectionHeading } from "../components/ui.jsx";
 import { checkInStatus, snapshotTime } from "../memberStatus.js";
 
-// Signed check-ins (Security tab, /app/security/check-ins; also the demo's /demo/nodes): proof of origin, what each
+// Signed check-ins (the demo's /demo/nodes; the console lists them on the Security tab): proof of origin, what each
 // hospital's own machine says about itself, in messages signed with the key that signs its training updates and
 // checked by the observer against the key the directory has on record (node/proof.py). Nothing here comes from the
 // dashboard or from a button press. Removing a member is on the Network tab; a hospital's host facts (computer

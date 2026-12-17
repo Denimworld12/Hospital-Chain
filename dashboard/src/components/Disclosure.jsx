@@ -11,7 +11,6 @@ export const LEAVES = [
   "During a run, your model's round, residual and its score on your held-out patients: numbers, never its weights.",
   "Your trained model's weights only after every hospital on the run has finished at consensus, when the "
     + "organiser's dashboard asks one hospital for the agreed model.",
-  "The answer to each risk assessment the organiser's dashboard sends your node (it stores none).",
 ];
 
 export const STAYS = [
