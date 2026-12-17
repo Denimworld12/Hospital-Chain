@@ -28,7 +28,7 @@ export const APP_TABS = [
     key: "network", label: "Network", path: "/app/network",
     pages: [
       { path: "/app/network", page: "network", label: "Members" },
-      { path: "/app/network/join-codes", page: "join-codes", label: "Join codes" },
+      { path: "/app/network/join-codes", page: "join-codes", label: "Invites" },
     ],
   },
   {

@@ -51,12 +51,16 @@ function CopyButton({ text, label = "Copy", testId }) {
 
 // The one command a hospital runs, for its own system. The hub says whether its release carries the native downloads
 // (install.native): then they lead and Docker is the alternative; otherwise Docker leads.
-function CommandList({ commands, id, systems, lead }) {
+// Without the hub's address a command cannot run as it is (its placeholder would hang a shell at a quote prompt
+// or fail): no copy button then.
+function CommandList({ commands, id, systems, lead, label = (s) => s.label, copyable = true }) {
   return systems.map((s) => (
     <div key={s.id} data-testid={`${id}-${s.id}`}>
       <p>{lead(s)}</p>
       <pre className="join-code__cmd">{commands[s.id]}</pre>
-      <CopyButton text={commands[s.id]} label={`Copy the ${s.label} command`} testId={`copy-${id}-${s.id}`} />
+      {copyable && (
+        <CopyButton text={commands[s.id]} label={`Copy the ${label(s)} command`} testId={`copy-${id}-${s.id}`} />
+      )}
     </div>
   ));
 }
@@ -66,7 +70,8 @@ export function InstallCommands({ install }) {
   const commands = installCommands(install);
   const dockerSystems = SYSTEMS.filter((s) => s.id !== "linux");
   const native = (
-    <CommandList commands={commands.native} id="install" systems={SYSTEMS} lead={(s) => `${s.label} (${s.where}):`} />
+    <CommandList commands={commands.native} id="install" systems={SYSTEMS} lead={(s) => `${s.label} (${s.where}):`}
+      copyable={commands.known} />
   );
   const docker = (
     <CommandList
@@ -74,11 +79,21 @@ export function InstallCommands({ install }) {
       id="install-docker"
       systems={dockerSystems}
       lead={(s) => `${s.id === "macos" ? "macOS or Linux" : s.label}, with Docker running:`}
+      label={(s) => (s.id === "macos" ? "macOS / Linux" : s.label)}
+      copyable={commands.known}
     />
   );
   return (
     <div className="card join-code">
       <p className="field__label">On the hospital's computer</p>
+      {!commands.known && (
+        <p role="alert" data-testid="hub-address-unknown">
+          This hub does not know its own address, so these commands cannot run as they are. Set{" "}
+          <code>HUB_ADDRESS</code> in <code>kits/directory/hub.env</code> to this laptop&apos;s{" "}
+          <code>tailscale ip -4</code>, then restart the dashboard: run <code>make hub</code> again. (The
+          single-machine stack, <code>make up</code>, runs its hospitals on this computer and has no hub address.)
+        </p>
+      )}
       {install.native ? (
         <>
           {native}
@@ -134,7 +149,7 @@ export default function JoinCodes() {
   const load = useCallback(async () => {
     const out = await call("GET", "");
     if (out.ok) setListing(out);
-    else setMessage(out.detail || "Could not load the join codes.");
+    else setMessage(out.detail || "Could not load the invites.");
   }, []);
 
   useEffect(() => {
@@ -149,7 +164,7 @@ export default function JoinCodes() {
     setMessage("");
     const out = await call("POST", "", { ttl_minutes: Number(ttl), data_slice: slice || null });
     setBusy(false);
-    if (!out.ok) return setMessage(out.detail || "Could not create a join code.");
+    if (!out.ok) return setMessage(out.detail || "Could not create an invite.");
     setCreated(out);
     load();
   };
@@ -180,7 +195,7 @@ export default function JoinCodes() {
   return (
     <section className="section">
       <div className="page">
-        <SectionHeading eyebrow="Admin" title="Join codes" tagline="one code, one hospital, four hours" />
+        <SectionHeading eyebrow="Admin" title="Invites" tagline="one join code, one hospital, four hours" />
         <div className="assess-grid">
           <form className="card assess-form" onSubmit={create} data-testid="join-code-form">
             <label className="field">
@@ -197,7 +212,7 @@ export default function JoinCodes() {
               </label>
             )}
             <div className="field--wide assess-actions">
-              <PillButton type="submit" disabled={busy}>Create a join code</PillButton>
+              <PillButton type="submit" disabled={busy}>Create an invite</PillButton>
             </div>
             {message && <p className="field--wide assess-message" role="alert">{message}</p>}
           </form>
@@ -248,7 +263,7 @@ export default function JoinCodes() {
               ))}
               {codes.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="journal__empty">No join codes yet.</td>
+                  <td colSpan={8} className="journal__empty">No invites yet.</td>
                 </tr>
               )}
             </tbody>

@@ -56,7 +56,7 @@ describe("the tiles", () => {
     assert.deepEqual(tiles, {
       online: ["1 of 4", "3 not online"],
       ready: ["1", "online with its data ready"],
-      invites: ["1", "join codes not used yet"],
+      invites: ["1", "not used yet"],
     });
   });
 
