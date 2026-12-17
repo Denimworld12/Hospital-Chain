@@ -62,6 +62,7 @@ export function startDemoHub({
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("error", () => {}); // an oversized frame is reported as an error: the socket is closed, the hub carries on
       ws.on("message", () => {}); // viewers have nothing to say: anything sent is dropped
       ws.send(JSON.stringify({ type: "snapshot", data: loop.snapshotAt(elapsed()) }));
     });

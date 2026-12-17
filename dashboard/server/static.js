@@ -21,7 +21,13 @@ export function send(res, status, body, type = "application/json", headers = {})
 
 export function serveStatic(dist, req, res) {
   const url = new URL(req.url, "http://x");
-  let file = path.normalize(path.join(dist, decodeURIComponent(url.pathname)));
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return send(res, 400, { detail: "bad request" });
+  }
+  let file = path.normalize(path.join(dist, pathname));
   if (!file.startsWith(dist)) return send(res, 403, { detail: "forbidden" });
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, "index.html");
   if (!fs.existsSync(file)) return send(res, 404, { detail: "dashboard not built" });
