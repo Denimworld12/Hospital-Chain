@@ -425,7 +425,8 @@ def frozen(nodes: list[str], run_id: str, seconds: float = 4) -> bool:
 @gossip_only
 def test_kill_node_turns_orange_and_the_run_waits_for_it():
     """R15: a hospital that drops mid-run turns orange and the run holds at the round boundary, naming it; it does
-    not train on without it. (A gossip node has no checkpoint to come back from, so the organiser ends the wait.)"""
+    not train on without it. Here the organiser ends the wait with Stop; a restarted gossip node rejoining the run
+    at the held round is covered in tests/unit/test_run_wait.py."""
     wait_idle()
     rounds = 100
     run_id = start_via_dashboard(rounds)

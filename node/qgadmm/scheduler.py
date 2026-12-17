@@ -70,7 +70,12 @@ the reason): it rejoined after a restart at a later round (`_peer_round`, so rou
 closes without its packet and round r+1 runs with it: no round is run twice), the
 directory scheduled it out of the chain (it is not waited for until the boundary that
 bridges its neighbours), or its own copy of the run is over (an agreed stop it reached
-first). The convergence test and the aligned stop rule are untouched: a held round adds
+first, or the round limit). Both ends agree on every edge's dual step even when an
+answer is lost: a resend of a packet I already counted on time (same round, sender
+and checksum, kept in `_ack_log` past the window's close) is answered "on time" again,
+never "late", so the sender takes the step I took. A packet refused for good is
+dropped at both ends (the receiver records it, Runner.refused, and says so); any other
+refusal is sent again. The convergence test and the aligned stop rule are untouched: a held round adds
 no residual to the window until it completes, and a stop is still proposed only from
 this node's own detection.
 
@@ -281,14 +286,18 @@ class ChainRoundScheduler(Runner):
         self._peer_round = {m: 0 for m in self.pos.neighbours}  # latest round seen from each neighbour
         self._peer_alive = {m: True for m in self.pos.neighbours}
         self._acked: set[tuple[int, str]] = set()  # (round, sender) packets answered on_time
+        # (round, sender) -> checksum of every packet I answered on_time, kept past the window's close: a resend of
+        # the same packet (its sender lost my answer) is answered on_time again, never "late" (review F1)
+        self._ack_log: dict[tuple[int, str], str] = {}
 
     # -- waiting for a member (R15) ---------------------------------------------
-    def _owed(self, m: str, r: int) -> bool:
-        # a neighbour that rejoined at a later round never sends (or needs) a packet for round r
-        return super()._owed(m, r) and self._peer_round.get(m, 0) <= r
+    def _awaits_update(self, m: str, r: int) -> bool:
+        # a neighbour already past round r (it rejoined at a later round) never sends its round-r packet. It is still
+        # owed the answer about mine: the resend is answered from its record of counted packets (_ack_log)
+        return self._peer_round.get(m, 0) <= r
 
     def _not_owed_because(self, m: str, r: int) -> str:
-        if super()._owed(m, r) and self._peer_round.get(m, 0) > r:
+        if self._owed(m, r) and self._peer_round.get(m, 0) > r and (r, m) not in self._refused:
             return f"rejoined from its checkpoint at round {self._peer_round[m]}"
         return super()._not_owed_because(m, r)
 
@@ -313,9 +322,15 @@ class ChainRoundScheduler(Runner):
         if not self.engine.applies_cleanly(update.sender, buffered):
             return False
         self._acked.add((update.round, update.sender))
+        self._ack_log[(update.round, update.sender)] = update.checksum
         return True
 
     async def receive(self, run_id: str, update: NeighborUpdate, meta: Mapping[str, str] | None = None) -> dict:
+        if (run_id == self.run_id and self.active
+                and self._ack_log.get((update.round, update.sender)) == update.checksum):
+            # the very packet I already counted, sent again because my answer was lost: it was counted on time, and
+            # its sender must hear the same, or it would skip this edge's dual step while I took it (lambdas split)
+            return {"participating": True, "on_time": True}
         if self._too_far_ahead(run_id, update.round):
             return await super().receive(run_id, update)
         if run_id == self.run_id and self.active and update.sender in self._peer_round:
@@ -498,6 +513,8 @@ class ChainRoundScheduler(Runner):
         """Senders of round-r packets I answered on_time (the only ones the sender counts too)."""
         counted = {m for m in got if (r, m) in self._acked}
         self._acked = {k for k in self._acked if k[0] > r}
+        keep = r - self.AHEAD_ROUNDS - len(self.pos.chain)
+        self._ack_log = {k: v for k, v in self._ack_log.items() if k[0] > keep}
         return counted
 
     def _take(self, run_id: str, upto: int) -> list[NeighborUpdate]:

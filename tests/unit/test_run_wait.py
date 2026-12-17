@@ -131,8 +131,13 @@ def test_it_resumes_by_itself_when_the_hospital_answers_again_with_nothing_lost(
     wait_until(lambda: nodes["hospital-b"].runner.current_round >= 6, 60, "round 6")
     cut.on = True
     wait_until(lambda: all(nodes[n].status().get("waiting") for n in CHAIN), 20, "every hospital waits")
-    # hospital-b, cut off, waits for both of its neighbours: each side names the one it cannot reach
-    assert nodes["hospital-b"].status()["waiting"]["for"] == ["hospital-a", "hospital-c"]
+    # each side names the one it cannot reach: a and c name hospital-b; hospital-b, cut off, names whichever of
+    # its neighbours it still needs this round (both, or one whose exchange finished just before the cut)
+    for n in ("hospital-a", "hospital-c"):
+        assert nodes[n].status()["waiting"]["for"] == ["hospital-b"]
+    w = nodes["hospital-b"].status()["waiting"]
+    assert w["for"] and set(w["for"]) <= {"hospital-a", "hospital-c"}, w
+    assert set(w["neighbours"].values()) == {"not answering"}, w
     time.sleep(2.0)
     cut.on = False
     wait_until(lambda: ended(nodes), 120, "the run finishes", 0.2)
@@ -226,13 +231,18 @@ def test_flapping_neighbour_holds_the_run_each_time_and_it_still_finishes(chain)
         assert rounds_of(s) == list(range(1, s.status()["current_round"] + 1)), f"{n} lost or repeated a round"
         assert not s.db.events("round_degraded")
         waits, ends = s.db.events("run_waiting"), s.db.events("run_wait_ended")
-        assert len(ends) == 3 and {e["detail"]["outcome"] for e in ends} == {"continued"}
-        # hospital-c may also be waiting on hospital-a, which is itself held at the boundary by the cut
-        named = {("hospital-b",)} if n == "hospital-a" else {("hospital-b",), ("hospital-a",)}
-        assert len({w["detail"]["since"] for w in waits}) == 3 and {tuple(w["detail"]["for"]) for w in waits} <= named, (
-            "three waits, each naming a silent neighbour")
-        if n == "hospital-a":
-            assert {tuple(w["detail"]["for"]) for w in waits} == named
+        # at least one wait per cut (under load a cut can also show as two short waits), and every one ended by
+        # itself when hospital-b answered again
+        assert len(ends) >= 3 and {e["detail"]["outcome"] for e in ends} == {"continued"}
+        first: dict[float, list[str]] = {}
+        for w in waits:  # a wait's later rows only update whom it names (as the chain re-forms after a heal)
+            first.setdefault(w["detail"]["since"], w["detail"]["for"])
+        assert len(first) == len(ends), "one start per wait"
+        # hospital-a names hospital-b; hospital-c may name hospital-a, for which hospital-b, held at the boundary by
+        # the cut, still waits itself
+        named = [["hospital-b"]] if n == "hospital-a" else [["hospital-b"], ["hospital-a"]]
+        assert all(f in named for f in first.values()), f"every wait starts naming a silent hospital: {first}"
+        assert ["hospital-b"] in first.values()
         totals = [e["detail"]["total_waited_s"] for e in ends]
         assert totals == sorted(totals) and totals[0] > 0, "every wait in the run adds to the total"
 
@@ -321,3 +331,167 @@ def test_organiser_removal_lets_the_waiting_run_continue_with_the_smaller_chain(
             assert "scheduled out of the chain by the directory" in deg["detail"]["why"]["hospital-b"]
     removed = [e for e in directory.store.events() if e["event"] == "member_removed"]
     assert removed and removed[0]["detail"]["by"] == "organiser"
+
+
+# -- a reply lost on the way back (review F1) ------------------------------------------------------------------
+
+def lose_one_reply(nodes, sender, receiver, after_round):
+    """The next /update from `sender` to `receiver` past `after_round` reaches it and is processed, but the reply is
+    lost on the way back (a read error after the server answered): what a real network does now and then."""
+    client = nodes[sender].runner.client
+    send, url, lost = client.send, nodes[receiver].url, []
+
+    async def lossy(request, *a, **kw):
+        resp = await send(request, *a, **kw)
+        if (not lost and str(request.url).startswith(f"{url}/update")
+                and int(request.headers.get("x-medchain-round", "0")) > after_round):
+            lost.append(int(request.headers["x-medchain-round"]))
+            raise httpx.ReadError("reply lost (test)", request=request)
+        return resp
+
+    client.send = lossy
+    return lost
+
+
+@pytest.mark.parametrize("sender,receiver", [("hospital-a", "hospital-b"), ("hospital-b", "hospital-a")])
+def test_a_lost_reply_keeps_both_ends_of_the_edge_in_step(chain, sender, receiver):
+    """The resend of a packet the receiver already counted is answered as counted, so both copies of the edge's
+    lambda take the same dual step and the run is exactly the undisturbed one."""
+    nodes, _ = chain()
+    lost = lose_one_reply(nodes, sender, receiver, after_round=5)
+    start(nodes, rounds=30)
+    wait_until(lambda: ended(nodes), 120, "the run finishes", 0.2)
+    assert lost, "no reply was lost"
+    a, b = nodes["hospital-a"].engine.state, nodes["hospital-b"].engine.state
+    assert np.array_equal(a.lambdas["hospital-b"], b.lambdas["hospital-a"]), "the edge's two lambdas differ"
+    for n in CHAIN:
+        assert not nodes[n].db.events("round_degraded"), n
+    last = nodes["hospital-a"].status()["current_round"]
+    engines = []
+    for n in CHAIN:
+        cfg = nodes[n].cfg
+        t = LocalTrainer(cfg.data_slice, test_fraction=cfg.training.test_fraction, seed=cfg.training.seed,
+                         learning_rate=cfg.training.learning_rate, local_epochs=cfg.training.local_epochs)
+        engines.append(build_engine(cfg, t))
+    simulate(engines, last, stop_on_convergence=False)
+    for n, e in zip(CHAIN, engines):
+        assert np.array_equal(e.state.theta, nodes[n].engine.state.theta), f"{n}'s model is not the undisturbed one"
+
+
+# -- a refused packet: sender and receiver agree whether the refusal is final (review F3) ------------------------
+
+def test_a_packet_refused_once_without_tls_is_sent_again_and_the_run_goes_on(chain):
+    """Without TLS the receiver cannot tell who sent a malformed packet, so it records no final refusal and keeps
+    waiting; it says so in its answer, and the sender sends the packet again instead of dropping it. Before, the
+    sender dropped it and the receiver waited for it until the wait limit ended the run."""
+    nodes, _ = chain(wait_limit_s=4.0)
+    client = nodes["hospital-a"].runner.client
+    send, url, spoiled = client.send, nodes["hospital-b"].url, []
+
+    async def spoil_once(request, *a, **kw):
+        if not spoiled and str(request.url).startswith(f"{url}/update") and \
+                int(request.headers.get("x-medchain-round", "0")) > 5:
+            spoiled.append(int(request.headers["x-medchain-round"]))
+            request.headers["X-MedChain-Dtype"] = "float32"  # refused by b: 400 unsupported dtype
+        return await send(request, *a, **kw)
+
+    client.send = spoil_once
+    start(nodes, rounds=20)
+    wait_until(lambda: ended(nodes), 120, "the run finishes", 0.2)
+    assert spoiled
+    for n in CHAIN:
+        st = nodes[n].status()
+        assert st["run_end"] is None and st["run_state"] in ("completed", ENDED_WITHOUT_CONSENSUS), (n, st)
+        assert st["current_round"] == 20 or st["run_state"] == "completed", (n, st)
+        assert not nodes[n].db.events("round_degraded"), n
+    a, b = nodes["hospital-a"].engine.state, nodes["hospital-b"].engine.state
+    assert np.array_equal(a.lambdas["hospital-b"], b.lambdas["hospital-a"])
+
+
+# -- no neighbour ends my run by what it says (review F5) --------------------------------------------------------
+
+def test_a_neighbour_that_says_it_gave_up_cannot_end_the_others_runs(chain):
+    """Hospital-b ends its own copy of the run as if at its wait limit, though nobody was waiting (a bug, or a
+    hostile hospital). Before, a and c ended within a tenth of a second, recorded as their own wait limit with 0 s
+    waited. Now b is a member they wait for, named with what it said, and their runs end only at their own wait
+    limit, with that true reason and the time they really waited."""
+    from node.runner import WaitLimitReached
+
+    nodes, _ = chain(wait_limit_s=3.0)
+    b = nodes["hospital-b"].runner
+    hold = b._hold
+
+    async def claims_wait_limit(run_id, r, **kw):
+        if r >= 5:
+            raise WaitLimitReached(b._limit_detail(r, "said so (test)"))
+        return await hold(run_id, r, **kw)
+
+    b._hold = claims_wait_limit
+    start(nodes)
+    wait_until(lambda: nodes["hospital-b"].status()["run_state"] == ENDED_WITHOUT_CONSENSUS, 60, "b ends its copy")
+    t0 = time.time()
+    a, c = nodes["hospital-a"], nodes["hospital-c"]
+    wait_until(lambda: a.status().get("waiting") and c.status().get("waiting"), 20, "a and c wait for b")
+    time.sleep(1.0)
+    for s in (a, c):
+        st = s.status()
+        assert st["run_state"] == "running", f"{s.runner.cfg.node_id} ended because hospital-b said so"
+        assert st["waiting"]["for"] == ["hospital-b"]
+        assert "wait limit" in st["waiting"]["neighbours"]["hospital-b"], st["waiting"]
+    wait_until(lambda: ended(nodes), 30, "a and c end at their own limit")
+    for s in (a, c):
+        st = s.status()
+        assert st["run_state"] == ENDED_WITHOUT_CONSENSUS and st["run_end"]["reason"] == WAIT_LIMIT
+        assert st["run_end"]["waited_s"] >= 3.0 and st["run_end"]["waiting_for"] == ["hospital-b"], st["run_end"]
+        assert "hospital-b ended" not in str(st["run_end"])
+    assert time.time() - t0 >= 2.0
+
+
+# -- gossip: a restarted hospital rejoins (review F4) ------------------------------------------------------------
+
+def test_a_restarted_gossip_hospital_rejoins_and_the_run_finishes(chain):
+    """The gossip baseline keeps no checkpoint. Before, a restarted gossip hospital never came back, and its
+    neighbours waited until the wait limit ended the run. Now it rejoins at the round they hold, with a fresh
+    local model, and the run finishes with every round run once."""
+    nodes, cfgs = chain(engine="gossip", wait_limit_s=60.0)
+    start(nodes, rounds=40)
+    wait_until(lambda: nodes["hospital-b"].runner.current_round >= 4, 60, "round 4")
+    nodes["hospital-b"].stop(abrupt=True)
+    a, c = nodes["hospital-a"], nodes["hospital-c"]
+    wait_until(lambda: a.status().get("waiting") and c.status().get("waiting"), 20, "a and c wait")
+    held = {n: nodes[n].runner.current_round for n in ("hospital-a", "hospital-c")}
+    nodes["hospital-b"] = b = NodeServer(cfgs["hospital-b"]).start()
+    (rejoined,) = wait_until(lambda: b.db.events("rejoined_run"), 30, "b rejoins")
+    assert rejoined["detail"]["rejoin_round"] == min(held.values())
+    wait_until(lambda: ended(nodes), 120, "the run finishes after the rejoin", 0.2)
+    assert {s.status()["run_state"] for s in nodes.values()} == {"completed"}
+    for n in ("hospital-a", "hospital-c"):
+        s = nodes[n]
+        assert rounds_of(s) == list(range(1, 41)), f"{n} lost or repeated a round"
+        assert not s.db.events("round_degraded")
+        assert [e["detail"]["outcome"] for e in s.db.events("run_wait_ended")] == ["continued"]
+    assert rounds_of(b) == list(range(min(held.values()), 41))
+
+
+# -- the hub's give-up time stays current (review F7) ------------------------------------------------------------
+
+def test_after_an_organiser_pause_the_hub_sees_the_later_give_up_time(chain):
+    """The hub sees a wait only through the run_waiting rows. An organiser pause during a wait moves the give-up
+    time later (paused time does not count); the node reports the new time once it runs again, so the newest row
+    agrees with GET /status. Before, the hub kept the first row's earlier time for the rest of the wait."""
+    nodes, _ = chain()
+    cut = Cut(nodes, "hospital-b")
+    start(nodes)
+    a = nodes["hospital-a"]
+    wait_until(lambda: a.runner.current_round >= 4, 60, "round 4")
+    cut.on = True
+    wait_until(lambda: a.status().get("waiting"), 20, "a waits")
+    first = a.db.events("run_waiting")[-1]["detail"]["gives_up_at"]
+    assert a.post("/round/pause", json={}).status_code == 200
+    time.sleep(7.0)
+    assert a.post("/round/resume", json={}).status_code == 200
+    wait_until(lambda: a.db.events("run_waiting")[-1]["detail"]["gives_up_at"] > first + 5, 10,
+               "a reports the later give-up time")
+    newest = a.db.events("run_waiting")[-1]["detail"]
+    assert abs(newest["gives_up_at"] - a.status()["waiting"]["gives_up_at"]) < 2.0
+    assert newest["for"] == ["hospital-b"] and newest["since"] == a.status()["waiting"]["since"]

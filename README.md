@@ -755,9 +755,8 @@ With the ADMM engines, B reloads its last checkpoint, resyncs its mirrors from
 its neighbours with one `GET /snapshot` each (audited as `snapshot_resync`,
 with the byte cost) and rejoins the run at the round after the one A and C held
 at; they go on by themselves (`run_wait_ended`), and the residuals resume falling
-to consensus. With `engine: gossip` a restarted node cannot rejoin a run in
-progress: the run waits for it until the wait limit, or until the organiser
-removes it or stops the run.
+to consensus. With `engine: gossip` (no checkpoint) B rejoins at the round A and
+C held, with a fresh local model, and the run goes on.
 
 ### Stop
 
@@ -907,16 +906,26 @@ or VPN is down, its node crashed), this is exactly what happens:
    paused at round 186 since 10:41; nothing is lost. It continues by itself when
    it is back, and ends without agreement at 12:41 if not."
 3. **Nothing is lost.** Nobody trains on a partial round, and an update that did
-   not get through is kept and sent again every `wait_retry_s` (2 s). A
+   not get through is kept and sent again every `wait_retry_s` (2 s). If the
+   update arrived but its answer was lost on the way back, the resend gets the
+   same answer as the first copy ("counted on time"), so both ends of the link
+   still take the same step. A packet the neighbour refuses for good (a bad
+   packet from a sender it has authenticated) is dropped at both ends for that
+   round, and the answer says so (`X-MedChain-Refused: final`). Any other
+   refusal leaves the neighbour still waiting for it, so it is sent again. A
    hospital's data never leaves it in any case.
 4. **It continues by itself when the hospital is back.**
    - If only the connection dropped, the held round finishes exactly as it would
      have: no round is degraded, run twice or skipped, and the models end up
      identical to those of a run that was never interrupted (tested: bit for bit).
-   - If the computer restarted, its node reloads its last checkpoint, fetches its
-     neighbours' current models (`GET /snapshot`) and rejoins at the next round.
-     The held round closes without it (one `round_degraded` row on each
+   - If the computer restarted, an ADMM node reloads its last checkpoint, fetches
+     its neighbours' current models (`GET /snapshot`) and rejoins at the next
+     round. The held round closes without it (one `round_degraded` row on each
      neighbour, saying it rejoined) and is never run twice.
+   - A restarted `engine: gossip` node has no checkpoint. It rejoins at the round
+     its neighbours hold, with a fresh local model, which the next rounds'
+     averaging pulls back towards theirs (`rejoined_run`). No round is
+     degraded or run twice.
    - Either way `run_wait_ended` records how long the run waited.
 5. **It gives up after the wait limit.** The limit is `timing: wait_limit_s` in
    the node config (or `RUN_WAIT_LIMIT_S`), 7200 s (2 hours) by default. Every
@@ -924,9 +933,11 @@ or VPN is down, its node crashed), this is exactly what happens:
    hold a run forever. Time the organiser has the run paused does not count. At
    the limit the run ends as **ended without agreement**, with
    `run_end: {reason: "wait limit", waiting_for, waited_s, round}` in `/status`
-   and a `run_ended_without_consensus` audit row with `ended: "wait limit"`. A
-   neighbour that reaches the limit first ends its neighbours' run too. Every
-   hospital keeps its data and its own progress. No agreed model comes out of
+   and a `run_ended_without_consensus` audit row with `ended: "wait limit"`.
+   Each hospital ends at its own limit. Nothing a neighbour says ends another
+   hospital's run: a neighbour whose copy of the run ended (at its own limit, by
+   a Stop, or by a failure) is waited for like a silent member, and named with
+   how it ended. Every hospital keeps its data and its own progress. No agreed model comes out of
    such a run, so the dashboard never publishes one.
 6. **While it waits, the organiser can:**
    - **Stop the run** (the bar's Stop). It goes to every hospital directly.
@@ -940,8 +951,11 @@ or VPN is down, its node crashed), this is exactly what happens:
      explicit, recorded act of the organiser, never automatic.
 
 A hospital's own leave (`python -m node.leave`) works the same way as Remove.
-A neighbour that has already finished the run (it reached an agreed stop first)
-is not waited for.
+A neighbour that has already finished the run, at the agreed stop or at the
+round limit, is not waited for. The dashboard learns of a wait from the
+`run_waiting` rows. A node writes a new one when the hospitals it waits for
+change, and when its give-up time moves by more than 5 s (an organiser pause
+moves it later), so the time the dashboard shows stays current.
 
 Where a hospital is placed affects how fast the chain agrees: a longer chain
 needs more rounds (in the committed experiments, consensus takes about 69
