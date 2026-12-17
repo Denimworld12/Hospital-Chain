@@ -43,7 +43,7 @@ export default function ConsensusModel({ runId, recorded = null }) {
     };
   }, [runId, readOnly]);
 
-  const top = card?.available && card.weights
+  const top = card?.available && card.final === true && Array.isArray(card.weights)
     ? card.features.map((f, i) => ({ f, w: card.weights[i] })).filter((x) => x.f !== "intercept")
         .sort((a, b) => Math.abs(b.w) - Math.abs(a.w)).slice(0, 5)
     : [];

@@ -14,8 +14,9 @@
 export const MODEL_API = 2;
 
 // The hospitals the all-done gate counts: every chain member, with no heartbeat filter, so a hospital that went quiet
-// counts as unreachable (weights stay hidden) instead of dropping out of the count. A hospital that left, or that the
-// organiser took out, has in_chain false.
+// counts as unreachable (weights stay hidden) instead of dropping out of the count. A hospital that left writes its
+// own row out of the chain; one the organiser removes (the directory's POST /admin/members/<id>/remove) is written out
+// by the directory (node/db.py member_removed), which no hospital can send for another.
 export const CHAIN_MEMBERS_SQL = "SELECT node_id, url FROM nodes WHERE in_chain IS NOT FALSE ORDER BY node_id";
 
 // One node's status for the card. `fetchJson(node, path)` resolves to the node's JSON answer (or throws).

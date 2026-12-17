@@ -421,3 +421,15 @@ def test_no_hospital_can_take_another_out_of_the_dashboards_model_gate():
         # a hospital still writes its own row (how a removed node that starts again comes back)
         assert client.post("/ingest", headers={"Authorization": f"Bearer {own['evil']}"},
                            json={"node_id": "evil", "items": [out("evil")]}).json()["applied"] == 1
+
+
+def test_the_directorys_removal_takes_the_hospital_out_of_the_rows_the_model_gate_counts():
+    """member_removed writes exactly what dashboard/server/model.js CHAIN_MEMBERS_SQL filters on (in_chain IS NOT
+    FALSE), for that one hospital."""
+    from pathlib import Path
+
+    db = RecordingDatabase()
+    db.member_removed(node_id="hospital-c")
+    assert db.writes == [("UPDATE nodes SET in_chain = false WHERE node_id = %s", ("hospital-c",))]
+    gate_sql = (Path(__file__).resolve().parents[2] / "dashboard/server/model.js").read_text()
+    assert 'WHERE in_chain IS NOT FALSE' in gate_sql

@@ -222,3 +222,25 @@ test("a final model read when every hospital was done stays shown, and is not fe
   assert.equal(out.final, true);
   assert.deepEqual(out.weights, [1, 2]);
 });
+
+test("a dead hospital keeps the gate closed until the organiser removes it; a live one still running keeps it closed", async () => {
+  // the hospitals the gate asks are CHAIN_MEMBERS_SQL's rows: the organiser's removal (the directory) marks a gone
+  // hospital's row out of the chain, so it is no longer among them
+  const dead = async (n) => {
+    if (n.node_id === "c") throw new Error("connect ETIMEDOUT");
+    return done(n.node_id);
+  };
+  const rec = recorder();
+  assertNoRelease(rec, await consensusModel([node("a"), node("b"), node("c")], dead, rec.fn));
+  const calls = [];
+  const after = await consensusModel([node("a"), node("b")], dead, async (n) => {
+    calls.push(n.node_id);
+    return finalOf(n.node_id);
+  });
+  assert.deepEqual(calls, ["a"], "removed: the agreed model is released and read");
+  assert.equal(after.final, true);
+  const live = recorder();
+  const gated = await consensusModel([node("a"), node("b"), node("c")],
+    async (n) => (n.node_id === "c" ? status("c", { round: 72 }) : done(n.node_id)), live.fn);
+  assertNoRelease(live, gated);
+});
