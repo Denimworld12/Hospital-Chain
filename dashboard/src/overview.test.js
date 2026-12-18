@@ -35,6 +35,12 @@ test("one hospital online is not enough to start: invite one more", () => {
   assert.match(nextAction(s).body, /Hospital A is online/);
 });
 
+test("the invite next steps name the organiser's action the way the Invites page does", () => {
+  for (const s of [snap(), snap({ nodes: [node("a")] })]) {
+    assert.equal(nextAction(s).cta, "Create an invite");
+  }
+});
+
 test("only the chain's alive hospitals count as online", () => {
   const s = snap({
     nodes: [node("a"), node("b", { status: "down", seconds_since_heartbeat: 42 }), node("c", { in_chain: false })],
