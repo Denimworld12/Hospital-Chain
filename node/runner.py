@@ -450,6 +450,9 @@ class Runner:
                      "run", doc.epoch, doc.run_id)
             return "run-over"
         self.run_id, self.total_rounds = doc.run_id, max(int(s.get("total_rounds") or 0) for s in peers.values())
+        # back in a run I left (removed, then re-admitted while it goes on): my neighbours' updates count again
+        self._finished_runs = [r for r in self._finished_runs if r != doc.run_id]
+        self._ended_as.pop(doc.run_id, None)
         self.current_round, self.start_round, self.epoch_start_round = start - 1, start, start
         self.history = []
         self._reset_wait()
