@@ -163,9 +163,9 @@ export function describe(e, names = {}, now = Date.now()) {
     case "join_code_revoked":
       return { text: `${d.by || "The organiser"} cancelled an invite`, who: d.by || "Organiser" };
     case "member_removed":
-      return { text: `${d.by || "The organiser"} removed a hospital from the network`, who: d.by || "Organiser" };
+      return { text: `${d.by || "The organiser"} removed ${name(d.node_id)} from the network`, who: d.by || "Organiser" };
     case "leave_relayed":
-      return { text: `${d.by || "The organiser"} asked a hospital to leave the network`, who: d.by || "Organiser" };
+      return { text: `${d.by || "The organiser"} asked ${name(d.node_id)} to leave the network`, who: d.by || "Organiser" };
     default:
       // an event this page has no words for yet: still shown, never hidden
       return { text: `${node}: ${String(e.event || "event").replaceAll("_", " ")}`, who: node };

@@ -60,7 +60,8 @@ test("joins, invites and removals by the hub read as sentences with the person w
   assert.equal(invite.text, "arao created an invite");
   assert.equal(invite.detail, "Expires today 16:40");
   assert.equal(describe(dir("join_code_revoked", { by: "arao" }, "arao"), names).text, "arao cancelled an invite");
-  assert.equal(describe(dir("member_removed", { by: "arao" }, "arao"), names).text, "arao removed a hospital from the network");
+  assert.equal(describe(dir("member_removed", { by: "arao", node_id: "hospital-b" }, "arao"), names).text, "arao removed St Mary's from the network");
+  assert.equal(describe(dir("leave_relayed", { by: "arao", node_id: "hospital-b" }, "arao"), names).text, "arao asked St Mary's to leave the network");
   assert.equal(describe(entry("node_registered", { nodes: ["hospital-b"], detail: { patients: 398 } }), names).detail,
     "398 usable patient rows on its own computer");
 });

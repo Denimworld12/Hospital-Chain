@@ -543,7 +543,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             if not in_chain and not forgotten:
                 raise HTTPException(404, detail=f"{node_id} is neither in the chain nor an enrolled hospital")
             db.member_removed(node_id=node_id)  # the dashboard's model gate stops counting it
-            audit("member_removed", node_id, {"by": req.removed_by, "from_chain": in_chain, "forgotten": forgotten,
+            audit("member_removed", node_id, {"by": req.removed_by, "node_id": node_id, "from_chain": in_chain, "forgotten": forgotten,
                                               **({"epoch": doc.epoch, "bridge": bridge, "effective_round": at}
                                                  if doc else {})}, sender=req.removed_by)
             return {"node_id": node_id, "removed_from_chain": in_chain, "forgotten": forgotten,
@@ -567,7 +567,7 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
             body = resp.json()
         except ValueError:
             body = {"detail": resp.text[:200]}
-        audit("leave_relayed", node_id, {"by": req.removed_by, "status": resp.status_code}, sender=req.removed_by)
+        audit("leave_relayed", node_id, {"by": req.removed_by, "node_id": node_id, "status": resp.status_code}, sender=req.removed_by)
         if resp.status_code != 200:
             raise HTTPException(502, detail=f"{node_id} refused the leave ({resp.status_code}): "
                                             f"{body.get('detail', body)}")
