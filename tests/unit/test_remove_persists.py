@@ -106,7 +106,7 @@ def test_a_hospital_removed_while_running_is_refused_then_rejoins_on_readmit_wit
     chain, goes back to registering and is refused with the reason, and a Re-admit puts it back within seconds."""
     wait_until(lambda: hub.nodes["hospital-a"].status()["chain"] == ABC, 20, "all three placed")
     c = hub.nodes["hospital-c"]
-    assert c.status()["registration"]["state"] == "registered"
+    wait_until(lambda: c.status()["registration"]["state"] == "registered", 20, "c finished registering")
     r = hub.admin("hospital-c/remove", removed_by="arao")
     assert r.status_code == 200 and r.json()["kept_out"], r.text
     assert hub.chain() == ["hospital-a", "hospital-b"]
