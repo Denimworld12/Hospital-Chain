@@ -341,7 +341,16 @@ def test_membership_documents_must_carry_the_directory_signature(net):
     assert Membership.from_dict(doc.to_dict()) == doc
 
 
-def test_the_gossip_baseline_also_takes_its_chain_from_the_directory(tmp_path):
+def test_the_gossip_baseline_also_takes_its_chain_from_the_directory(tmp_path, monkeypatch):
+    # Every node polls its neighbours for a run to rejoin for ~20 s after it registers. A node that has not yet
+    # received this test's start would take the starter's run for one it must rejoin, and miss round 1. This test is
+    # about the chain, not a restart, so the startup rejoin poll is switched off.
+    from node.runner import Runner
+
+    async def no_rejoin(self, *a, **kw):
+        return "run-over"
+
+    monkeypatch.setattr(Runner, "rejoin", no_rejoin)
     net = Network(tmp_path, HOSPITALS[:3], engine="gossip", round_pause_s=0.05)
     try:
         net.up(*HOSPITALS[:3])

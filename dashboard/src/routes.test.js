@@ -34,12 +34,12 @@ test("the console has five tabs, Network first and home", () => {
   for (const t of APP_TABS) assert.equal(t.pages[0].path, t.path, t.key);
 });
 
-test("every console page lives under its tab; Network replaces the Overview, Topology and Nodes pages", () => {
+test("every console page lives under its tab; the risk assessment page is gone from the hub", () => {
   assert.deepEqual(APP_ROUTES.map((r) => [r.path, r.page]), [
     ["/app/network", "network"], ["/app/network/join-codes", "join-codes"],
     ["/app/runs", "runs"],
-    ["/app/models", "models"], ["/app/models/assessment", "assessment"],
-    ["/app/security", "audit"], ["/app/security/check-ins", "check-ins"],
+    ["/app/models", "models"],
+    ["/app/security", "security"],
     ["/app/settings", "settings"],
   ]);
   for (const retired of ["overview", "topology", "nodes"]) {
@@ -66,8 +66,10 @@ test("every old console address goes to the page's new home", () => {
     "/app/training": "/app/runs",
     "/app/communication": "/app/runs",
     "/app/runs/communication": "/app/runs",
-    "/app/assessment": "/app/models/assessment",
+    "/app/assessment": "/app/models",
+    "/app/models/assessment": "/app/models",
     "/app/audit": "/app/security",
+    "/app/security/check-ins": "/app/security",
   });
   for (const [old, now] of Object.entries(MOVED)) {
     assert.deepEqual(resolve(old), { redirect: now }, old);
@@ -79,7 +81,11 @@ test("every old console address goes to the page's new home", () => {
   assert.equal(pageOf(MOVED["/app/training"]), "runs");
   assert.equal(pageOf(MOVED["/app/communication"]), "runs");
   assert.equal(pageOf(MOVED["/app/runs/communication"]), "runs");
-  assert.equal(pageOf(MOVED["/app/audit"]), "audit");
+  assert.equal(pageOf(MOVED["/app/audit"]), "security");
+  // the risk assessment page's addresses, from before and after the five tabs, land on Models, which says where it went
+  assert.equal(pageOf(MOVED["/app/assessment"]), "models");
+  assert.equal(pageOf(MOVED["/app/models/assessment"]), "models");
+  assert.ok(!APP_ROUTES.some((r) => r.page === "assessment"), "no console page relays patient inputs");
   assert.equal(pageOf(MOVED["/app/join-codes"]), "join-codes");
   // the retired pages' addresses, old and R2's, all open the Network tab
   for (const old of ["/app", "/app/topology", "/app/nodes", "/app/network/topology", "/app/network/nodes"]) {
@@ -89,11 +95,10 @@ test("every old console address goes to the page's new home", () => {
 
 test("the active tab is the tab of the page shown, its sub-pages included", () => {
   assert.equal(tabOf("/app/network").key, "network");
-  assert.equal(tabOf("/app/security/check-ins").key, "security");
   assert.equal(tabOf("/app/network/topology"), null, "a retired page has no tab of its own (it redirects)");
   assert.equal(tabOf("/app/network/join-codes").key, "network");
   assert.equal(tabOf("/app/runs").key, "runs");
-  assert.equal(tabOf("/app/models/assessment").key, "models");
+  assert.equal(tabOf("/app/models").key, "models");
   assert.equal(tabOf("/app/security").key, "security");
   assert.equal(tabOf("/app/settings").key, "settings");
   // no tab for a page that is not there
@@ -105,13 +110,14 @@ test("the active tab is the tab of the page shown, its sub-pages included", () =
 test("the read-only demo is public, under /demo, with only the pages that show the run", () => {
   assert.deepEqual(DEMO_ROUTES.map((r) => r.path), ["/demo", "/demo/nodes", "/demo/training", "/demo/communication", "/demo/audit"]);
   for (const { path } of DEMO_ROUTES) assert.deepEqual(resolve(path), { kind: "demo", path });
-  // the animated topology is the demo's home (the console has the quiet training order instead), /demo/nodes shows
-  // the signed check-ins, and there is no Network tab
+  // each stands for the console page it replays: the topology is the demo's home, /demo/nodes shows the signed
+  // check-ins, and there is no Network tab
   assert.deepEqual(DEMO_ROUTES.map((r) => r.page), ["topology", "check-ins", "training", "communication", "audit"]);
   // the training monitor (each hospital's curves) and the communication page are the demo's only: the organiser's
-  // Runs tab shows each hospital's status, never its curves
+  // Runs tab shows each hospital's status, never its curves. The audit journal and the signed check-ins are demo-only
+  // too: the console's Security tab tells the same story in sentences
   for (const r of DEMO_ROUTES) {
-    assert.ok(APP_ROUTES.some((a) => a.page === r.page) || ["topology", "training", "communication"].includes(r.page), r.page);
+    assert.ok(APP_ROUTES.some((a) => a.page === r.page) || ["topology", "training", "communication", "audit", "check-ins"].includes(r.page), r.page);
   }
   assert.ok(!APP_ROUTES.some((a) => ["training", "communication"].includes(a.page)));
   assert.deepEqual(resolve("/demo/"), { kind: "demo", path: "/demo" });

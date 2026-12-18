@@ -69,7 +69,8 @@ test("every page of the UI, public or under /app, loads index.html without a ses
 
 test("without a session every /api route is refused, whatever page the browser is on", async () => {
   for (const [method, route] of [["GET", "/api/snapshot"], ["GET", "/api/model"], ["GET", "/api/runs"], ["POST", "/api/round/start"],
-    ["POST", "/api/assess"], ["GET", "/api/admin/join-codes"], ["POST", "/api/admin/join-codes"], ["GET", "/api/app"]]) {
+    ["GET", "/api/activity"], ["GET", "/api/activity/log.csv"], ["GET", "/api/settings"],
+    ["GET", "/api/admin/join-codes"], ["POST", "/api/admin/join-codes"], ["GET", "/api/app"]]) {
     const res = await fetch(`${base}${route}`, { method, headers: { Referer: `${base}/app/nodes` } });
     assert.equal(res.status, 401, `${method} ${route}`);
   }

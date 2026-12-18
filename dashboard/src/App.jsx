@@ -6,8 +6,8 @@ import Network from "./pages/Network.jsx";
 import TrainingMonitor from "./pages/TrainingMonitor.jsx";
 import Communication from "./pages/Communication.jsx";
 import AuditLog from "./pages/AuditLog.jsx";
-import Assessment from "./pages/Assessment.jsx";
 import CheckIns from "./pages/CheckIns.jsx";
+import Security from "./pages/Security.jsx";
 import JoinCodes from "./pages/JoinCodes.jsx";
 import Models from "./pages/Models.jsx";
 import Settings from "./pages/Settings.jsx";
@@ -20,6 +20,7 @@ import { NotFound } from "./components/NotFound.jsx";
 import { Capabilities, useReadOnly } from "./capabilities.js";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { APP_HOME, DEMO_ROUTES, pageOf } from "./routes.js";
+import { Link } from "./router.js";
 import { configuredEngines, runStateLabel, startReadiness } from "./overview.js";
 import { demoRunLabel } from "./demoCopy.js";
 
@@ -142,12 +143,12 @@ export default function App({ route, username, onLogout, demo = false }) {
         {!demo && page === "runs" && <Runs snapshot={snapshot} connection={connection} onStart={start} />}
         {demo && page === "training" && <TrainingMonitor snapshot={snapshot} />}
         {demo && page === "communication" && <Communication snapshot={snapshot} />}
-        {page === "check-ins" && <CheckIns snapshot={snapshot} />}
-        {page === "audit" && <AuditLog snapshot={snapshot} />}
-        {!demo && page === "assessment" && <Assessment snapshot={snapshot} />}
+        {demo && page === "check-ins" && <CheckIns snapshot={snapshot} />}
+        {demo && page === "audit" && <AuditLog snapshot={snapshot} />}
+        {!demo && page === "security" && <Security snapshot={snapshot} />}
         {!demo && page === "join-codes" && <JoinCodes />}
         {!demo && page === "models" && <Models />}
-        {!demo && page === "settings" && <Settings username={username} onLogout={onLogout} />}
+        {!demo && page === "settings" && <Settings username={username} onLogout={onLogout} snapshot={snapshot} />}
       </main>
       <footer className={`footer${demo ? "" : " console-footer"}`}>
         <div className="page">
@@ -155,8 +156,8 @@ export default function App({ route, username, onLogout, demo = false }) {
             ? "This hub runs a real network: its organiser signs in to watch it."
             : demo
             ? "A demo hub: a recorded training run on public data, played on a loop. Nothing here is live, and no hospital is contacted."
-            : <>The dashboard only observes training: it reads Postgres and the WebSocket and never coordinates it.
-              Risk assessments are relayed to one hospital node and not stored.</>}
+            : <>Patient data never reaches this hub. What it can and can never see:{" "}
+              <Link to="/app/security">Security</Link>.</>}
         </div>
       </footer>
       {!demo && <BottomBar route={route} />}

@@ -4,6 +4,7 @@ import { Link } from "../router.js";
 
 // The Models tab's home (/app/models). Choosing what the network trains, and seeing which hospitals accepted it,
 // is later work; until then this says where things stand and where to go instead. No made-up models.
+// The old risk assessment addresses land here (routes.js MOVED), so it also says where that went.
 export default function Models() {
   return (
     <section className="section" data-testid="models-page">
@@ -18,6 +19,10 @@ export default function Models() {
             </p>
           </EmptyState>
         </Card>
+        <p className="models__moved" data-testid="assessment-moved">
+          Looking for risk assessment? It is no longer on the hub: a patient&apos;s readings must stay at their own
+          hospital. Scoring a patient will be part of each hospital&apos;s own app, on its own computer.
+        </p>
       </div>
     </section>
   );

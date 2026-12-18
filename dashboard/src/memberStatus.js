@@ -83,3 +83,34 @@ export function checkInStatus(proof, now = Date.now()) {
       return { tone: "idle", label: "None yet" };
   }
 }
+
+// Every hospital's signed check-ins, for a list: the training order's members (a member that never sent one reads
+// "None yet"), then any hospital outside it that is still checking in (a removed one goes quiet and drops off).
+// Each row is a snapshot proof ({ node_id, display_name, status, seconds_since_proof, key_fingerprint, rejection,
+// message }) with display_name taken from the member list when the hub knows it.
+export function checkIns(snapshot) {
+  const chain = snapshot?.topology?.chain || [];
+  const names = Object.fromEntries((snapshot?.nodes || []).map((n) => [n.node_id, n.display_name]));
+  const byId = Object.fromEntries((snapshot?.proofs || []).map((p) => [p.node_id, p]));
+  const outside = Object.keys(byId).filter((id) => !chain.includes(id) && byId[id].status === "verified");
+  return [...new Set([...chain, ...outside])].map((id) => {
+    const p = byId[id] || { node_id: id, status: "none", message: null, seconds_since_proof: null };
+    return { ...p, display_name: names[id] || p.display_name || id };
+  });
+}
+
+// The details under a hospital's check-in, as the old Signed check-ins page showed them: the key that signs its
+// messages (what an organiser checks against the fingerprint the hospital reads out), how long ago its last signed
+// message arrived, how many data rows it reports (a count, never the rows), and whether it is in the training order.
+// [{ key, text }], only the ones the snapshot knows.
+export function checkInFacts(proof, chain = []) {
+  const facts = [];
+  if (proof?.key_fingerprint) facts.push({ key: "fingerprint", text: `Key ${proof.key_fingerprint}` });
+  if (proof?.seconds_since_proof != null) {
+    facts.push({ key: "last", text: `Last signed message ${agoText(proof.seconds_since_proof)} ago` });
+  }
+  const rows = proof?.message?.data_rows;
+  if (rows != null) facts.push({ key: "rows", text: `${rows} data ${rows === 1 ? "row" : "rows"}` });
+  facts.push({ key: "order", text: chain.includes(proof?.node_id) ? "In the training order" : "Not in the training order" });
+  return facts;
+}

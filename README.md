@@ -229,8 +229,8 @@ the live stack (`tests/integration/test_stack.py`).
 
 ### Signed check-ins: proof of origin
 
-The signed check-ins (today the **SIGNED CHECK-INS** page on the Security tab; the screenshot is the older
-Nodes page, since retired, from the same run as the screenshot at the top, which also showed each computer's host facts:
+The signed check-ins (today the signed check-ins list on the Security tab; the screenshot is the old
+Nodes page from the same run as the screenshot at the top, which also showed each computer's host facts:
 those are now the hospital's own business and not shown to the organiser). Each hospital's signed
 status message is checked against the key the directory has on record. Leeds General
 joined with a join code. The others were started by the compose stack, so they show what
@@ -279,27 +279,26 @@ update. The current dashboard shows an engine chip (`GOSSIP`, `GADMM FP` or
 from the gossip-baseline MVP, which sent plain float64 weights and had no
 32-bit comparison or engine chip.)
 
-### Audit log
+### Security and the audit log
+
+The organiser's **SECURITY** tab is the activity log in sentences ("St Mary's Hospital
+joined with an invite", "admin started a run while St Mary's Hospital was offline"),
+newest first, with one entry per fact however many hospitals logged it, a count for a
+refusal that repeats every round, and a **Check** tag on what someone should look at
+(refused updates or check-ins, a forced start, a changed certificate). Routine traffic
+(every received update) stays out of the sentences; **DOWNLOAD LOG** saves the raw rows
+as CSV. Beside it: what the hub can and can never see, and each hospital's signed
+check-ins. A safety pause (two hospitals holding different member lists) shows as an
+alarm at the top while the run stays paused.
 
 ![Audit log: one row per model update with sender, receiver, payload bytes and SHA-256 checksum](docs/screenshots/audit-log.png)
 
-The audit log has one row for every `/update` a node receives. Each row shows
+The raw audit log (the demo's audit page, and the download) has one row for every `/update` a node receives. Each row shows
 the timestamp, round, sender, receiver, payload size and SHA-256 checksum of
 the payload. Run lifecycle events are logged here too, along with the ADMM
 engines' `round_degraded`, `consensus_detected`, `snapshot_resync` (with its
 byte cost) and `rejoined_from_checkpoint` events. (Screenshot from the
 gossip-baseline MVP.)
-
-### Risk assessment
-
-![Risk assessment: patient form, LOW/MODERATE/HIGH tier, per-model confidence bars, risk factors and an ECG upload](docs/screenshots/risk-assessment.png)
-
-A form for one patient's readings, scored by the hospital node you pick. The
-result shows the risk tier, the blended probability, the RandomForest and
-XGBoost confidences against the 30% decision threshold, and the critical,
-moderate and lifestyle risk factors. **DOWNLOAD PDF REPORT** returns the same
-assessment as a PDF. Below it, an ECG image upload is classified as normal,
-myocardial infarction or abnormal heartbeat.
 
 ## Requirements
 
@@ -458,7 +457,7 @@ opens on its **NETWORK** tab at `/app/network`. The organiser console has five t
 (`/app/network`: the members, their status, the training order, open invites and Remove, with the join codes
 under it), **Runs** (`/app/runs`, where a run is started,
 followed, paused or stopped, and the run history), **Models**, **Security** (`/app/security`, the
-audit log and the signed check-ins) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
+activity log) and **Settings**. A header chip shows the run's state on every page, and on a phone the tabs sit in a
 bar at the bottom of the screen. Each page has its own address, so a reload or a bookmark comes back to it; an
 older address (`/app`, `/app/training`, `/app/communication`, `/app/nodes`, `/app/topology`, `/app/join-codes` and so on, or a bookmark from before
 `/app`) is sent on to the page's new home, and an address that is no page shows a not-found page with the way
@@ -477,7 +476,7 @@ fed by a simulated network: a recording of a real run on public data, played on 
 (three hospitals train with Q-GADMM b=2, Hospital D joins at round 20, the four reach
 consensus at round 127; 47 seconds, then the finished run holds for 12 before it starts
 over). A banner says it is recorded and nothing is live. Every control is hidden (no
-Start, Pause, Stop or Remove), and there is no join-code, risk-assessment or sign-in page:
+Start, Pause, Stop or Remove), and there is no join-code or sign-in page:
 its landing page offers no sign-in, and `/signin` and `/app` say it is the public demo, with
 no accounts, and point to watching the demo or setting up a hub. The demo's pages say the
 engine's terms plainly (the agreement between neighbours, the line they must stay under).
@@ -594,9 +593,9 @@ set it and restart the dashboard.
 The password is stored as a bcrypt hash. The session is an httpOnly, SameSite=Strict
 cookie (12 hours; **LOG OUT** in the top bar ends it and goes back to the landing page), and Postgres keeps only its
 SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **INVITES**
-(Network) creates and revokes the one-time codes hospitals enroll with (see
-[Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **SIGNED CHECK-INS**
-(Security) shows each hospital's signed proof of origin.
+(admin) creates and revokes the one-time codes hospitals enroll with (see
+[Join with a code instead of a kit](#join-with-a-code-instead-of-a-kit)). **SECURITY**
+shows each hospital's signed proof of origin.
 
 - The **NETWORK** tab says who is in, who is online and who is ready. An attention banner leads with
   what needs attention, with **REMOVE...** for the first hospital that is not online and **GO TO RUNS**; a
@@ -611,9 +610,9 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **INVI
   recorded under your name), the training-order diagram, and the open invites with **CANCEL**. The banner lists
   what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
-- The five tabs are **NETWORK** (**MEMBERS**, **INVITES**), **RUNS**,
-  **MODELS** (**MODELS**, **RISK ASSESSMENT (DEMO)**),
-  **SECURITY** (**AUDIT LOG**, **SIGNED CHECK-INS**) and **SETTINGS**. A tab of more than one page lists its pages in a second row.
+- The five tabs are **NETWORK** (**MEMBERS**, **INVITES**), **RUNS**, **MODELS**, **SECURITY** and
+  **SETTINGS**. A tab of more than one page lists its pages in a second row. The old addresses
+  (`/app/audit`, `/app/assessment`, `/app/models/assessment`, ...) open the page's new home.
 - **RUNS** is where runs start and end. With no run going, its **Next run** card shows what a run
   started now would use (the engine the online hospitals report, how many are online) and **START RUN**.
   The button is disabled while it could only fail, and says why beside it: with fewer than two online
@@ -653,7 +652,15 @@ SHA-256. Five wrong passwords from one address lock it out for 5 minutes. **INVI
   "Started without St Mary's" and "Went on without Northfield Clinic (removed)".
 - The per-hospital training monitor and the communication page are no longer in the organiser console
   (each hospital's curves belong to that hospital); the read-only demo still shows them.
-- **RISK ASSESSMENT** is the separate per-patient tool described in step 3.
+- **SECURITY** is the activity log in sentences, what the hub can and can never see, and
+  each hospital's signed check-ins (see [Security and the audit log](#security-and-the-audit-log)).
+- **SETTINGS** shows this hub's settings as it was installed, in cards: where hospitals reach
+  it (`HUB_ADDRESS`), how long an invite lasts, when a quiet hospital counts as offline
+  (`HEARTBEAT_STALE_S`), the install scripts' release (`INSTALLER_VERSION`) and the version
+  each hospital runs (from its signed check-ins), the signed-in account and how long a session
+  lasts. None of them can be changed from the console yet.
+- The hub has **no risk assessment page**: a patient's readings must not travel to another
+  hospital's computer. Scoring a patient is done on the hospital's own node (step 3).
 
 The Overview (the console's home before the Network tab replaced it) on a fresh hub, and during a run, and the
 Start dialog. (These three were captured from the dashboard UI fed a sample snapshot, not from a live stack; the
@@ -701,9 +708,10 @@ never coordinates training, so stopping it does not affect a running round.
 
 ### 3. Assess a patient (optional)
 
-Open **RISK ASSESSMENT** in the dashboard, pick a hospital node, enter the
-readings and press **ASSESS RISK**. You can also call a node directly. The
-`/assess` endpoints need the same control token as `/round/*` (hospital-a's, here):
+The hub's console does not score patients: a patient's readings must not
+travel through the hub to another hospital's computer. Call your own node
+directly. The `/assess` endpoints need the same control token as `/round/*`
+(hospital-a's, here):
 
 ```sh
 curl --cacert .pki/ca.crt -X POST https://localhost:8001/assess \
@@ -859,9 +867,9 @@ docker compose down        # add -v to also delete the Postgres data and checkpo
   chain, and the communication page shows the current hospital and link count and
   each round's hospital count.
 - **Risk assessment is separate from training** (`node/assess/`): its models
-  are trained centrally, not by the training engines. The dashboard relays each
-  request to the node you pick and stores nothing. `/status` reports whether
-  each model is loaded.
+  are trained centrally, not by the training engines. It is called on the node
+  itself; the hub's dashboard does not relay patient inputs. The node stores
+  nothing it scores. `/status` reports whether each model is loaded.
 
 ## Joining and leaving
 
@@ -1168,7 +1176,8 @@ it is not once hospitals run on separate machines. So:
   | --- | --- |
   | `/update`, `/snapshot`, `GET /membership`, `/membership/rejoin` | a chain member, by its pinned client certificate |
   | `/round/start`, `/pause`, `/resume`, `/stop` | the dashboard, with that node's own control token (`X-MedChain-Admin`); or a neighbour passing the flood on, by its pinned certificate |
-  | `/assess*`, `GET /model` | the dashboard, with that node's own control token |
+  | `GET /model` | the dashboard, with that node's own control token |
+  | `/assess*` | that node's own control token (the dashboard no longer calls it) |
   | `/membership/leave` | the node itself (`python -m node.leave`: a loopback call presenting the node's own certificate), or the directory relaying the organiser's request (`POST /admin/members/{id}/leave`, with its pinned certificate) |
 
   The control token is the dashboard's credential on one node: HMAC-SHA256 of
@@ -1217,8 +1226,8 @@ token once, as it makes the key.
 **Upgrading a running network:** after upgrading the hub, restart every hospital
 node. A node learns its control-token hash only when it registers at startup, so
 until it is restarted it still trusts the old admin token (which every member
-saw) and rejects the dashboard's new per-node control token (Start, Pause, Stop,
-assessment and model card return 401). A node restarted while the directory is
+saw) and rejects the dashboard's new per-node control token (Start, Pause, Stop
+and the model card return 401). A node restarted while the directory is
 unreachable keeps the old hash, so restart it again once the directory is up.
 
 ## Engines
@@ -1782,7 +1791,7 @@ That is about 2 to 4 clicks, 2 pastes and one typed name.
 **Back on the organiser's laptop:**
 
 - **Check the friend arrived.** **Network > Members** lists the friend's hospital, and
-  **Security > Signed check-ins** shows it as **SIGNATURE VERIFIED** (the computer's
+  the **Signed check-ins** card on **Security** shows it as **SIGNATURE VERIFIED** (the computer's
   name and Windows version stay the hospital's own business and are not shown).
 - **Train.** On **RUNS**, press **START RUN**, then confirm. With two hospitals it converged at round 43 to
   45, about 15 seconds later.
@@ -2108,7 +2117,7 @@ audit log (`proof_rejected`, at most once per hospital and reason every 5 minute
 Freshness is judged by arrival order (the boot id and sequence), not by the sender's
 clock, which on a laptop's Docker VM drifts after sleep. A caller without that hospital's observer token (or the
 network's, on the single-machine stack, for a hospital that has no token of its own) is refused before any of this and only logged, so it cannot mark someone
-else's hospital rejected. The dashboard's **Signed check-ins** page (Security tab) shows each hospital's check-in
+else's hospital rejected. The dashboard's **Signed check-ins** card on the Security tab shows each hospital's check-in
 with a **Signature verified** badge and the key's fingerprint, or **Rejected** with the
 reason. This is in addition to the Start/Pause controls. Each signed message also carries the
 hospital's host facts (computer name, operating system, uptime) and its round-trip times; the organiser console

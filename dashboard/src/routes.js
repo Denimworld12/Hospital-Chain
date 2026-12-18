@@ -38,19 +38,10 @@ export const APP_TABS = [
     // in the demo only (DEMO_ROUTES)
     pages: [{ path: "/app/runs", page: "runs", label: "Runs" }],
   },
-  {
-    key: "models", label: "Models", path: "/app/models",
-    pages: [
-      { path: "/app/models", page: "models", label: "Models" },
-      { path: "/app/models/assessment", page: "assessment", label: "Risk assessment (demo)" },
-    ],
-  },
+  { key: "models", label: "Models", path: "/app/models", pages: [{ path: "/app/models", page: "models", label: "Models" }] },
   {
     key: "security", label: "Security", path: "/app/security",
-    pages: [
-      { path: "/app/security", page: "audit", label: "Audit log" },
-      { path: "/app/security/check-ins", page: "check-ins", label: "Signed check-ins" },
-    ],
+    pages: [{ path: "/app/security", page: "security", label: "Security" }],
   },
   { key: "settings", label: "Settings", path: "/app/settings", pages: [{ path: "/app/settings", page: "settings", label: "Settings" }] },
 ];
@@ -64,6 +55,8 @@ export const APP_ROUTES = APP_TABS.flatMap((t) => t.pages.map((p) => ({ ...p, ta
 // The console's addresses before the five tabs, each sent on to the page's new home, so a bookmark, a shared
 // link or a link inside a page keeps working. The Overview, Topology and Nodes pages are retired into the Network
 // tab (its member table, training order and Remove; signed check-ins moved to Security), so their addresses open it.
+// The risk assessment page is gone from the hub (patient readings must not travel to another hospital's computer):
+// its old addresses open Models, where it used to sit.
 export const MOVED = {
   "/app": "/app/network",
   "/app/topology": "/app/network",
@@ -74,8 +67,10 @@ export const MOVED = {
   "/app/training": "/app/runs",
   "/app/communication": "/app/runs",
   "/app/runs/communication": "/app/runs",
-  "/app/assessment": "/app/models/assessment",
+  "/app/assessment": "/app/models",
+  "/app/models/assessment": "/app/models",
   "/app/audit": "/app/security",
+  "/app/security/check-ins": "/app/security",
 };
 
 const routeAt = (path) => APP_ROUTES.find((r) => r.path === path);
@@ -94,7 +89,7 @@ export function pageOf(path) {
 // The demo's pages, each by the page key it shows (page). The animated topology is its home: the console's quiet
 // training-order diagram replaced it, and its flying envelopes are a showcase, kept for the demo only. No Network
 // tab (its next steps and Remove are the organiser's), no join codes and no risk assessment (patient inputs go to
-// a live hospital node): a demo hub has none of them. /demo/nodes keeps its address for links already shared.
+// a live hospital node): a demo hub has none of them. Its audit page is the raw journal of a recorded run. /demo/nodes keeps its address for links already shared.
 export const DEMO_ROUTES = [
   { path: DEMO, page: "topology", label: "Topology" },
   { path: `${DEMO}/nodes`, page: "check-ins", label: "Signed check-ins" },

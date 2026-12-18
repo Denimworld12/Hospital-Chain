@@ -251,7 +251,8 @@ def test_the_dashboard_needs_the_admins_login():
 
     assert httpx.get(f"{DASHBOARD}/api/snapshot", timeout=5).status_code == 401
     assert httpx.post(f"{DASHBOARD}/api/round/start", json={}, timeout=5).status_code == 401
-    assert httpx.post(f"{DASHBOARD}/api/assess", json={}, timeout=5).status_code == 401
+    assert httpx.get(f"{DASHBOARD}/api/activity", timeout=5).status_code == 401
+    assert httpx.get(f"{DASHBOARD}/api/settings", timeout=5).status_code == 401
     assert httpx.get(f"{DASHBOARD}/api/admin/join-codes", timeout=5).status_code == 401
     with pytest.raises(InvalidStatus):
         connect(DASHBOARD.replace("http", "ws", 1) + "/ws", open_timeout=5)
@@ -274,6 +275,61 @@ def test_the_dashboard_needs_the_admins_login():
     assert client.post(f"/api/admin/join-codes/{code['code_id']}/revoke", json={}).json()["state"] == "revoked"
     assert client.post("/api/auth/logout", json={}).status_code == 200
     assert client.get("/api/snapshot").status_code == 401
+
+
+def test_the_activity_log_hides_routine_traffic_and_groups_one_fact_into_one_entry():
+    """The Security tab's query (dashboard/server/activity.js ACTIVITY_SQL) against the stack's real Postgres: rows
+    seeded under a run of their own, read back through /api/activity as the organiser, then removed."""
+    run = f"activity-check-{int(time.time() * 1000)}"
+    seed = [
+        # routine traffic: verified updates and catch-up copies served are never entries
+        *[("act-a", "update_received", r, "act-b", "act-a", {"verified": True}) for r in range(1, 6)],
+        ("act-a", "update_received", 6, "act-b", "act-a", {}),
+        ("act-b", "snapshot_served", 7, "act-b", "act-a", {}),
+        ("act-b", "snapshot_resync", 7, "act-b", "act-a", {}),
+        # a tampered update is not routine: it stays
+        ("act-a", "update_received", 8, "act-b", "act-a", {"verified": False}),
+        # a refusal repeated every round is one entry, with how often and over which rounds
+        *[("act-a", "neighbour_unreachable", r, "act-a", "act-c", {"error": "timeout"}) for r in (9, 10, 11)],
+        # a fact every hospital logs is one entry for the network
+        ("act-a", "run_started", None, None, None, {"initiated_by": "dashboard"}),
+        ("act-b", "run_started", None, None, None, {"initiated_by": "dashboard"}),
+        ("act-a", "stop_accepted", 12, None, None, {"stop_at": 14}),
+        ("act-b", "stop_accepted", 12, None, None, {"stop_at": 14}),
+        ("act-a", "run_ended_without_consensus", 40, None, None, {"ended": "round limit", "converged": False}),
+        ("act-b", "run_ended_without_consensus", 40, None, None, {"ended": "round limit", "converged": False}),
+        # two removals by one organiser are two facts: one entry per hospital removed (the directory logs both)
+        ("directory", "member_removed", None, "act-admin", None, {"by": "act-admin", "node_id": "act-c"}),
+        ("directory", "member_removed", None, "act-admin", None, {"by": "act-admin", "node_id": "act-d"}),
+        # a refused catch-up copy repeats like a refused update
+        *[("act-a", "snapshot_rejected", None, "act-b", "act-a", {"reason": "bad signature"}) for _ in range(2)],
+    ]
+    with psycopg.connect(DB_URL) as conn:
+        for node_id, event, rnd, sender, receiver, detail in seed:
+            conn.execute("INSERT INTO audit_logs (node_id, event, run_id, round, sender, receiver, detail) "
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                         (node_id, event, run, rnd, sender, receiver, json.dumps(detail)))
+    try:
+        entries = [e for e in dash().get("/api/activity").json()["entries"] if e["run_id"] == run]
+    finally:
+        with psycopg.connect(DB_URL) as conn:
+            conn.execute("DELETE FROM audit_logs WHERE run_id = %s", (run,))
+    got = sorted((e["event"], e["times"], e["first_round"], e["round"], e["nodes"]) for e in entries)
+    assert got == sorted([
+        ("update_received", 1, 8, 8, ["act-a"]),
+        ("neighbour_unreachable", 3, 9, 11, ["act-a"]),
+        ("run_started", 2, None, None, ["act-a", "act-b"]),
+        ("stop_accepted", 2, 12, 12, ["act-a", "act-b"]),
+        ("run_ended_without_consensus", 2, 40, 40, ["act-a", "act-b"]),
+        ("member_removed", 1, None, None, ["directory"]),
+        ("member_removed", 1, None, None, ["directory"]),
+        ("snapshot_rejected", 2, None, None, ["act-a"]),
+    ]), got
+    # a network fact is flagged, so the page does not call it "2 times"
+    assert {e["event"] for e in entries if e["network"]} == {"run_started", "stop_accepted", "run_ended_without_consensus"}
+    assert sorted(e["detail"]["node_id"] for e in entries if e["event"] == "member_removed") == ["act-c", "act-d"]
+    tampered = next(e for e in entries if e["event"] == "update_received")
+    assert tampered["detail"] == {"verified": False}
 
 
 def test_websocket_pushes_live_snapshots():
@@ -299,7 +355,7 @@ def ecg_png() -> bytes:
     return buf.getvalue()
 
 
-def test_risk_assessment_on_every_node_and_via_the_dashboard():
+def test_risk_assessment_on_every_node_and_never_through_the_hub():
     for node_id in NODES:
         assert get(f"{node_url(node_id)}/status").json()["assess"] == {"tabular": True, "ecg": True}
         assert httpx.post(f"{node_url(node_id)}/assess", json=PATIENT, timeout=15, verify=CA).status_code == 401
@@ -310,13 +366,14 @@ def test_risk_assessment_on_every_node_and_via_the_dashboard():
         assert r.status_code == 200 and r.json()["node_id"] == node_id
         assert r.json()["risk_tier"] in ("LOW", "MODERATE", "HIGH")
     last = sorted(NODES)[-1]
-    via = dash().post("/api/assess", params={"node": last}, json=PATIENT)
-    assert via.status_code == 200 and via.json()["node_id"] == last
-    assert via.json()["model"]["metrics"]["roc_auc"] > 0.75  # the full model, trained at image build
-    pdf = dash().post("/api/assess/pdf", json=PATIENT)
+    assert r.json()["model"]["metrics"]["roc_auc"] > 0.75  # the full model, trained at image build
+    pdf = post_node(last, "/assess/pdf", json=PATIENT)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-    ecg = dash().post("/api/assess/ecg", files={"ecg": ("ecg.png", ecg_png(), "image/png")})
+    ecg = post_node(last, "/assess/ecg", files={"ecg": ("ecg.png", ecg_png(), "image/png")})
     assert ecg.status_code == 200 and set(ecg.json()["probabilities"]) == {"normal", "mi", "abnormal"}
+    # the hub relays no patient inputs: its dashboard has no assessment route, even for the signed-in organiser
+    for path in ("/api/assess", "/api/assess/pdf", "/api/assess/ecg", "/api/assess/ecg/pdf"):
+        assert dash().post(path, params={"node": last}, json=PATIENT).status_code == 404, path
 
 
 def test_training_run_completes_and_is_audited():

@@ -3,15 +3,15 @@
 // and relays the buttons (start / pause / resume / stop) to a
 // hospital node as a one-shot request, with that node's own control token (server/control.js; never the hub's
 // admin token, which only the directory sees). Training is coordinated peer-to-peer by
-// the nodes; killing this process does not affect it. It also relays risk
-// assessment requests to the hospital node the user picks (inference only; the
-// patient inputs pass straight through and are not stored).
+// the nodes; killing this process does not affect it. It never relays patient inputs: scoring a patient is
+// something a hospital does on its own computer, not through the hub.
 //
 // The UI's pages (the public landing and sign-in pages, and the dashboard under /app) are static files
 // anyone can load: every path that is not /api answers with index.html. Everything with data needs the
-// admin's session (server/auth.js): the snapshot WebSocket, the buttons, the relay and the admin page's
-// join codes (server/admin.js).
+// admin's session (server/auth.js): the snapshot WebSocket, the buttons, the activity log, the settings and the
+// admin page's join codes (server/admin.js).
 
+import { once } from "node:events";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -19,18 +19,18 @@ import { WebSocketServer } from "ws";
 import { buildSnapshot, latestUpdateId, STALE_AFTER_S, updatesSince } from "./snapshot.js";
 import { Auth, sameOrigin, sessionCookie } from "./auth.js";
 import { directoryAdmin } from "./admin.js";
+import { activityRows, logCsvChunks } from "./activity.js";
 import { callNode } from "./control.js";
 import { CHAIN_MEMBERS_SQL, consensusModel, nodeStatus } from "./model.js";
 import { prepareStart, relayTo } from "./relay.js";
 import { listRuns } from "./runs.js";
+import { hubSettings, settingsBody } from "./settings.js";
 import { send, serveStatic as serveFile } from "./static.js";
 
 const PORT = Number(process.env.PORT || 8080);
 const DIST = process.env.DASHBOARD_DIST || fileURLToPath(new URL("../dist", import.meta.url));
 const TICK_MS = Number(process.env.SNAPSHOT_INTERVAL_MS || 1000);
 const UPDATES_TICK_MS = Number(process.env.UPDATES_INTERVAL_MS || 250);
-// the published install scripts (deploy/install/) the Invites page links to, at their release tag
-const INSTALLER_VERSION = process.env.INSTALLER_VERSION || "v1.2.0";
 // true once that release carries the native node bundles (.github/workflows/bundles.yml): the page then leads with
 // the native commands, otherwise with Docker
 const NATIVE_BUNDLES = ["1", "true"].includes(String(process.env.NATIVE_BUNDLES || "").toLowerCase());
@@ -103,45 +103,12 @@ async function modelCard() {
   return consensusModel(rows, (node) => nodeStatus(node, fetchJson), getFinal, finals);
 }
 
-const MAX_ASSESS_BYTES = 16 * 1024 * 1024;
-
-async function readBody(req) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > MAX_ASSESS_BYTES) return null;
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
-// Relay one risk assessment to the chosen alive node (or the first alive one).
-async function relayAssess(req, res, subpath, wanted) {
-  const body = await readBody(req);
-  if (body === null) return send(res, 413, { detail: "Upload too large (16 MB max)." });
-  const { rows } = await pool.query(
-    `SELECT node_id, url FROM nodes WHERE last_heartbeat > now() - make_interval(secs => $1) ORDER BY node_id`,
-    [STALE_AFTER_S],
-  );
-  const node = wanted ? rows.find((n) => n.node_id === wanted) : rows[0];
-  if (!node) return send(res, 503, { detail: wanted ? `${wanted} is not alive.` : "No hospital node is alive." });
-  try {
-    const resp = await callNode(node, `/assess${subpath}`, {
-      method: "POST",
-      headers: { "Content-Type": req.headers["content-type"] || "application/json" },
-      body,
-      signal: AbortSignal.timeout(30000),
-    });
-    const headers = { "Content-Type": resp.headers.get("content-type") || "application/json", "Cache-Control": "no-store" };
-    const disposition = resp.headers.get("content-disposition");
-    if (disposition) headers["Content-Disposition"] = disposition;
-    const data = Buffer.from(await resp.arrayBuffer());
-    res.writeHead(resp.status, headers);
-    return res.end(data);
-  } catch (err) {
-    return send(res, 502, { detail: `${node.node_id} unreachable: ${err.message}` });
-  }
+// The Settings tab's facts (server/settings.js), plus how long a new invite lasts, which the directory decides
+// (null when the directory cannot be asked).
+async function settings(user) {
+  const codes = await directoryAdmin("GET", "/join-codes");
+  const minutes = codes.status === 200 && Number.isFinite(codes.body?.ttl_minutes) ? codes.body.ttl_minutes : null;
+  return settingsBody(user, minutes);
 }
 
 const serveStatic = (req, res) => serveFile(DIST, req, res);
@@ -169,9 +136,10 @@ async function authRoute(req, res, action) {
 async function adminRoute(req, res, url, user) {
   if (url.pathname === "/api/admin/join-codes" && req.method === "GET") {
     const out = await directoryAdmin("GET", "/join-codes");
-    // what the install commands on the page fill in: where hospitals reach this hub's directory
-    const hub = process.env.HUB_ADDRESS ? `${process.env.HUB_ADDRESS}:${process.env.HUB_DIRECTORY_PORT || 8100}` : null;
-    return send(res, out.status, { ...out.body, install: { hub, version: INSTALLER_VERSION, native: NATIVE_BUNDLES } });
+    // what the install commands on the page fill in: where hospitals reach this hub's directory, and the release tag
+    // of the published install scripts (deploy/install/)
+    const { hub_address: hub, installer_version: version } = hubSettings();
+    return send(res, out.status, { ...out.body, install: { hub, version, native: NATIVE_BUNDLES } });
   }
   if (url.pathname === "/api/admin/join-codes" && req.method === "POST") {
     const body = await readJson(req);
@@ -204,7 +172,7 @@ const server = http.createServer(async (req, res) => {
     const login = req.url.match(/^\/api\/auth\/(me|setup|login|logout)$/);
     if (login) return await authRoute(req, res, login[1]);
     if (req.url === "/api/install-info" && req.method === "GET") {
-      return send(res, 200, { native: NATIVE_BUNDLES, version: INSTALLER_VERSION });
+      return send(res, 200, { native: NATIVE_BUNDLES, version: hubSettings().installer_version });
     }
     if (!req.url.startsWith("/api/")) return serveStatic(req, res);
     const user = await auth.user(req);
@@ -221,9 +189,22 @@ const server = http.createServer(async (req, res) => {
       const out = await relay(m[1], { rounds, force: body.force === true }, user);
       return send(res, out.status, out.body);
     }
-    const url = new URL(req.url, "http://x");
-    const a = url.pathname.match(/^\/api\/assess(\/pdf|\/ecg|\/ecg\/pdf)?$/);
-    if (a && req.method === "POST") return await relayAssess(req, res, a[1] || "", url.searchParams.get("node"));
+    if (req.url === "/api/activity" && req.method === "GET") return send(res, 200, { entries: await activityRows(pool) });
+    if (req.url === "/api/activity/log.csv" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="medchain-activity-log.csv"' });
+      try {
+        for await (const chunk of logCsvChunks(pool)) {
+          if (res.destroyed) return;
+          if (!res.write(chunk)) await Promise.race([once(res, "drain"), once(res, "close")]);
+        }
+        return res.end();
+      } catch (err) {
+        console.warn("log download failed:", err.message);
+        return res.destroy();
+      }
+    }
+    if (req.url === "/api/settings" && req.method === "GET") return send(res, 200, await settings(user));
     return send(res, 404, { detail: "not found" });
   } catch (err) {
     console.warn("request failed:", err.message);
