@@ -19,6 +19,13 @@
   max-width: 62ch;
 }
 
+/* burnt orange on cream is 2.8:1, too faint for 13px button text: the same darker orange as the landing page's
+   (pages/Landing.css), about 5.3:1 on cream */
+.demo-hub-notice .pill--secondary {
+  color: color-mix(in srgb, var(--color-burnt-orange) 70%, var(--color-ink-black));
+  border-color: color-mix(in srgb, var(--color-burnt-orange) 70%, var(--color-ink-black));
+}
+
 /* ---- Phone ------------------------------------------------------------------ */
 
 @media (max-width: 600px) {

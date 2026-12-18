@@ -47,6 +47,7 @@ before(async () => {
     load("hub", "/src/hub.js"),
     load("copy", "/src/demoCopy.js"),
     load("app", "/src/App.jsx"),
+    load("appRouter", "/src/AppRouter.jsx"),
   ]);
 });
 
@@ -114,6 +115,32 @@ test("60: the page knows it is on a demo hub from the mark on <html>, without a 
   } finally {
     if (saved !== undefined) globalThis.document = saved;
   }
+});
+
+// What the page shows at a path, rendered the way the browser's first paint is: on a demo hub (the mark on <html>)
+// or a real one. No effects run in a server render, so a redirect shows nothing and no call reaches the hub.
+const pageAt = (pathname, { demoHub }) => {
+  const saved = { window: globalThis.window, document: globalThis.document };
+  try {
+    globalThis.window = { location: { pathname, search: "", hash: "" } };
+    globalThis.document = { documentElement: { dataset: demoHub ? { hub: "demo" } : {} } };
+    return renderToStaticMarkup(createElement(mods.appRouter.default));
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+};
+
+test("60: on the demo hub, /signin and the pages under /app show the notice instead of redirecting to the demo with no word", () => {
+  for (const path of ["/signin", "/app/network", "/app/runs"]) {
+    const html = pageAt(path, { demoHub: true });
+    assert.match(html, /data-testid="demo-hub-notice"/, path);
+    assert.match(text(html), /This is MedChain's public demo/, path);
+  }
+  // a real hub's /signin waits for the hub to say who is signed in: no notice
+  assert.doesNotMatch(pageAt("/signin", { demoHub: false }), /demo-hub-notice/);
 });
 
 // ---- 61: plain words --------------------------------------------------------------------------------------------
