@@ -44,7 +44,7 @@ def test_every_console_path_the_docs_give_is_a_page_the_dashboard_has():
 def test_the_docs_name_no_retired_dashboard_page():
     stale = [f"{doc.relative_to(ROOT)}:{n}: {line.strip()}" for doc in DOCS
              for n, line in enumerate(doc.read_text().splitlines(), 1) if RETIRED.search(line)]
-    assert not stale, "retired page names (now Network > Members, Network > Invites, Security > Signed check-ins):\n" \
+    assert not stale, "retired page names (now Network > Members, Network > Invites, and the Signed check-ins card on Security):\n" \
                       + "\n".join(stale)
 
 
