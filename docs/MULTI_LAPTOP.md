@@ -391,7 +391,9 @@ hospital that enrolled with a code is also forgotten (its keys stop working); on
 Invites**, **Forget** does the same, and frees the name of an install that failed or was
 abandoned, so the friend can enroll again with a new code. A kit hospital you remove
 stays out, even if its node starts again (the hub turns it away and says why), until you
-press **Re-admit** on its row in the member table.
+press **Re-admit** on its row in the member table. A node that is running when you remove
+it keeps asking the hub, so after **Re-admit** it rejoins by itself within about 15 seconds,
+with no restart.
 
 **Another program on the hospital's port?** The friend sets `$env:MEDCHAIN_PORT` (or
 `MEDCHAIN_PORT=...` on a Mac) to a free port and runs the same command again: no new join

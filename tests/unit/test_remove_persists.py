@@ -99,3 +99,26 @@ def test_only_a_removed_hospital_can_be_readmitted(hub):
     r = hub.admin("hospital-c/readmit")
     assert r.status_code == 404 and "not a removed hospital" in r.json()["detail"], r.text
     assert hub.chain() == ABC
+
+
+def test_a_hospital_removed_while_running_is_refused_then_rejoins_on_readmit_without_a_restart(hub, monkeypatch):
+    """Removed while its node runs (the likely way to undo a mistaken Remove): the node notices it is out of the
+    chain, goes back to registering and is refused with the reason, and a Re-admit puts it back within seconds."""
+    wait_until(lambda: hub.nodes["hospital-a"].status()["chain"] == ABC, 20, "all three placed")
+    c = hub.nodes["hospital-c"]
+    assert c.status()["registration"]["state"] == "registered"
+    r = hub.admin("hospital-c/remove", removed_by="arao")
+    assert r.status_code == 200 and r.json()["kept_out"], r.text
+    assert hub.chain() == ["hospital-a", "hospital-b"]
+    wait_until(lambda: c.status()["registration"]["state"] == "refused", 30, "c, still running, is refused")
+    assert "removed from the network by arao" in c.status()["registration"]["detail"]
+    monkeypatch.setenv("NODE_CONFIG", str(hub.cfgs["hospital-c"]))
+    code, line = registered.check()
+    assert code == registered.REFUSED and "removed from the network" in line, line
+    assert hub.chain() == ["hospital-a", "hospital-b"], "refused, not placed back"
+
+    r = hub.admin("hospital-c/readmit", readmitted_by="arao")
+    assert r.status_code == 200 and r.json()["readmitted"], r.text
+    wait_until(lambda: hub.chain() == ABC, 30, "c back in the chain without a restart")
+    wait_until(lambda: c.status()["registration"]["state"] == "registered", 20, "c registered again")
+    wait_until(lambda: c.status()["chain"] == ABC, 20, "c holds the chain it is back in")
