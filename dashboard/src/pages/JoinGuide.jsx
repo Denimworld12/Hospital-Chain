@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import PublicPage from "../components/PublicPage.jsx";
 import { DisclosureCards, PrivacyLimits } from "../components/Disclosure.jsx";
 import { SectionHeading } from "../components/ui.jsx";
+import { isDemoHub } from "../hub.js";
 import { Link } from "../router.js";
 import { HOW_IT_WORKS, JOIN, SIGN_IN } from "../routes.js";
 
@@ -162,7 +163,7 @@ export function JoinGuideView({ native }) {
           </p>
           <div className="hero__actions guide__actions">
             <Link className="pill pill--primary" to={HOW_IT_WORKS}>How it works</Link>
-            <Link className="pill pill--secondary" to={SIGN_IN}>Organisers: sign in</Link>
+            {!isDemoHub() && <Link className="pill pill--secondary" to={SIGN_IN}>Organisers: sign in</Link>}
           </div>
         </div>
       </section>

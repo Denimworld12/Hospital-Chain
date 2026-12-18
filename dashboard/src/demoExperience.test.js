@@ -143,6 +143,13 @@ test("60: on the demo hub, /signin and the pages under /app show the notice inst
   assert.doesNotMatch(pageAt("/signin", { demoHub: false }), /demo-hub-notice/);
 });
 
+test("60: on the demo hub, the guide pages offer no sign-in link; a real hub's still do", () => {
+  for (const path of ["/join", "/how-it-works"]) {
+    assert.doesNotMatch(pageAt(path, { demoHub: true }), /href="\/signin"/, path);
+    assert.match(pageAt(path, { demoHub: false }), /href="\/signin"/, path);
+  }
+});
+
 // ---- 61: plain words --------------------------------------------------------------------------------------------
 
 const JARGON = [/\bhead\b/, /\btail\b/, /membership epoch/i, /heartbeat every/i, /primal residual/i, /\bepsilon\b/i,

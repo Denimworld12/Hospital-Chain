@@ -3,6 +3,7 @@ import roundFlow from "@figures/qgadmm-round-flow.svg";
 import PublicPage from "../components/PublicPage.jsx";
 import { DisclosureCards, PrivacyLimits } from "../components/Disclosure.jsx";
 import { SectionHeading } from "../components/ui.jsx";
+import { isDemoHub } from "../hub.js";
 import { Link } from "../router.js";
 import { HOW_IT_WORKS, JOIN, SIGN_IN } from "../routes.js";
 
@@ -100,7 +101,7 @@ export default function HowItWorks() {
           </div>
           <div className="hero__actions guide__actions">
             <Link className="pill pill--primary" to={JOIN}>Join as a hospital</Link>
-            <Link className="pill pill--secondary" to={SIGN_IN}>Sign in</Link>
+            {!isDemoHub() && <Link className="pill pill--secondary" to={SIGN_IN}>Sign in</Link>}
           </div>
         </div>
       </section>
