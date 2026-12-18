@@ -229,8 +229,8 @@ the live stack (`tests/integration/test_stack.py`).
 
 ### Signed check-ins: proof of origin
 
-The signed check-ins (today the signed check-ins list on the Security tab; the screenshot is the older
-old Nodes page from the same run as the screenshot at the top, which also showed each computer's host facts:
+The signed check-ins (today the signed check-ins list on the Security tab; the screenshot is the old
+Nodes page from the same run as the screenshot at the top, which also showed each computer's host facts:
 those are now the hospital's own business and not shown to the organiser). Each hospital's signed
 status message is checked against the key the directory has on record. Leeds General
 joined with a join code. The others were started by the compose stack, so they show what
