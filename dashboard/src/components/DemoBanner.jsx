@@ -1,3 +1,4 @@
+import { PUBLIC_DEMO_URL } from "../landing.js";
 import { Link } from "../router.js";
 import { LANDING } from "../routes.js";
 
@@ -9,9 +10,6 @@ export const clock = (seconds) => {
 
 // What the banner says, by the stream's state (src/demoState.js) and the loop's position.
 function bannerText(connection, loop) {
-  if (connection === "unavailable") {
-    return "This hub runs a real network, not the demo: the demo runs on a MedChain demo hub.";
-  }
   if (connection === "unsupported") return "This browser cannot show the demo: it is too old to unpack the demo's data. Please update it.";
   if (connection === "busy") return "The demo hub is full right now, or has all the viewers it takes from your network. Trying again...";
   if (!loop) return "Connecting to the demo hub...";
@@ -26,7 +24,24 @@ function bannerText(connection, loop) {
 // The read-only demo's banner (/demo): says plainly that what follows is a recording on a loop, shows how far
 // this pass has played (`loop`: the demo hub's snapshot.demo), and leads back to what MedChain is. (No sign-in:
 // a demo hub has no accounts, and an organiser signs in on their own hub.)
+// On a hub that runs a real network (connection "unavailable": it said it is no demo hub) the page is no demo at
+// all: one honest sentence and the way to the hosted public demo.
 export default function DemoBanner({ loop, connection }) {
+  if (connection === "unavailable") {
+    return (
+      <div className="demo-banner" role="region" aria-label="Demo" data-testid="demo-banner">
+        <div className="page demo-banner__inner">
+          <p className="demo-banner__text">
+            <strong>This is a MedChain network&apos;s own hub, not the demo.</strong>{" "}
+            Watch the public demo at <a href={PUBLIC_DEMO_URL} data-testid="public-demo-link">{PUBLIC_DEMO_URL}</a>.
+          </p>
+          <div className="demo-banner__actions">
+            <Link className="pill pill--secondary" to={LANDING}>About MedChain</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="demo-banner" role="region" aria-label="Demo" data-testid="demo-banner">
       <div className="page demo-banner__inner">

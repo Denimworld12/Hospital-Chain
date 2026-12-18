@@ -32,9 +32,8 @@ export function PrivacyLimits() {
         MedChain adds no differential privacy and no secure aggregation: each neighbour sees your quantized update
         in the clear (under TLS, so only that neighbour), and the dashboard shows each hospital&apos;s loss and
         accuracy. A hospital whose every neighbour forges training numbers can be made to stop early; if every
-        hospital on a run is, the model the dashboard then fetches is still in training. Without TLS, anyone with
-        the network&apos;s shared secret can read a node&apos;s model at any time. Treat the claim as &quot;rows are
-        not shared&quot;, not as a formal privacy guarantee.
+        hospital on a run is, the model the dashboard then fetches is still in training. Treat the claim as
+        &quot;rows are not shared&quot;, not as a formal privacy guarantee.
       </p>
       <p>
         <b>Research release.</b> Each hospital&apos;s rows are a slice of the public UCI heart-disease data, which

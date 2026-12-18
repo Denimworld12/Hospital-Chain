@@ -35,5 +35,11 @@ test("every script a command names exists in the repository", () => {
 
 test("a hub that does not know its address says so in the command instead of guessing", () => {
   const unknown = installCommands({ hub: null, version: "v1.2.0" });
-  assert.match(unknown.native.macos, /MEDCHAIN_HUB=<this hub's Tailscale IP> bash$/);
+  assert.match(unknown.native.macos, /MEDCHAIN_HUB=<the hub address: set HUB_ADDRESS> bash$/);
+  assert.equal(unknown.known, false);
+  assert.equal(c.known, true);
+  // no apostrophe in the placeholder: pasted by hand, it would leave a shell waiting at a quote> prompt (#71)
+  for (const cmd of [...Object.values(unknown.native), ...Object.values(unknown.docker)]) {
+    assert.doesNotMatch(cmd, /'/, cmd);
+  }
 });

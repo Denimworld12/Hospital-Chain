@@ -224,6 +224,19 @@ test("the Join codes page leads with Docker until the hub says its release carri
   assert.doesNotMatch(on, /native-later/);
 });
 
+test("the Join codes page offers no copy button for a command it could not fill in, and says how to fix it (#71)", async () => {
+  const { InstallCommands } = await server.ssrLoadModule("/src/pages/JoinCodes.jsx");
+  const show = (hub) => renderToStaticMarkup(createElement(InstallCommands, { install: { hub, version: "v1.2.0", native: false } }));
+  const unknown = show(null);
+  assert.doesNotMatch(unknown, /data-testid="copy-/);
+  assert.match(text(unknown), /Set HUB_ADDRESS in kits\/directory\/hub\.env to this laptop's tailscale ip -4 ?, then restart the dashboard: run make hub again/);
+  const known = show("100.1.1.1:8100");
+  assert.match(known, /data-testid="copy-install-docker-macos"/);
+  assert.doesNotMatch(known, /hub-address-unknown/);
+  // the Docker command under "macOS or Linux" says so on its button too
+  assert.match(known, /data-testid="copy-install-docker-macos"[^>]*>Copy the macOS \/ Linux command</);
+});
+
 test("both pages say what really leaves a hospital, and the limits of the privacy claim", () => {
   for (const [name, Page] of Object.entries(pages)) {
     const t = text(render(Page).html);
@@ -242,6 +255,23 @@ test("both pages say what really leaves a hospital, and the limits of the privac
       assert.doesNotMatch(t, over, `${name}: ${over}`);
     }
   }
+});
+
+test("the public pages agree on what the organiser's hub can see: never a hospital's model mid-run (#64)", () => {
+  const how = text(render(pages.howItWorks).html);
+  assert.doesNotMatch(how, /read each node's model/);
+  assert.match(how, /read each hospital's training numbers during a run, the agreed model once every hospital has finished at consensus/);
+  for (const [name, Page] of Object.entries(pages)) {
+    // every documented hospital path runs with TLS and no network-wide secret
+    assert.doesNotMatch(text(render(Page).html), /shared secret/i, name);
+  }
+});
+
+test("the join guide's rejoin step is one an installer's hospital can run (#64)", () => {
+  const t = text(render(pages.join).html);
+  assert.doesNotMatch(t, /\(python -m node\.leave --rejoin\)/, "no bare Python command: an installer's hospital has no Python");
+  assert.match(t, /docker compose \.\.\. run --rm node python -m node\.leave --rejoin/);
+  assert.match(t, /Leave command the installer printed with --rejoin added/);
 });
 
 test("How it works is honest about the organiser's single signing key", () => {

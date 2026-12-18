@@ -81,7 +81,7 @@ export function networkTiles(snapshot, invites) {
       detail: ready.length === 1 ? "online with its data ready" : "online with their data ready" },
     { key: "invites", label: "Open invites", loading: invites === null,
       value: invites === undefined ? "Not known" : String(invites?.length ?? 0),
-      detail: invites === undefined ? "The invite list didn't load" : "join codes not used yet" },
+      detail: invites === undefined ? "The invite list didn't load" : "not used yet" },
   ];
 }
 

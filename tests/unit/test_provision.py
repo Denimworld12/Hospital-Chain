@@ -1,6 +1,8 @@
 """scripts/provision.py: one self-contained kit per hospital plus the directory's, all on TLS."""
 
 import hashlib
+import os
+import subprocess
 import shutil
 import zipfile
 from pathlib import Path
@@ -161,20 +163,50 @@ def test_one_run_provisions_every_hospital_and_the_hub(tmp_path, monkeypatch):
     assert (d / "pki/observer/tls.key").is_file() and not (tmp_path / "hospital-a" / "pki/observer/tls.key").exists()
 
 
-def test_hub_kit_inside_the_repo_is_named_relative_to_it_and_a_magicdns_hub_listens_everywhere(tmp_path):
+def test_hub_kit_inside_the_repo_is_named_relative_to_it_and_never_listens_everywhere_unasked(tmp_path, monkeypatch,
+                                                                                              capsys):
+    # a MagicDNS name that does not resolve here (provisioning in a container, or off the tailnet)
+    monkeypatch.setattr(provision.socket, "getaddrinfo", lambda *a, **k: (_ for _ in ()).throw(OSError("no such name")))
     out = ROOT / "kits" / f"test-{tmp_path.name}"
+    base = ["--peers", PEERS, "--directory", "hub.tail1234.ts.net:8100", "--out", str(out),
+            "--hospital", "directory", "--pki", str(tmp_path / "pki")]
     try:
-        assert provision.main(["--peers", PEERS, "--directory", "hub.tail1234.ts.net:8100", "--out", str(out),
-                               "--hospital", "directory", "--pki", str(tmp_path / "pki")]) == 0
-        hub = provision.read_env((out / "directory/hub.env").read_text())
+        assert provision.main(base) == 0
+        text = (out / "directory/hub.env").read_text()
+        hub = provision.read_env(text)
         assert hub["HUB_KIT"] == f"./kits/test-{tmp_path.name}/directory"
-        assert hub["HUB_BIND_IP"] == "0.0.0.0", "a name is not an address to listen on"
-        assert provision.main(["--peers", PEERS, "--directory", "hub.tail1234.ts.net:8100", "--out", str(out),
-                               "--hospital", "directory", "--pki", str(tmp_path / "pki"), "--force",
-                               "--bind-ip", "100.101.1.99"]) == 0
+        assert hub["HUB_BIND_IP"] == "127.0.0.1", "a name it cannot resolve to a Tailscale IP: this laptop only"
+        assert "HUB_BIND_IP=0.0.0.0\n" not in text.replace("#HUB_BIND_IP=0.0.0.0\n", "")
+        err = capsys.readouterr().err
+        assert "listens on this laptop only (HUB_BIND_IP=127.0.0.1)" in err and "tailscale ip -4" in err
+        # a name that resolves to a Tailscale IP (MagicDNS on the organiser's laptop): that address, no warning
+        monkeypatch.setattr(provision.socket, "getaddrinfo",
+                            lambda *a, **k: [(2, 1, 6, "", ("192.168.1.5", 0)), (2, 1, 6, "", ("100.101.1.99", 0))])
+        assert provision.main([*base, "--force"]) == 0
         assert provision.read_env((out / "directory/hub.env").read_text())["HUB_BIND_IP"] == "100.101.1.99"
+        assert "warning" not in capsys.readouterr().err
+        # --bind-ip wins, and every interface only when asked for in so many words
+        for ip in ("100.101.1.98", "0.0.0.0"):
+            assert provision.main([*base, "--force", "--bind-ip", ip]) == 0
+            assert provision.read_env((out / "directory/hub.env").read_text())["HUB_BIND_IP"] == ip
+            assert "warning" not in capsys.readouterr().err
     finally:
         shutil.rmtree(out, ignore_errors=True)
+
+
+def test_hub_compose_refuses_to_start_without_a_bind_address():
+    # deploy/hub.yml publishes the directory and the observer on HUB_BIND_IP: unset, compose stops with a message
+    # instead of falling back to every interface
+    if not shutil.which("docker") or subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+        pytest.skip("docker compose is not installed")
+    env = {**{k: v for k, v in os.environ.items() if k != "HUB_BIND_IP"}, "HUB_KIT": str(ROOT)}
+    cmd = ["docker", "compose", "--project-directory", str(ROOT), "-f", str(ROOT / "deploy/hub.yml"), "config"]
+    unset = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    assert unset.returncode != 0
+    assert "HUB_BIND_IP" in unset.stderr and "tailscale ip -4" in unset.stderr
+    given = subprocess.run(cmd, env={**env, "HUB_BIND_IP": "100.64.0.7"}, capture_output=True, text=True)
+    assert given.returncode == 0, given.stderr
+    assert "100.64.0.7" in given.stdout and "0.0.0.0" not in given.stdout
 
 
 def test_observer_address_and_token_flags(tmp_path, monkeypatch):

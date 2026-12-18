@@ -127,6 +127,8 @@ export default function App({ route, username, onLogout, demo = false }) {
   // the page to show, by key: a demo path stands for the console page it replays
   const page = demo ? DEMO_ROUTES.find((r) => r.path === route)?.page : pageOf(route);
   const waiting = demo && !snapshot;
+  // /demo on a hub that runs a real network: no demo here, so no demo pages and no recorded-run wording
+  const realHub = demo && connection === "unavailable";
 
   return (
     <Capabilities.Provider value={{ readOnly: demo }}>
@@ -137,10 +139,12 @@ export default function App({ route, username, onLogout, demo = false }) {
               <img src={favicon} alt="" width="28" height="28" />
               <span>MedChain</span>
             </Link>
-            <DemoNav route={route} />
-            <span className={`live live--${connection === "live" ? "demo" : connection}`}>
-              {connection === "live" ? "Demo" : connection}
-            </span>
+            {!realHub && <DemoNav route={route} />}
+            {!realHub && (
+              <span className={`live live--${connection === "live" ? "demo" : connection}`}>
+                {connection === "live" ? "Demo" : connection}
+              </span>
+            )}
           </div>
         </header>
       ) : (
@@ -169,7 +173,9 @@ export default function App({ route, username, onLogout, demo = false }) {
       </main>
       <footer className={`footer${demo ? "" : " console-footer"}`}>
         <div className="page">
-          {demo
+          {realHub
+            ? "This hub runs a real network: its organiser signs in to watch it."
+            : demo
             ? "A demo hub: a recorded training run on public data, played on a loop. Nothing here is live, and no hospital is contacted."
             : <>The dashboard only observes training: it reads Postgres and the WebSocket and never coordinates it.
               Risk assessments are relayed to one hospital node and not stored.</>}

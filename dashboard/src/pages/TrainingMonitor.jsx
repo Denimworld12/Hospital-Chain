@@ -15,7 +15,8 @@ export default function TrainingMonitor({ snapshot }) {
   const chain = snapshot?.topology?.chain || [];
   const rank = (n) => (chain.includes(n.node_id) ? chain.indexOf(n.node_id) : chain.length);
   const nodes = [...(snapshot?.nodes || [])].sort((a, b) => rank(a) - rank(b));
-  const total = snapshot?.run?.total_rounds || 20;
+  // the run's round limit; before any run there is none to show (runs default to 400 rounds, never 20)
+  const total = snapshot?.run?.total_rounds || null;
   const now = snapshotTime(snapshot);
   return (
     <section className="section">
@@ -41,7 +42,7 @@ export default function TrainingMonitor({ snapshot }) {
                   <div className="node-card__head">
                     <MemberStatus node={n} now={now} />
                     <span className="node-card__round">
-                      Round {last?.round ?? 0} / {total}
+                      {total ? `Round ${last?.round ?? 0} / ${total}` : "No run yet"}
                     </span>
                   </div>
                   <dl className="node-card__stats">
@@ -54,8 +55,8 @@ export default function TrainingMonitor({ snapshot }) {
                       <dd>{last ? pct(last.accuracy) : "-"}</dd>
                     </div>
                   </dl>
-                  <MetricChart data={series} dataKey="loss" title="Loss (local held-out split)" totalRounds={total} domain={["auto", "auto"]} format={loss} />
-                  <MetricChart data={series} dataKey="accuracy" title="Accuracy (local held-out split)" totalRounds={total} domain={[0.4, 1]} format={pct} />
+                  <MetricChart data={series} dataKey="loss" title="Loss (local held-out split)" totalRounds={total || "auto"} domain={["auto", "auto"]} format={loss} />
+                  <MetricChart data={series} dataKey="accuracy" title="Accuracy (local held-out split)" totalRounds={total || "auto"} domain={[0.4, 1]} format={pct} />
                 </div>
               </article>
             );

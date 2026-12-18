@@ -233,3 +233,4 @@ def test_keepalive_gets_healthz_once(tmp_path):
 def test_keepalive_refuses_a_plain_http_address(tmp_path):
     r, curl = run_keepalive(tmp_path, "http://medchain-demo-hub.onrender.com")
     assert r.returncode == 1 and curl == ""
+

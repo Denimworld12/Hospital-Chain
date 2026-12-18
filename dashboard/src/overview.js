@@ -163,7 +163,7 @@ export function nextAction(snapshot, connection = "live") {
     return { kind: "invite-first", title: "Invite your first hospital",
       body: "Create a one-time join code and send it to the hospital with the install command. "
         + "The hospital appears here about 5 minutes after its installer starts.",
-      to: "/app/network/join-codes", cta: "Create a join code" };
+      to: "/app/network/join-codes", cta: "Create an invite" };
   }
   const down = downHospitals(snapshot);
   if (down.length) {
@@ -182,7 +182,7 @@ export function nextAction(snapshot, connection = "live") {
     return { kind: "invite-more", title: "Invite one more hospital",
       body: `A run needs at least ${MIN_HOSPITALS} hospitals online; ${online.length ? name(online[0]) : "none"} `
         + `${online.length === 1 ? "is" : "are"} online so far.`,
-      to: "/app/network/join-codes", cta: "Create a join code" };
+      to: "/app/network/join-codes", cta: "Create an invite" };
   }
   const ready = startReadiness(snapshot, connection);
   const last = run ? `The last run, ${run.run_id}, ${runStateLabel(run.state)}. ` : "";

@@ -358,17 +358,17 @@ to hit. "Preflight says" is the text after `unreachable`; "logs say" is from the
 `--peers` (step 1 below: the hub kit from `provision.py` is still how the hub gets
 its keys; everyone else joins with a code), start the hub (step 2), open the dashboard and log in
 as `admin` (set `MEDCHAIN_ADMIN_PASSWORD`, at least 10 characters, in `hub.env`
-first: without it nobody can log in). On **JOIN CODES**, press **Create a join code**: it is shown once.
+first: without it nobody can log in). On **Network > Invites**, press **Create an invite**: its join code is shown once.
 Give it to one friend with the install command the page shows (it has your hub's
 address, `HUB_ADDRESS` in `hub.env`, in it). Each code works once and expires (4
 hours by default, enough for the friend's first download; five wrong tries revoke
 it); **Revoke** cancels one. No hospital receives a network-wide secret: the others
-know it by its pinned key, and only your dashboard, with each node's own control token, can start or stop runs (an adjacent hospital can still pass one on with its own certificate; a known limit until k-of-n run control). Watch **NODES** for each laptop's
-signed facts. The install scripts need the `v1.2.0` image and tag published (below);
+know it by its pinned key, and only your dashboard, with each node's own control token, can start or stop runs (an adjacent hospital can still pass one on with its own certificate; a known limit until k-of-n run control). Watch **Network > Members** for each laptop's
+status and **Security > Signed check-ins** for its signed facts. The install scripts need the `v1.2.0` image and tag published (below);
 to try a test tag first, set `INSTALLER_VERSION` in `hub.env`.
 
 **A hub made before join codes** (its kit has no `pki/ca.key` and its directory config
-no `enrollment:` block) answers "This hub cannot take join codes" on the Join codes
+no `enrollment:` block) answers "This hub cannot take join codes" on the Network > Invites
 page. Upgrade it once: re-run `provision.py` with the same `--peers`, `--directory` and
 `--pki` as before plus `--hospital directory --force` (every key is kept, so no hospital
 needs a new kit), set `IMAGE_VERSION=v1.2.0` in the new `kits/directory/hub.env`, add
@@ -384,11 +384,11 @@ every hospital that is still alive, so the ones beyond the dark one stop too; th
 
 **A laptop that is off or gone.** A hospital that never answers splits the chain: the
 hospitals beyond it never hear "start". Once the run ends, the control strip says it was
-**incomplete** and names who never took part. On **NODES**, **Remove** takes that
+**incomplete** and names who never took part. In **Network > Members**, **Remove** on its row takes that
 hospital out on its behalf: its neighbours bridge to each other, as if it had left (with
 only two hospitals, yours waits alone until someone joins again). A
-hospital that enrolled with a code is also forgotten (its keys stop working); on **JOIN
-CODES**, **Forget** does the same, and frees the name of an install that failed or was
+hospital that enrolled with a code is also forgotten (its keys stop working); on **Network >
+Invites**, **Forget** does the same, and frees the name of an install that failed or was
 abandoned, so the friend can enroll again with a new code. A kit hospital you remove
 rejoins if its node starts again.
 
@@ -434,7 +434,9 @@ Docker on your own laptop. Docker is all you need: no Python, no `make`.
 
    The dashboard is at <http://localhost:8080>. Postgres listens on this laptop
    only. The directory and the observer listen on `HUB_BIND_IP`: your Tailscale IP,
-   if `--directory` was one, or every interface otherwise.
+   if `--directory` was one or a name that resolves to one. Otherwise provisioning
+   warns and writes `127.0.0.1` (this laptop only): put your `tailscale ip -4` there.
+   It listens on every interface (`0.0.0.0`) only when you pass `--bind-ip 0.0.0.0`.
 3. **Run a hospital yourself**, for example the mid-run joiner:
    `make node KIT=kits/hospital-d`. This is the same `deploy/node.yml` a friend runs;
    without `make`: `docker compose --project-directory kits/hospital-d -f kits/hospital-d/deploy/node.yml up -d`.

@@ -5,6 +5,7 @@ import threading
 import time
 
 import httpx
+import pytest
 
 import pki
 from chain_harness import NodeServer, RecordingDatabase, _Server, as_party, wait_until, write_configs
@@ -433,3 +434,56 @@ def test_the_directorys_removal_takes_the_hospital_out_of_the_rows_the_model_gat
     assert db.writes == [("UPDATE nodes SET in_chain = false WHERE node_id = %s", ("hospital-c",))]
     gate_sql = (Path(__file__).resolve().parents[2] / "dashboard/server/model.js").read_text()
     assert 'WHERE in_chain IS NOT FALSE' in gate_sql
+
+
+def _sink_answering(status_codes):
+    """An ObserverSink whose observer answers each POST with the next status code; returns it and the bodies sent."""
+    import json
+
+    from node.writer import ObserverSink
+
+    sent, codes = [], iter(status_codes)
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        code = next(codes)
+        return httpx.Response(code, json={"detail": "a valid observer token is required"} if code == 401 else {})
+
+    return ObserverSink("https://hub:8200", TOKEN, "hospital-a", httpx.Client(transport=httpx.MockTransport(handle))), sent
+
+
+def test_a_node_never_sends_the_observer_a_hub_only_write_such_as_ensure_schema():
+    sink, sent = _sink_answering([200])
+    sink.write_batch([("ensure_schema", {})])
+    assert sent == [], "a batch of only hub-only writes is not sent at all"
+    sink.write_batch([("ensure_schema", {}), ("heartbeat", {"node_id": "hospital-a"})])
+    assert [i["kind"] for i in sent[0]["items"]] == ["heartbeat"]
+
+
+def test_a_401_just_after_joining_is_waited_out_quietly_and_warns_only_once_it_lasts(caplog):
+    import logging
+
+    from node import writer
+
+    sink, sent = _sink_answering([401, 401, 200])
+    w = DbWriter(sink)
+    w._lane.retry_max_s = 0.01
+    caplog.set_level(logging.DEBUG, logger="medchain.db")
+    w.start()
+    w.heartbeat("hospital-a", None, "idle", 0)
+    wait_until(lambda: len(sent) == 3, 10, "retried until the hub knows the token")
+    wait_until(lambda: any("accepted" in r.getMessage() for r in caplog.records), 5, "says when it is accepted")
+    w.stop()
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING], "nothing that reads as a failure"
+    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert infos == ["waiting for the hub to accept this hospital's telemetry token",
+                     "the hub accepted this hospital's telemetry token"]
+    # past the grace period a 401 is a real problem, and says so
+    sink, _ = _sink_answering([401])
+    sink.started -= writer.TOKEN_GRACE_S + 1
+    with pytest.raises(RuntimeError, match="401") as failed:
+        sink.write_batch([("heartbeat", {"node_id": "hospital-a"})])
+    assert not isinstance(failed.value, writer.NotAcceptedYet), "a lasting 401 is not waited out"
+    assert writer.token_not_accepted_yet(401, started=100.0, now=130.0)
+    assert not writer.token_not_accepted_yet(401, started=100.0, now=100.0 + writer.TOKEN_GRACE_S + 1)
+    assert not writer.token_not_accepted_yet(500, started=100.0, now=101.0)

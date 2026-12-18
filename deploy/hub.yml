@@ -61,7 +61,7 @@ services:
         condition: service_healthy
     ports:
       # must be the port in the directory's address (its kit's config/directory.yaml)
-      - "${HUB_BIND_IP:-0.0.0.0}:${DIRECTORY_PORT:-8100}:${DIRECTORY_PORT:-8100}"
+      - "${HUB_BIND_IP:?set HUB_BIND_IP in hub.env to the address hospitals reach this hub on, its tailscale ip -4}:${DIRECTORY_PORT:-8100}:${DIRECTORY_PORT:-8100}"
     healthcheck:
       test: ["CMD", "python", "-c", "import ssl,urllib.request,yaml;p=yaml.safe_load(open('/config/directory.yaml'))['port'];urllib.request.urlopen(f'https://127.0.0.1:{p}/health',timeout=2,context=ssl._create_unverified_context())"]
       interval: 5s
@@ -86,7 +86,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "${HUB_BIND_IP:-0.0.0.0}:${OBSERVER_PORT:-8200}:${OBSERVER_PORT:-8200}"
+      - "${HUB_BIND_IP:?set HUB_BIND_IP in hub.env to the address hospitals reach this hub on, its tailscale ip -4}:${OBSERVER_PORT:-8200}:${OBSERVER_PORT:-8200}"
     healthcheck:
       test: ["CMD", "python", "-c", "import os,ssl,urllib.request;urllib.request.urlopen(f\"https://127.0.0.1:{os.environ['OBSERVER_PORT']}/health\",timeout=2,context=ssl._create_unverified_context())"]
       interval: 5s
@@ -110,12 +110,12 @@ services:
       # each node's own control token, derived from /hub/node_control_key (server/control.js)
       DIRECTORY_ADMIN_URL: https://directory:${DIRECTORY_PORT:-8100}
       DIRECTORY_ADMIN_TOKEN_FILE: /hub/admin_token
-      # the install commands the Join codes page shows: where hospitals reach this hub
+      # the install commands the Invites page shows: where hospitals reach this hub
       HUB_ADDRESS: ${HUB_ADDRESS:-}
       HUB_DIRECTORY_PORT: ${DIRECTORY_PORT:-8100}
       # the release tag the install commands fetch the install scripts from (a test tag before a release)
       INSTALLER_VERSION: ${INSTALLER_VERSION:-v1.2.0}
-      # 1 once that release carries the native node bundles: the Join codes page then leads with the native commands
+      # 1 once that release carries the native node bundles: the Invites page then leads with the native commands
       NATIVE_BUNDLES: ${NATIVE_BUNDLES:-}
     volumes:
       - ${HUB_KIT}/pki/ca.crt:/pki/ca.crt:ro

@@ -119,7 +119,11 @@ def test_the_leave_command_waits_until_the_hospital_is_out(net, monkeypatch, cap
     monkeypatch.setenv("NODE_CONFIG", str(net.cfgs["hospital-c"]))
     assert leave_cli.main([]) == 0
     assert not net.nodes["hospital-c"].status()["in_chain"]
-    assert "left the network" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "left the network" in out
+    # a command an installer's hospital can run: it has no Python of its own (Docker), or the native Leave command
+    assert "run --rm node python -m node.leave --rejoin" in out and "Leave command with --rejoin added" in out
+    assert "run `python -m node.leave --rejoin` in this hospital's node" not in out
     assert leave_cli.main([]) == 0, "already left: Leave again still lets the stop run"
     assert directory_chain(net) == ["hospital-a", "hospital-b"]
 

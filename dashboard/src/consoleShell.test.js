@@ -164,7 +164,7 @@ describe("a tab's pages", () => {
   test("show under the header for a tab of more than one page, the current one marked", () => {
     const sub = links(section(html(shell.TabPages, { route: "/app/network/join-codes" }), "tab-pages"));
     assert.deepEqual(sub.map((l) => [l.text, l.href, l.current]), [
-      ["Members", "/app/network", undefined], ["Join codes", "/app/network/join-codes", "page"],
+      ["Members", "/app/network", undefined], ["Invites", "/app/network/join-codes", "page"],
     ]);
     const security = links(section(html(shell.TabPages, { route: "/app/security/check-ins" }), "tab-pages"));
     assert.deepEqual(security.map((l) => [l.text, l.href, l.current]), [

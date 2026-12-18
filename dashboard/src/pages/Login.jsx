@@ -48,8 +48,10 @@ export default function Login({ mode, error, onLogin }) {
               <div className="card assess-form auth__form" data-testid="no-account">
                 <p className="field--wide" role="alert">
                   The organiser has to set <code>MEDCHAIN_ADMIN_PASSWORD</code> (at least 10 characters; the user
-                  is <code>admin</code>), in <code>hub.env</code> or before <code>make up</code>, and restart the
-                  dashboard. Then reload this page and log in.
+                  is <code>admin</code>) and restart the dashboard. On one machine, from the repository:{" "}
+                  <code>MEDCHAIN_ADMIN_PASSWORD=... make up</code>. On a hub: set it in{" "}
+                  <code>kits/directory/hub.env</code>, then run <code>make hub</code>. Then reload this page and log
+                  in.
                 </p>
                 {error && <p className="field--wide assess-message" role="alert">{error}</p>}
               </div>

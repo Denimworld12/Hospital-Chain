@@ -146,7 +146,7 @@ function OpenInvites({ invites, now, cancelling, onCancel, error, live }) {
   const action = <Link className="ui-btn ui-btn--secondary ui-btn--sm" to={JOIN_CODES}>Create an invite</Link>;
   return (
     <Card title="Open invites" titleAs="h3" actions={action} data-testid="open-invites"
-      lead="Join codes not used yet. Each works once, for one hospital, until it expires.">
+      lead="Invites not used yet. Each join code works once, for one hospital, until it expires.">
       {error && <p className="network__error" role="alert">{error}</p>}
       {invites === null ? (
         <Skeleton lines={2} label="Loading the invites" />
