@@ -12,7 +12,7 @@ const names = { "hospital-a": "Harbour General", "hospital-b": "St Mary's", "hos
 const NOON = new Date(2026, 11, 17, 12, 0, 0).getTime();
 const at = (h, m, day = 17) => new Date(2026, 11, day, h, m).toISOString();
 const entry = (event, extra = {}) => ({ id: 1, ts: at(10, 52), event, run_id: "run-1", sender: null, receiver: null,
-  first_round: null, round: null, times: 1, nodes: ["hospital-a"], detail: {}, ...extra });
+  first_round: null, round: null, times: 1, network: false, nodes: ["hospital-a"], detail: {}, ...extra });
 
 test("runs read as sentences, once for the network, never as raw event names", () => {
   const started = describe(entry("run_started", { nodes: ["hospital-a", "hospital-b"], times: 2,
@@ -25,7 +25,7 @@ test("runs read as sentences, once for the network, never as raw event names", (
   assert.equal(describe(entry("consensus_detected", { round: 214, detail: { converged_round: 212 } }), names).text,
     "The hospitals agreed on one model at round 212");
   // a start every hospital logged is one entry, not "2 times"
-  assert.equal(activityLog([entry("run_started", { times: 2, detail: { initiated_by: "dashboard" } })], names, NOON)[0].repeat, null);
+  assert.equal(activityLog([entry("run_started", { times: 2, network: true, detail: { initiated_by: "dashboard" } })], names, NOON)[0].repeat, null);
 });
 
 test("a forced start names who forced it and who was offline, and is tagged for a check", () => {
@@ -71,7 +71,7 @@ test("every training event a hospital logs reads as a sentence; a refused catch-
     detail: { reason: "bad signature" } });
   assert.deepEqual([refused.text, refused.tag, refused.detail],
     ["Harbour General refused a catch-up copy from St Mary's", "check", "bad signature"]);
-  const stop = read("stop_accepted", { nodes: ["hospital-a", "hospital-b"], times: 2, round: 212, first_round: 212,
+  const stop = read("stop_accepted", { network: true, nodes: ["hospital-a", "hospital-b"], times: 2, round: 212, first_round: 212,
     detail: { stop_at: 214 } });
   assert.deepEqual([stop.text, stop.who, stop.detail], ["The hospitals agreed to stop the run at round 212", "Network",
     "Stopping at round 214"]);
@@ -90,7 +90,7 @@ test("every training event a hospital logs reads as a sentence; a refused catch-
   assert.equal(read("run_wait_ended", { detail: { waited_for: ["hospital-c"], outcome: "removed" } }).text,
     "The run went on without Northfield");
   const log = activityLog(["snapshot_rejected", "stop_accepted", "round_rolled_back", "checkpoint_not_resumed",
-    "rejoined_from_checkpoint", "run_waiting", "run_wait_ended"].map((ev) => entry(ev, { times: 2 })), names, NOON);
+    "rejoined_from_checkpoint", "run_waiting", "run_wait_ended"].map((ev) => entry(ev, { times: 2, network: ["stop_accepted", "run_waiting", "run_wait_ended"].includes(ev) })), names, NOON);
   for (const row of log) assert.doesNotMatch(row.text, /_|: [a-z]+ [a-z]+$/, row.text);
   // a stop every hospital accepted is one fact, not "2 times"; a repeated refusal is counted
   assert.equal(log.find((r) => r.text.startsWith("The hospitals agreed to stop")).repeat, null);

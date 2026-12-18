@@ -33,7 +33,7 @@ export const ACTIVITY_ROWS = 60;
 export const LOG_BATCH = 5000;
 
 export const ACTIVITY_SQL = `
-  SELECT MAX(id)::bigint AS id, MAX(ts) AS ts, MIN(ts) AS first_ts, event, run_id, sender, receiver,
+  SELECT MAX(id)::bigint AS id, MAX(ts) AS ts, MIN(ts) AS first_ts, event, (event = ANY($2::text[])) AS network, run_id, sender, receiver,
          MIN(round)::int AS first_round, MAX(round)::int AS round, COUNT(*)::int AS times,
          array_agg(DISTINCT node_id ORDER BY node_id) AS nodes,
          (array_agg(detail ORDER BY id DESC))[1] AS detail

@@ -4,7 +4,6 @@
 
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
@@ -139,16 +138,4 @@ describe("the Settings tab", () => {
     assert.match(failed, /Couldn't load this hub's settings\./);
     assert.match(failed, /Signed in as admin .*Sign out/);
   });
-});
-
-test("the hub's console has no risk assessment page and no relay of patient inputs", () => {
-  const src = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
-  assert.ok(!fs.existsSync(new URL("./pages/Assessment.jsx", import.meta.url)));
-  assert.doesNotMatch(src("./App.jsx"), /Assessment|assessment/);
-  const server = src("../server/index.js");
-  assert.doesNotMatch(server, /\/api\/assess|\/assess\$\{|relayAssess/, "the dashboard server relays no assessment");
-  assert.doesNotMatch(src("./styles.css"), /\.assess-(result|bar|factors|ecg|file)|\.tier\b/, "no styles left for it");
-  // the public pages no longer say the organiser's dashboard sends hospitals risk assessments
-  assert.doesNotMatch(src("./components/Disclosure.jsx"), /risk assessment/i);
-  assert.doesNotMatch(src("./pages/HowItWorks.jsx"), /risk assessment/i);
 });

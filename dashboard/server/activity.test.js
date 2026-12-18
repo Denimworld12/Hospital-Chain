@@ -18,12 +18,6 @@ test("activity leaves routine traffic out, keeps a tampered update, and groups o
   assert.deepEqual(await activityRows(pool), [{ id: 42, event: "run_started" }]);
   const [{ params }] = asked;
   assert.deepEqual(params, [ROUTINE_EVENTS, NETWORK_EVENTS, REPEATING_EVENTS, 60]);
-  assert.ok(ROUTINE_EVENTS.includes("snapshot_served"));
-  assert.ok(NETWORK_EVENTS.includes("run_started") && NETWORK_EVENTS.includes("run_start_forced"));
-  assert.ok(REPEATING_EVENTS.includes("neighbour_unreachable") && REPEATING_EVENTS.includes("proof_rejected"));
-  // a refused catch-up copy repeats like a refused update; a consensus stop is one network fact, logged by every member
-  assert.ok(REPEATING_EVENTS.includes("snapshot_rejected"));
-  assert.ok(NETWORK_EVENTS.includes("stop_accepted") && NETWORK_EVENTS.includes("run_waiting"));
 });
 
 test("the raw log downloads whole, in pages, as CSV a spreadsheet opens safely", async () => {

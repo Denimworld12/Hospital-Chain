@@ -172,14 +172,12 @@ export function whenText(ts, now = Date.now()) {
 }
 
 // The page's rows: { id, when, text, who, tag, detail, repeat }, newest first. repeat says how often a repeating
-// entry happened ("12 times, rounds 4 to 19"), null for a one-off.
+// entry happened, from the server's network flag ("12 times, rounds 4 to 19"), null for a one-off.
 export function activityLog(entries, names = {}, now = Date.now()) {
   return (entries || []).map((e) => {
     const s = describe(e, names, now);
     const span = rounds(e);
-    const repeat = e.times > 1 && !["run_started", "run_paused", "run_resumed", "run_stopped", "run_completed",
-      "consensus_detected", "membership_changed", "run_start_forced", "membership_equivocation", "stop_accepted",
-      "run_waiting", "run_wait_ended"].includes(e.event)
+    const repeat = e.times > 1 && !e.network
       ? `${e.times} times${span && span.startsWith("rounds") ? `, ${span}` : ""}` : null;
     return { id: e.id, when: whenText(e.ts, now), ts: e.ts, text: s.text, who: s.who, tag: s.tag || null,
       detail: s.detail || null, repeat, run: e.run_id || null };
