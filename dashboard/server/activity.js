@@ -45,7 +45,8 @@ export const ACTIVITY_SQL = `
    GROUP BY event, run_id, sender, receiver,
             CASE WHEN event = ANY($2::text[]) THEN NULL ELSE node_id END,
             CASE WHEN event = ANY($3::text[]) THEN NULL ELSE round END,
-            COALESCE(detail->>'code_id', CASE WHEN event LIKE 'membership_%' THEN detail->>'epoch' END)
+            COALESCE(detail->>'code_id', CASE WHEN event LIKE 'membership_%' THEN detail->>'epoch'
+                                              WHEN event IN ('member_removed', 'leave_relayed') THEN detail->>'node_id' END)
    ORDER BY MAX(id) DESC
    LIMIT $4`;
 

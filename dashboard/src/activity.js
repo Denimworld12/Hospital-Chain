@@ -87,11 +87,21 @@ export function describe(e, names = {}, now = Date.now()) {
     case "rejoined_network":
     case "rejoined":
       return { text: `${node} came back to the network`, who: node };
+    // a neighbour's row names the rejoiner as sender; the rejoiner's own row (the hub unreachable at its restart,
+    // node/main.py rejoin_from_saved) has no sender: it is the row's own hospital
     case "rejoin_accepted":
+      if (!e.sender) return { text: `${node} came back using its saved member list while the hub was unreachable`, who: node };
       return { text: `${name(e.receiver)} let ${name(e.sender)} back into the run`, who: name(e.sender) };
     case "rejoin_refused":
+      if (!e.sender) {
+        return { text: `${node} tried to come back while the hub was unreachable and its neighbours refused`, who: node,
+          tag: CHECK, detail: d.reason || null };
+      }
       return { text: `${name(e.sender)} tried to come back and was refused`, who: name(e.sender), tag: CHECK,
         detail: d.reason || null };
+    case "rejoin_unusable":
+      return { text: `${node} restarted while the hub was unreachable and could not use its saved member list`,
+        who: node, tag: CHECK, detail: d.reason || null };
     case "stop_accepted":
       // round: where they agreed; stop_at: the round the run stops at
       return { text: `The hospitals agreed${e.round != null ? ` at round ${e.round}` : ""} to stop the run${
@@ -159,7 +169,8 @@ export function describe(e, names = {}, now = Date.now()) {
         tag: CHECK, detail: d.reason || null };
     case "join_code_created":
       return { text: `${d.by || "The organiser"} created an invite`, who: d.by || "Organiser",
-        detail: d.expires_at ? `Expires ${whenText(d.expires_at, now).replace(/^[A-Z]/, (c) => c.toLowerCase())}` : null };
+        // the directory writes expires_at in epoch seconds (directory/app.py), as network.js reads it
+        detail: d.expires_at ? `Expires ${whenText(typeof d.expires_at === "number" ? d.expires_at * 1000 : d.expires_at, now).replace(/^[A-Z]/, (c) => c.toLowerCase())}` : null };
     case "join_code_revoked":
       return { text: `${d.by || "The organiser"} cancelled an invite`, who: d.by || "Organiser" };
     case "member_removed":

@@ -56,7 +56,9 @@ test("joins, invites and removals by the hub read as sentences with the person w
   const dir = (event, detail, sender) => entry(event, { nodes: ["directory"], sender, run_id: null, detail });
   assert.equal(describe(dir("enrolled", { display_name: "Riverside Hospital" }, "hospital-d"), names).text,
     "Riverside Hospital joined with an invite");
-  const invite = describe(dir("join_code_created", { by: "arao", expires_at: at(16, 40) }, "arao"), names, NOON);
+  // the directory sends expires_at in epoch seconds (directory/app.py), not milliseconds
+  const expires = new Date(2026, 11, 17, 16, 40).getTime() / 1000;
+  const invite = describe(dir("join_code_created", { by: "arao", expires_at: expires }, "arao"), names, NOON);
   assert.equal(invite.text, "arao created an invite");
   assert.equal(invite.detail, "Expires today 16:40");
   assert.equal(describe(dir("join_code_revoked", { by: "arao" }, "arao"), names).text, "arao cancelled an invite");
@@ -110,6 +112,22 @@ test("every training event a hospital logs reads as a sentence; a refused catch-
   assert.equal(log.find((r) => r.text.startsWith("The hospitals agreed")).repeat, null);
   assert.equal(log.find((r) => r.text.startsWith("The run ended without")).repeat, null);
   assert.equal(log[0].repeat, "2 times");
+});
+
+test("a hospital that came back while the hub was unreachable reads as a sentence from its own row", () => {
+  // node/main.py rejoin_from_saved: the rejoiner logs it, with no sender or receiver
+  const own = (event, detail = {}) => describe(entry(event, { nodes: ["hospital-b"], detail }), names);
+  const unusable = own("rejoin_unusable", { reason: "my saved member list is not signed by the directory" });
+  assert.deepEqual([unusable.text, unusable.who, unusable.tag, unusable.detail],
+    ["St Mary's restarted while the hub was unreachable and could not use its saved member list", "St Mary's", "check",
+      "my saved member list is not signed by the directory"]);
+  assert.equal(own("rejoin_accepted").text,
+    "St Mary's came back using its saved member list while the hub was unreachable");
+  const refused = own("rejoin_refused", { reason: "the chain changed" });
+  assert.deepEqual([refused.text, refused.tag], ["St Mary's tried to come back while the hub was unreachable and its neighbours refused", "check"]);
+  // a neighbour's row still names who let whom back
+  assert.equal(describe(entry("rejoin_accepted", { sender: "hospital-b", receiver: "hospital-a" }), names).text,
+    "Harbour General let St Mary's back into the run");
 });
 
 test("an event the page has no words for is still shown, by hospital, never dropped", () => {

@@ -298,6 +298,9 @@ def test_the_activity_log_hides_routine_traffic_and_groups_one_fact_into_one_ent
         ("act-b", "stop_accepted", 12, None, None, {"stop_at": 14}),
         ("act-a", "run_ended_without_consensus", 40, None, None, {"ended": "round limit", "converged": False}),
         ("act-b", "run_ended_without_consensus", 40, None, None, {"ended": "round limit", "converged": False}),
+        # two removals by one organiser are two facts: one entry per hospital removed (the directory logs both)
+        ("directory", "member_removed", None, "act-admin", None, {"by": "act-admin", "node_id": "act-c"}),
+        ("directory", "member_removed", None, "act-admin", None, {"by": "act-admin", "node_id": "act-d"}),
         # a refused catch-up copy repeats like a refused update
         *[("act-a", "snapshot_rejected", None, "act-b", "act-a", {"reason": "bad signature"}) for _ in range(2)],
     ]
@@ -318,10 +321,13 @@ def test_the_activity_log_hides_routine_traffic_and_groups_one_fact_into_one_ent
         ("run_started", 2, None, None, ["act-a", "act-b"]),
         ("stop_accepted", 2, 12, 12, ["act-a", "act-b"]),
         ("run_ended_without_consensus", 2, 40, 40, ["act-a", "act-b"]),
+        ("member_removed", 1, None, None, ["directory"]),
+        ("member_removed", 1, None, None, ["directory"]),
         ("snapshot_rejected", 2, None, None, ["act-a"]),
     ]), got
     # a network fact is flagged, so the page does not call it "2 times"
     assert {e["event"] for e in entries if e["network"]} == {"run_started", "stop_accepted", "run_ended_without_consensus"}
+    assert sorted(e["detail"]["node_id"] for e in entries if e["event"] == "member_removed") == ["act-c", "act-d"]
     tampered = next(e for e in entries if e["event"] == "update_received")
     assert tampered["detail"] == {"verified": False}
 
