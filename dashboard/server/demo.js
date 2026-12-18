@@ -3,11 +3,12 @@
 // After each pass the last frame (the finished run, at consensus) holds for `holdS` seconds, then it starts over.
 // Time is passed in (milliseconds since the loop started), so node --test drives it without waiting.
 
-import { decodeRecording, frameIndexAt, updatesBetween } from "./replay.js";
+import { completeModelCard, decodeRecording, frameIndexAt, updatesBetween } from "./replay.js";
 
 export class DemoLoop {
   constructor(recording, { holdS = 12 } = {}) {
-    this.frames = decodeRecording(recording);
+    // a recording made before the model card said whether the hospitals agreed gets that from its own frames
+    this.frames = decodeRecording(recording).map((f) => ({ ...f, snapshot: completeModelCard(f.snapshot) }));
     this.updates = recording.updates || [];
     this.duration = this.frames[this.frames.length - 1].t;
     this.period = this.duration + holdS;

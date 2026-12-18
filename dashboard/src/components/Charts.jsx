@@ -59,7 +59,8 @@ function ResidualTooltip({ active, payload, label }) {
   );
 }
 
-export function ResidualChart({ series, edges, epsilon, totalRounds }) {
+// lineLabel names the epsilon line (the demo says "the line"; the console, "epsilon").
+export function ResidualChart({ series, edges, epsilon, totalRounds, lineLabel = "epsilon" }) {
   // log axis: clamp exact zeros (identical snapshots) to a floor instead of dropping the point
   const data = series.map((p) => {
     const q = { round: p.round };
@@ -76,7 +77,7 @@ export function ResidualChart({ series, edges, epsilon, totalRounds }) {
           <Legend formatter={edgeName} wrapperStyle={{ fontFamily: "var(--font-label)", fontSize: 12, letterSpacing: "0.133em", textTransform: "uppercase" }} />
           {epsilon != null && (
             <ReferenceLine y={epsilon} stroke="var(--color-ink-black)" strokeDasharray="2 4" ifOverflow="extendDomain"
-              label={{ value: `epsilon ${epsilon}`, position: "insideBottomLeft", fill: "var(--color-ink-black)", fontSize: 12, fontFamily: "var(--font-body)" }} />
+              label={{ value: `${lineLabel} ${epsilon}`, position: "insideBottomLeft", fill: "var(--color-ink-black)", fontSize: 12, fontFamily: "var(--font-body)" }} />
           )}
           {edges.map((e, i) => (
             <Line key={e} type="monotone" dataKey={e} name={e} stroke="var(--mc-chart-line)" strokeWidth={1.5}

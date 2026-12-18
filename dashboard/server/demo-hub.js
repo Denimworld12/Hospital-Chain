@@ -3,8 +3,9 @@
 // (server/demo.js, from server/demo-recording.json) played on a loop. It has no Postgres, no directory, no
 // hospital nodes and no accounts, so there is nothing to sign in to and nothing to control:
 //   - /demo/ws is the only WebSocket, and it is public (it only ever carries the recording);
-//   - every /api route answers 403, except /api/auth/me, which says this is a demo hub (the UI then sends
-//     /signin and /app to /demo);
+//   - every /api route answers 403, except /api/auth/me, which says this is a demo hub;
+//   - its page (index.html) carries data-hub="demo" on <html>, so the public pages know without a call: the landing
+//     page offers no sign-in, and /signin and /app say this is the public demo, with no accounts (src/hub.js);
 //   - nothing it serves comes from patient data, and it reads no configuration with a secret in it.
 // A real hub (server/index.js) never serves /demo/ws: its /demo page needs this process.
 //
@@ -129,6 +130,9 @@ const PRIVATE = new BlockList();
 for (const [ip, bits, type] of [["127.0.0.0", 8, "ipv4"], ["10.0.0.0", 8, "ipv4"], ["172.16.0.0", 12, "ipv4"],
   ["192.168.0.0", 16, "ipv4"], ["::1", 128, "ipv6"], ["fc00::", 7, "ipv6"]]) PRIVATE.addSubnet(ip, bits, type);
 
+// The demo hub's page: the UI's index.html, marked as a demo hub's (src/hub.js reads the mark).
+export const markDemoPage = (html) => html.replace(/<html(?=[\s>])/i, '<html data-hub="demo"');
+
 // One message for every viewer, made once: JSON text when it is small, else gzipped JSON in a binary frame.
 export function frame(msg) {
   const text = JSON.stringify(msg);
@@ -166,7 +170,7 @@ export function startDemoHub({
       return send(res, out.status, out.body);
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { detail: "method not allowed" });
-    return serveStatic(dist, req, res);
+    return serveStatic(dist, req, res, { page: markDemoPage });
   });
 
   // The latest snapshot, made (and gzipped) once a tick: a new viewer gets this one instead of its own.

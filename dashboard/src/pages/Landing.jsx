@@ -2,8 +2,9 @@ import favicon from "@assets/favicon.svg";
 import hospital from "@assets/hospital-building-sm.svg";
 import network from "@assets/network-chain.svg";
 import Hero from "../components/Hero.jsx";
-import { Eyebrow, Illustration, SectionHeading, WaveDivider } from "../components/ui.jsx";
-import { ACTIONS, HONEST_LIMITS, NAV, PROOF, STEPS, WAYS_IN, action } from "../landing.js";
+import { Eyebrow, Illustration, SectionHeading, SkipLink, WaveDivider } from "../components/ui.jsx";
+import { ACTIONS, DEMO_HUB_ORGANISER, HONEST_LIMITS, NAV, PROOF, STEPS, WAYS_IN, action } from "../landing.js";
+import { SET_UP_A_HUB, isDemoHub } from "../hub.js";
 import { Link } from "../router.js";
 import { HOW_IT_WORKS, SIGN_IN } from "../routes.js";
 import "./Landing.css";
@@ -29,10 +30,13 @@ function ActionLink({ id, className }) {
 
 // The public front page at "/": what MedChain is, and the four ways in (joining as a hospital, how it
 // works, the demo, signing in). It needs no session and calls no API: it shows no live data and has no
-// form, so it works for anyone who opens the hub's address. Its words live in landing.js.
-export default function Landing() {
+// form, so it works for anyone who opens the hub's address. Its words live in landing.js. On the public demo hub
+// (demoHub) there is nothing to sign in to: no Sign in, and the organiser's card points to setting up a hub.
+export default function Landing({ demoHub = isDemoHub() }) {
+  const ways = demoHub ? WAYS_IN.map((w) => (w.id === "signin" ? { ...w, ...DEMO_HUB_ORGANISER, id: "own-hub" } : w)) : WAYS_IN;
   return (
     <>
+      <SkipLink />
       <header className="topbar">
         <div className="page topbar__inner">
           <Link className="brand" to="/">
@@ -43,11 +47,11 @@ export default function Landing() {
             {NAV.map((n) => (
               <Link key={n.to} className="nav__item" to={n.to}>{n.label}</Link>
             ))}
-            <Link className="pill pill--primary landing__signin" to={SIGN_IN} data-action="signin-top">Sign in</Link>
+            {!demoHub && <Link className="pill pill--primary landing__signin" to={SIGN_IN} data-action="signin-top">Sign in</Link>}
           </nav>
         </div>
       </header>
-      <main className="landing" data-testid="landing">
+      <main className="landing" data-testid="landing" id="main" tabIndex={-1}>
         <Hero>
           <div className="hero__actions">
             {ACTIONS.filter((a) => a.id !== "signin").map((a) => <ActionLink key={a.id} id={a.id} />)}
@@ -93,12 +97,16 @@ export default function Landing() {
           <div className="page">
             <SectionHeading eyebrow="Pick your path" title={<span id="landing-ways">Where do you start?</span>} />
             <div className="landing__ways">
-              {WAYS_IN.map((w) => (
+              {ways.map((w) => (
                 <article key={w.id} className="card landing__way">
                   <Eyebrow>{w.eyebrow}</Eyebrow>
                   <h3 className="landing__way-title">{w.title}</h3>
                   <p>{w.body}</p>
-                  <ActionLink id={w.id} className={w.id === "join" ? "pill pill--primary" : "pill pill--secondary"} />
+                  {w.id === "own-hub" ? (
+                    <a className="pill pill--secondary" href={SET_UP_A_HUB} data-action="own-hub">{w.label}</a>
+                  ) : (
+                    <ActionLink id={w.id} className={w.id === "join" ? "pill pill--primary" : "pill pill--secondary"} />
+                  )}
                 </article>
               ))}
             </div>

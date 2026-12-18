@@ -41,8 +41,8 @@ test("map labels read Online's round, Reconnecting, Offline since HH:MM and Not 
   const out = renderToStaticMarkup(createElement(Topology, { snapshot }));
   const labels = [...out.matchAll(/<text[^>]*class="topo__meta"[^>]*>(.*?)<\/text>/g)].map((m) => text(m[1]))
     .filter((t) => !/patients/.test(t));
-  assert.deepEqual(labels, ["1. head / round 4", "2. tail / Reconnecting 8 s", "3. head / Offline since 09:00",
-    "4. tail / Not connected yet"]);
+  // no head/tail group in the label: that is a tooltip for experts (issue 61)
+  assert.deepEqual(labels, ["1. round 4", "2. Reconnecting 8 s", "3. Offline since 09:00", "4. Not connected yet"]);
   assert.doesNotMatch(text(out), /\bdown\b/i, "no 'down' anywhere on the page");
 });
 
@@ -55,9 +55,9 @@ test("map dots are coloured by the same status: reconnecting and never connected
 test("the legend gives each member its status as a dot plus words", () => {
   const out = renderToStaticMarkup(createElement(Topology, { snapshot }));
   const legend = text(out.match(/<ul class="topo__legend">.*?<\/ul>/s)[0]);
-  assert.match(legend, /2\. Hospital B \(tail\): Reconnecting 8 s/);
-  assert.match(legend, /3\. Hospital C \(head\): Offline since 09:00 3 h ago/);
-  assert.match(legend, /4\. x \(tail\): Joined, not connected yet/);
+  assert.match(legend, /2\. Hospital B: Reconnecting 8 s/);
+  assert.match(legend, /3\. Hospital C: Offline since 09:00 3 h ago/);
+  assert.match(legend, /4\. x: Joined, not connected yet/);
 });
 
 test("the Start anyway note names who the run goes without and what it costs, under the reason", () => {

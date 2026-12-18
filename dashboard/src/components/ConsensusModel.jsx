@@ -6,6 +6,8 @@ import { runStateLabel } from "../overview.js";
 
 const pct = (v) => (v == null ? "-" : `${Math.round(v * 100)}%`);
 const num = (v, digits = 3) => (v == null ? "-" : Number(v).toFixed(digits));
+// a residual as the residual chart writes it (3.67e-4): fixed digits would round a small gap to 0.0004 or 0.0000
+const sci = (v) => (v == null ? "-" : Number(v).toExponential(2));
 
 // The model the hospitals trained together (server/model.js). While a run is on the hub gets numbers only: the run
 // and round, the largest residual between neighbours, and each hospital's score on its own held-out patients. The
@@ -63,9 +65,9 @@ export default function ConsensusModel({ runId, recorded = null }) {
         {card?.available ? (
           <>
             <p className="consensus__meta" data-testid="consensus-model-meta">
-              Run {card.run_id}, round {card.round ?? "-"} ({runStateLabel(card.run_state)}), from {card.hospitals} hospital
-              {card.hospitals === 1 ? "" : "s"}. Largest residual between neighbouring hospitals:{" "}
-              <strong>{num(card.max_residual, 4)}</strong>.
+              {readOnly ? "Run 1" : `Run ${card.run_id}`}, round {card.round ?? "-"} ({runStateLabel(card.run_state)}), from {card.hospitals} hospital
+              {card.hospitals === 1 ? "" : "s"}. Largest {readOnly ? "gap" : "residual"} between neighbouring hospitals:{" "}
+              <strong data-testid="consensus-model-residual">{sci(card.max_residual)}</strong>.
               {card.run_state === "ended_without_consensus" && (
                 <> The run used up its rounds before they agreed, so there is no single shared model to show.</>
               )}
@@ -92,6 +94,12 @@ export default function ConsensusModel({ runId, recorded = null }) {
                   The weights are {card.final_from?.display_name || card.final_from?.node_id}'s copy of the agreed
                   model, fetched from that one hospital after every hospital on the run finished at consensus.{" "}
                 </>
+              ) : readOnly && card.all_done && card.converged_round != null ? (
+                // the demo keeps no model: say the run agreed, and why no weights follow
+                <span data-testid="consensus-model-no-weights">
+                  The hospitals agreed at round {card.converged_round}. The demo is a recording, so it shows no
+                  model weights.{" "}
+                </span>
               ) : (
                 <span data-testid="consensus-model-no-weights">
                   The dashboard asks no hospital for its weights until every hospital on the run has finished at

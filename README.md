@@ -251,9 +251,9 @@ the node sent a heartbeat recently, gold means it is reconnecting (7 to 60 secon
 without one), and orange means it is offline. Under each
 hospital is its patient count and the last round it finished. The current
 dashboard draws whatever chain the nodes report (any number of hospitals, in
-chain order, each labelled with its position and head/tail group), lists
-hospitals that left the chain separately, shows the membership epoch, and
-animates an envelope along an edge on each `/update`. (Screenshot from the
+chain order, each labelled with its position; its head/tail group is a tooltip), lists
+hospitals that left the chain separately, and animates an envelope along an edge on
+each `/update`. On a phone it lists the chain top to bottom, one hospital a row. (Screenshot from the
 three-hospital gossip-baseline MVP.)
 
 ### Training monitor
@@ -477,7 +477,10 @@ fed by a simulated network: a recording of a real run on public data, played on 
 (three hospitals train with Q-GADMM b=2, Hospital D joins at round 20, the four reach
 consensus at round 127; 47 seconds, then the finished run holds for 12 before it starts
 over). A banner says it is recorded and nothing is live. Every control is hidden (no
-Start, Pause, Stop or Remove), and there is no join-code, risk-assessment or sign-in page.
+Start, Pause, Stop or Remove), and there is no join-code, risk-assessment or sign-in page:
+its landing page offers no sign-in, and `/signin` and `/app` say it is the public demo, with
+no accounts, and point to watching the demo or setting up a hub. The demo's pages say the
+engine's terms plainly (the agreement between neighbours, the line they must stay under).
 A regular hub keeps the rule above: it never serves the demo's stream, so its `/demo` page
 only says the demo runs on a demo hub.
 
@@ -497,7 +500,8 @@ or secrets. Its only WebSocket is the public `/demo/ws`, which carries nothing b
 recording (`dashboard/server/demo-recording.json`, made public when it was recorded: no
 node addresses, no proofs' host facts, no audit details; `publicSnapshot` in
 `dashboard/server/replay.js`). Every `/api` route answers 403 except `/api/auth/me`, which
-says it is a demo hub (the UI then sends `/signin` and `/app` to `/demo`). No patient data
+says it is a demo hub; its page carries `data-hub="demo"` on `<html>`, so the UI knows
+without asking (`dashboard/src/hub.js`). No patient data
 is anywhere in it.
 
 Ops notes, for whoever puts one on the internet (this repository deploys nothing itself; to run it on
