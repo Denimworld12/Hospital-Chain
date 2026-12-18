@@ -9,6 +9,10 @@ import { clockTime } from "./memberStatus.js";
 const CHECK = "check";
 const ALARM = "alarm";
 
+// What a safety pause may mean: the Security tab's banner and the log entry say it in the same words.
+export const SAFETY_PAUSE_MEANING = "This can mean the member list was changed without your knowledge. Training stays " +
+  "paused until every hospital reports the same list.";
+
 const list = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 const plural = (n, one, many) => (n === 1 ? one : many);
 
@@ -62,7 +66,7 @@ export function describe(e, names = {}, now = Date.now()) {
     case "membership_equivocation":
       return { text: "Training paused for safety: hospitals received different versions of the member list",
         who: "Network", tag: ALARM,
-        detail: "This can mean the member list was changed without your knowledge. Training stays paused until every hospital reports the same list." };
+        detail: SAFETY_PAUSE_MEANING };
     case "membership_late":
     case "membership_rejected":
       return { text: `${node} refused a member list it could not trust`, who: node, tag: CHECK, detail: d.reason || null };
@@ -89,8 +93,18 @@ export function describe(e, names = {}, now = Date.now()) {
       return { text: `${name(e.sender)} tried to come back and was refused`, who: name(e.sender), tag: CHECK,
         detail: d.reason || null };
     case "stop_accepted":
-      return { text: `The hospitals agreed to stop the run${where ? ` at ${where}` : ""}`, who: "Network",
-        detail: d.stop_at != null ? `Stopping at round ${d.stop_at}` : null };
+      // round: where they agreed; stop_at: the round the run stops at
+      return { text: `The hospitals agreed${e.round != null ? ` at round ${e.round}` : ""} to stop the run${
+        d.stop_at != null ? ` at round ${d.stop_at}` : ""}`, who: "Network" };
+    case "run_ended_without_consensus": {
+      // every hospital logs it: at its round limit, or (PR 52's run-wait) when it waited too long for a member
+      const waitedFor = d.ended === "wait limit" ? (d.waiting_for || []).map(name) : [];
+      const after = d.ended !== "wait limit" ? "" : ` after waiting too long for ${list(waitedFor) || "a hospital"}`;
+      return { text: `The run ended without the hospitals agreeing${e.round != null ? `, at round ${e.round}` : ""}${after}`,
+        who: "Network" };
+    }
+    case "rejoined_run":
+      return { text: `${node} restarted and rejoined the run${where ? ` at ${where}` : ""} with a fresh model`, who: node };
     case "run_waiting": {
       const waitingFor = (d.for || []).map((id) => d.names?.[id] || name(id));
       return { text: `The run is waiting for ${list(waitingFor) || "a hospital"}${where ? ` at ${where}` : ""}`,

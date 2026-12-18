@@ -296,6 +296,8 @@ def test_the_activity_log_hides_routine_traffic_and_groups_one_fact_into_one_ent
         ("act-b", "run_started", None, None, None, {"initiated_by": "dashboard"}),
         ("act-a", "stop_accepted", 12, None, None, {"stop_at": 14}),
         ("act-b", "stop_accepted", 12, None, None, {"stop_at": 14}),
+        ("act-a", "run_ended_without_consensus", 40, None, None, {"ended": "round limit", "converged": False}),
+        ("act-b", "run_ended_without_consensus", 40, None, None, {"ended": "round limit", "converged": False}),
         # a refused catch-up copy repeats like a refused update
         *[("act-a", "snapshot_rejected", None, "act-b", "act-a", {"reason": "bad signature"}) for _ in range(2)],
     ]
@@ -315,8 +317,11 @@ def test_the_activity_log_hides_routine_traffic_and_groups_one_fact_into_one_ent
         ("neighbour_unreachable", 3, 9, 11, ["act-a"]),
         ("run_started", 2, None, None, ["act-a", "act-b"]),
         ("stop_accepted", 2, 12, 12, ["act-a", "act-b"]),
+        ("run_ended_without_consensus", 2, 40, 40, ["act-a", "act-b"]),
         ("snapshot_rejected", 2, None, None, ["act-a"]),
     ]), got
+    # a network fact is flagged, so the page does not call it "2 times"
+    assert {e["event"] for e in entries if e["network"]} == {"run_started", "stop_accepted", "run_ended_without_consensus"}
     tampered = next(e for e in entries if e["event"] == "update_received")
     assert tampered["detail"] == {"verified": False}
 

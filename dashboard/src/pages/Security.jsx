@@ -3,7 +3,7 @@ import { SectionHeading } from "../components/ui.jsx";
 import { Banner, Button, Card, EmptyState, Skeleton, Status, Tag } from "../ui/index.js";
 import { notAuthorized } from "../auth.js";
 import { Link } from "../router.js";
-import { activityLog, safetyPause, whenText } from "../activity.js";
+import { activityLog, SAFETY_PAUSE_MEANING, safetyPause, whenText } from "../activity.js";
 import { checkInFacts, checkIns, checkInStatus, snapshotTime } from "../memberStatus.js";
 
 // The Security tab (/app/security): what happened in the network and who did it (the activity log, in sentences),
@@ -161,8 +161,7 @@ export function SecurityView({ snapshot, activity, onRetry = () => {}, now = Dat
           <Banner tone="alarm" title={`Training paused for safety at ${whenText(alarm.ts, now).replace(/^Today /, "")}.`}
             data-testid="safety-pause">
             <p>
-              Hospitals received different versions of the member list. This can mean the hub was changed without your
-              knowledge. The run stays paused until every hospital reports the same list.
+              Hospitals received different versions of the member list. {SAFETY_PAUSE_MEANING}
             </p>
           </Banner>
         )}

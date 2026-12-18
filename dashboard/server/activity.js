@@ -19,6 +19,8 @@ export const NETWORK_EVENTS = [
   "consensus_detected", "membership_changed", "membership_equivocation", "stop_accepted",
   // a run held for an offline hospital (PR 52's run-wait engine): every waiting hospital logs it
   "run_waiting", "run_wait_ended",
+  // a run that used its rounds, or its wait limit, without agreeing: every hospital logs it
+  "run_ended_without_consensus",
 ];
 
 // Things that repeat (every round, every check-in): grouped however often they happened, with the count and the

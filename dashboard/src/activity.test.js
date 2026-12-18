@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activityLog, describe, safetyPause, whenText } from "./activity.js";
+import { activityLog, describe, SAFETY_PAUSE_MEANING, safetyPause, whenText } from "./activity.js";
 import { checkIns } from "./memberStatus.js";
 import { durationText, hospitalVersions } from "./settingsView.js";
 
@@ -73,8 +73,9 @@ test("every training event a hospital logs reads as a sentence; a refused catch-
     ["Harbour General refused a catch-up copy from St Mary's", "check", "bad signature"]);
   const stop = read("stop_accepted", { network: true, nodes: ["hospital-a", "hospital-b"], times: 2, round: 212, first_round: 212,
     detail: { stop_at: 214 } });
-  assert.deepEqual([stop.text, stop.who, stop.detail], ["The hospitals agreed to stop the run at round 212", "Network",
-    "Stopping at round 214"]);
+  // the round they agreed at, then the round the run stops at
+  assert.deepEqual([stop.text, stop.who, stop.detail ?? null], ["The hospitals agreed at round 212 to stop the run at round 214",
+    "Network", null]);
   assert.equal(read("round_rolled_back", { round: 40, first_round: 40 }).text,
     "Harbour General threw away a bad training step at round 40 and kept its previous model");
   const notResumed = read("checkpoint_not_resumed", { detail: { reason: "no neighbour is still in this run" } });
@@ -89,11 +90,24 @@ test("every training event a hospital logs reads as a sentence; a refused catch-
     "The run stopped waiting for Northfield at round 31");
   assert.equal(read("run_wait_ended", { detail: { waited_for: ["hospital-c"], outcome: "removed" } }).text,
     "The run went on without Northfield");
+  // a run that ran out of rounds, or (PR 52) out of patience for a member, without agreeing
+  const ended = read("run_ended_without_consensus", { network: true, nodes: ["hospital-a", "hospital-c"], times: 2,
+    round: 40, first_round: 40, detail: { ended: "round limit", converged: false } });
+  assert.deepEqual([ended.text, ended.who], ["The run ended without the hospitals agreeing, at round 40", "Network"]);
+  assert.equal(read("run_ended_without_consensus", { round: 31, first_round: 31,
+    detail: { ended: "wait limit", waiting_for: ["hospital-b", "hospital-c"] } }).text,
+  "The run ended without the hospitals agreeing, at round 31 after waiting too long for St Mary's and Northfield");
+  // PR 52: a gossip hospital that restarted mid-run comes back with a fresh model
+  assert.equal(read("rejoined_run", { round: 17, first_round: 17, detail: { rejoin_round: 17 } }).text,
+    "Harbour General restarted and rejoined the run at round 17 with a fresh model");
+  const network = ["stop_accepted", "run_waiting", "run_wait_ended", "run_ended_without_consensus"];
   const log = activityLog(["snapshot_rejected", "stop_accepted", "round_rolled_back", "checkpoint_not_resumed",
-    "rejoined_from_checkpoint", "run_waiting", "run_wait_ended"].map((ev) => entry(ev, { times: 2, network: ["stop_accepted", "run_waiting", "run_wait_ended"].includes(ev) })), names, NOON);
+    "rejoined_from_checkpoint", "run_waiting", "run_wait_ended", "run_ended_without_consensus", "rejoined_run"]
+    .map((ev) => entry(ev, { times: 2, network: network.includes(ev) })), names, NOON);
   for (const row of log) assert.doesNotMatch(row.text, /_|: [a-z]+ [a-z]+$/, row.text);
   // a stop every hospital accepted is one fact, not "2 times"; a repeated refusal is counted
-  assert.equal(log.find((r) => r.text.startsWith("The hospitals agreed to stop")).repeat, null);
+  assert.equal(log.find((r) => r.text.startsWith("The hospitals agreed")).repeat, null);
+  assert.equal(log.find((r) => r.text.startsWith("The run ended without")).repeat, null);
   assert.equal(log[0].repeat, "2 times");
 });
 
@@ -105,6 +119,8 @@ test("an event the page has no words for is still shown, by hospital, never drop
 test("the safety pause is an alarm only while the run it paused is still paused", () => {
   const eq = entry("membership_equivocation", { run_id: "run-7" });
   assert.equal(describe(eq, names).tag, "alarm");
+  assert.equal(describe(eq, names).detail, SAFETY_PAUSE_MEANING);
+  assert.match(SAFETY_PAUSE_MEANING, /the member list was changed without your knowledge/);
   assert.equal(safetyPause([eq], { run_id: "run-7", state: "paused" }), eq);
   assert.equal(safetyPause([eq], { run_id: "run-7", state: "running" }), null);
   assert.equal(safetyPause([eq], { run_id: "run-8", state: "paused" }), null);

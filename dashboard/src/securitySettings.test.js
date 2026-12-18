@@ -64,6 +64,9 @@ describe("the Security tab", () => {
     const out = security({ status: "ready", entries });
     assert.match(out, /role="alert"[^>]*data-testid="safety-pause"|data-testid="safety-pause"[^>]*role="alert"/);
     assert.match(text(out), /Training paused for safety at 10:52\./);
+    // the banner and the log entry give the same reason: the member list, not "the hub", was changed
+    assert.match(text(out), /This can mean the member list was changed without your knowledge\./);
+    assert.doesNotMatch(text(out), /the hub was changed/);
     const running = security({ status: "ready", entries }, { ...snapshot, run: { run_id: "run-7", state: "running" } });
     assert.doesNotMatch(running, /safety-pause/);
   });
