@@ -196,6 +196,33 @@ async function proofRows(pool) {
   }
 }
 
+// Every hospital the directory has on record (hospital_keys, written by the directory, never by a node): the name
+// it registered or enrolled with, and whether the organiser removed it. A chain member whose node has not reported
+// to the observer yet (it joined but cannot reach it) has no nodes row, and goes by this name rather than its id.
+// removed: the organiser took it out; readmittable: a kit hospital the directory keeps out until it is re-admitted
+// (an enrolled one was forgotten instead, and needs a new invite).
+export function hospitalsFrom(rows) {
+  return rows.map((r) => ({
+    node_id: r.node_id,
+    display_name: r.display_name || r.node_id,
+    enrolled: !!r.enrolled,
+    removed: r.removed_at != null,
+    removed_by: r.removed_at != null ? r.removed_by || null : null,
+    readmittable: r.removed_at != null && !!r.readmittable,
+  }));
+}
+
+async function hospitalRows(pool) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT node_id, display_name, enrolled, removed_at, removed_by, readmittable FROM hospital_keys ORDER BY node_id`,
+    );
+    return rows;
+  } catch {
+    return []; // a directory older than these columns has not added them yet
+  }
+}
+
 // The residual panel's verdict, settled by how the run ended: a run whose hospitals ended without agreement never
 // reached consensus, even if its last round or two dipped below epsilon (the nodes need 3 rounds in a row), so no
 // screen may say "Consensus reached" for it (RV-U7).
@@ -330,6 +357,7 @@ export async function buildSnapshot(pool) {
     comm,
     audit: auditRes.rows,
     proofs: proofsFrom(await proofRows(pool)),
+    hospitals: hospitalsFrom(await hospitalRows(pool)),
   };
 }
 

@@ -38,10 +38,11 @@ log = logging.getLogger("medchain.db")
 WRITE_METHODS = {
     "ensure_schema", "register_node", "heartbeat", "create_run", "round_started", "round_finished",
     "update_sent", "record_metrics", "audit", "membership", "hospital_key", "hospital_forgotten",
-    "member_removed",
+    "member_removed", "hospital_removed", "hospital_readmitted",
 }
 # writes only the hub's own services make: never accepted from a node through the observer's /ingest
-HUB_ONLY = {"ensure_schema", "hospital_key", "hospital_forgotten", "member_removed"}
+HUB_ONLY = {"ensure_schema", "hospital_key", "hospital_forgotten", "member_removed", "hospital_removed",
+            "hospital_readmitted"}
 BATCH = 200
 # Just after a hospital joins, the hub's observer may not know its telemetry token yet (the directory syncs it into
 # hospital_keys within about half a minute) and answers 401: expected, so retried quietly until this has passed.

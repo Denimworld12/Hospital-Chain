@@ -7,11 +7,15 @@ import { agoText, clockTime, memberStatus, snapshotTime } from "./memberStatus.j
 import { attention, chainHospitals, onlineHospitals, runActive } from "./overview.js";
 
 const name = (n) => n?.display_name || n?.node_id;
+// What the directory has on record for a hospital (snapshot.hospitals, server/snapshot.js hospitalsFrom), or null.
+const onRecord = (snapshot, nodeId) => (snapshot?.hospitals || []).find((h) => h.node_id === nodeId) || null;
 
 // The member table: the chain's hospitals in training order, then the ones that left or were removed (still
-// reported by their own row, so the organiser sees they are gone rather than missing).
-// Each row: { node_id, name, status (memberStatus, or a "left" status), heard (when an online member last
-// reported), patients, position (1-based, null once out), of, inChain, removable, round }.
+// reported by their own row, so the organiser sees they are gone rather than missing). A removed kit hospital that
+// never reached the observer has no row of its own; its directory record still gives it one, so Re-admit is offered.
+// Each row: { node_id, name, status (memberStatus, or a "removed" or "left" status), heard (when an online member
+// last reported), patients (null once out: its data no longer counts), position (1-based, null once out), of,
+// inChain, removable, readmittable (a removed kit hospital the organiser can let back in), round }.
 export function memberRows(snapshot) {
   const now = snapshotTime(snapshot);
   const chain = chainHospitals(snapshot);
@@ -23,19 +27,34 @@ export function memberRows(snapshot) {
       node_id: n.node_id, name: name(n), status: st,
       heard: st.state === "online" && s != null ? `last heard ${agoText(s)} ago` : null,
       patients: n.patients ?? null, position: i + 1, of: chain.length, inChain: true, removable: true,
-      round: running && st.state === "online" ? n.current_round || 0 : null,
+      readmittable: false, round: running && st.state === "online" ? n.current_round || 0 : null,
     };
   });
   const inChain = new Set(chain.map((n) => n.node_id));
   const left = new Set(snapshot?.topology?.left || []);
   for (const n of snapshot?.nodes || []) {
     if (inChain.has(n.node_id) || !(left.has(n.node_id) || n.in_chain === false)) continue;
+    const record = onRecord(snapshot, n.node_id);
+    const status = record?.removed
+      ? { state: "removed", tone: "idle", label: "Removed", detail: record.removed_by ? `by ${record.removed_by}` : null,
+        sentence: "was removed from the network" }
+      : { state: "left", tone: "idle", label: "Left or removed", detail: null,
+        sentence: "has left the network or was removed" };
     rows.push({
-      node_id: n.node_id, name: name(n),
-      status: { state: "left", tone: "idle", label: "Left or removed", detail: null,
-        sentence: "has left the network or was removed" },
-      heard: null, patients: n.patients ?? null, position: null, of: chain.length, inChain: false, removable: false,
-      round: null,
+      node_id: n.node_id, name: record?.display_name || name(n), status,
+      heard: null, patients: null, position: null, of: chain.length, inChain: false, removable: false,
+      readmittable: !!record?.readmittable, round: null,
+    });
+  }
+  const listed = new Set(rows.map((r) => r.node_id));
+  for (const record of snapshot?.hospitals || []) {
+    if (!record.removed || !record.readmittable || listed.has(record.node_id)) continue;
+    rows.push({
+      node_id: record.node_id, name: record.display_name || record.node_id,
+      status: { state: "removed", tone: "idle", label: "Removed",
+        detail: record.removed_by ? `by ${record.removed_by}` : null, sentence: "was removed from the network" },
+      heard: null, patients: null, position: null, of: chain.length, inChain: false, removable: false,
+      readmittable: true, round: null,
     });
   }
   return rows;
@@ -102,8 +121,11 @@ export function trainingOrder(snapshot) {
   return { members, links };
 }
 
-// What removing a member does, in words, for the Remove dialog: { name, bridge, lines }.
-// bridge: the neighbours that start exchanging updates with each other (or the one that becomes an end).
+// What removing a member does, in words, for the Remove dialog: { name, bridge, after, lines }.
+// bridge: the neighbours that start exchanging updates with each other (or the one that becomes an end); after: the
+// same, once it has happened, for the notice that says the removal is done.
+// A kit hospital is kept out by the directory until the organiser re-admits it; an enrolled one is forgotten, and
+// needs a new invite (directory/app.py remove_member).
 export function removeConsequences(snapshot, nodeId, username) {
   const chain = chainHospitals(snapshot);
   const i = chain.findIndex((n) => n.node_id === nodeId);
@@ -111,21 +133,51 @@ export function removeConsequences(snapshot, nodeId, username) {
   const before = i > 0 ? chain[i - 1] : null;
   const after = i >= 0 && i < chain.length - 1 ? chain[i + 1] : null;
   let bridge;
+  let done;
   if (before && after) {
     bridge = `${name(before)} and ${name(after)} will exchange updates with each other instead.`;
+    done = `${name(before)} and ${name(after)} now exchange updates with each other.`;
   } else if (before || after) {
     bridge = `${name(before || after)} becomes the ${before ? "last" : "first"} in the training order.`;
+    done = `${name(before || after)} is now the ${before ? "last" : "first"} in the training order.`;
   } else {
     bridge = "No other hospital is in the training order.";
+    done = bridge;
   }
+  const comeBack = onRecord(snapshot, nodeId)?.enrolled ? "To come back it needs a new invite."
+    : "It stays out, even if its computer starts again, until you re-admit it here.";
   const run = snapshot?.run;
   const lines = [
     bridge,
-    `${who} keeps its own data and any model it has already received. To come back it needs a new invite.`,
+    `${who} keeps its own data and any model it has already received. ${comeBack}`,
     runActive(snapshot) ? `Run ${run.run_id} carries on without ${who}.` : null,
     `This is recorded in the activity log under your name${username ? ` (${username})` : ""}.`,
   ].filter(Boolean);
-  return { name: who, bridge, lines };
+  return { name: who, bridge, after: done, lines };
+}
+
+// The notice once removals are done (each hospital out of the training order): [{ name, after }] from
+// removeConsequences, said for each hospital, so an end hospital is never said to have two neighbours.
+export function removalDoneNotice(done) {
+  return done.map((d) => `${d.name} is out of the network.${d.after ? ` ${d.after}` : ""}`).join(" ");
+}
+
+// What re-admitting a removed hospital does, in words, for its confirm dialog: { name, lines }.
+export function readmitConsequences(snapshot, nodeId, username) {
+  const record = onRecord(snapshot, nodeId);
+  const node = (snapshot?.nodes || []).find((n) => n.node_id === nodeId);
+  const who = record?.display_name || name(node) || nodeId;
+  return {
+    name: who,
+    lines: [
+      `${who} was removed${record?.removed_by ? ` by ${record.removed_by}` : ""}. Until now the hub has turned it away.`,
+      `Once re-admitted, it rejoins the training order the next time its computer connects to the hub. If it is `
+        + "running now, that takes about 15 seconds.",
+      runActive(snapshot) ? `Run ${snapshot.run.run_id} is in progress: ${who} joins at the end of the training order.`
+        : null,
+      `This is recorded in the activity log under your name${username ? ` (${username})` : ""}.`,
+    ].filter(Boolean),
+  };
 }
 
 // The attention banner over the table, or null when nothing needs attention: { title, more (the other items),

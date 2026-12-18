@@ -190,7 +190,7 @@ def test_a_member_cannot_evict_another_or_stop_the_run(net):
     assert r.status_code == 403 and "only hospital-b itself" in r.json()["detail"], r.text
     # ... and with no certificate at all, or with B's admin header but a wrong token
     assert httpx.post(f"{b.url}/membership/leave", headers=PEER, verify=b.verify, timeout=10).status_code == 403
-    assert b.db.events("leave_refused")
+    wait_until(lambda: b.db.events("leave_refused"), 10, "the refused leave is audited")
 
     # no client certificate, only the shared secret: /round/stop is refused, and so are pause and start
     for action in ("stop", "pause", "start"):
@@ -310,6 +310,8 @@ def test_tampered_or_unsigned_or_unknown_updates_are_rejected(net, tmp_path):
     # correctly signed by a, but for another model: never folded into b's mirror
     r = post(body, signed_update(a_key, "hospital-a", "hospital-b", body, **{wire.H_MODEL: get_spec("mlp").hash(15)}))
     assert r.status_code == 409 and "model spec" in r.json()["detail"]
+    # audit events reach the recording database through the node's asynchronous writer: wait for all seven
+    wait_until(lambda: len(b.db.events("update_rejected")) >= 7, 10, "seven update_rejected audit events")
     reasons = [x["detail"]["reason"] for x in b.db.events("update_rejected")]
     assert len(reasons) == 7 and any("signature" in x for x in reasons) and any("model spec" in x for x in reasons)
     # plain HTTP is not served at all
@@ -334,6 +336,7 @@ def test_membership_documents_must_carry_the_directory_signature(net):
     self_signed = replace(forged, signature=None).signed_by(Ed25519PrivateKey.generate())
     r = httpx.post(f"{a.url}/membership", json=self_signed.to_dict(), verify=a.verify, timeout=5)
     assert r.status_code == 403
+    wait_until(lambda: len(a.db.events("membership_rejected")) >= 2, 10, "both rejections are audited")
     assert a.status()["chain"] == HOSPITALS[:3] and len(a.db.events("membership_rejected")) == 2
     # a genuine document can be relayed by anyone (here: re-posted by the test) and is idempotent
     r = httpx.post(f"{a.url}/membership", json=doc.to_dict(), verify=a.verify, timeout=5)

@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
-import { attentionBanner, expiresText, memberRows, networkTiles, openInvites, removeConsequences, rowStatusText,
-  staleNote, trainingOrder } from "./network.js";
+import { attentionBanner, expiresText, memberRows, networkTiles, openInvites, readmitConsequences, removalDoneNotice,
+  removeConsequences, rowStatusText, staleNote, trainingOrder } from "./network.js";
 
 // 12:00 on the test machine's own clock, so "Offline since 09:00" reads the same in any timezone
 const NOON = new Date(2026, 11, 17, 12, 0, 0);
@@ -29,6 +29,18 @@ const mixed = snap({
 });
 const allOnline = snap({ nodes: chain.map((id) => node(id.slice(-1), "alive", 1)) });
 
+// what the directory has on record (server/snapshot.js hospitalsFrom): hospital-d enrolled as "Leeds Test Hospital"
+// and has no node row yet; hospital-e is a kit hospital the organiser removed
+const record = (id, extra = {}) => ({ node_id: id, display_name: id, enrolled: false, removed: false, removed_by: null,
+  readmittable: false, ...extra });
+const recorded = {
+  ...mixed,
+  hospitals: [record("hospital-a", { display_name: "Hospital A" }), record("hospital-b", { display_name: "Hospital B" }),
+    record("hospital-c", { display_name: "Hospital C", enrolled: true }),
+    record("hospital-d", { display_name: "Leeds Test Hospital", enrolled: true }),
+    record("hospital-e", { display_name: "Hospital E", removed: true, removed_by: "arao", readmittable: true })],
+};
+
 describe("the member table", () => {
   test("lists the chain in training order with plain statuses, then who left", () => {
     const rows = memberRows(mixed);
@@ -40,6 +52,37 @@ describe("the member table", () => {
       ["Hospital E", "Left or removed", null, false],
     ]);
     assert.equal(rows[0].of, 4);
+  });
+
+  test("a member that has not connected goes by the name it enrolled with, not its id", () => {
+    assert.equal(memberRows(recorded)[3].name, "Leeds Test Hospital");
+    assert.equal(trainingOrder(recorded).members[3].name, "Leeds Test Hospital");
+    const alone = { ...recorded, nodes: recorded.nodes.filter((n) => n.node_id !== "hospital-b"
+      && n.node_id !== "hospital-c"), topology: { ...recorded.topology, chain: ["hospital-a", "hospital-d"] } };
+    assert.equal(attentionBanner(alone).title, "Leeds Test Hospital has joined but has not connected yet.");
+    assert.deepEqual(attentionBanner(alone).remove.name, "Leeds Test Hospital");
+    assert.equal(removeConsequences(alone, "hospital-d").name, "Leeds Test Hospital");
+  });
+
+  test("a removed hospital reads Removed, counts no patients and offers Re-admit only for a kit hospital", () => {
+    const rows = memberRows(recorded);
+    const e = rows.find((r) => r.node_id === "hospital-e");
+    assert.deepEqual([rowStatusText(e), e.patients, e.position, e.removable, e.readmittable],
+      ["Removed (by arao)", null, null, false, true]);
+    assert.ok(rows.filter((r) => r.inChain).every((r) => !r.readmittable));
+    // an enrolled hospital that was removed is forgotten: it needs a new invite, not a Re-admit
+    const forgotten = { ...recorded, hospitals: recorded.hospitals.map((h) => (h.node_id === "hospital-e"
+      ? { ...h, enrolled: true, readmittable: false } : h)) };
+    assert.equal(memberRows(forgotten).find((r) => r.node_id === "hospital-e").readmittable, false);
+    // a removed kit hospital that never reached the observer has no node row; its record still lists it for Re-admit
+    const unseen = { ...recorded, nodes: recorded.nodes.filter((n) => n.node_id !== "hospital-e"), topology:
+      { ...recorded.topology, left: [] } };
+    const u = memberRows(unseen).find((r) => r.node_id === "hospital-e");
+    assert.deepEqual([u?.name, rowStatusText(u), u.inChain, u.readmittable], ["Hospital E", "Removed (by arao)", false, true]);
+    assert.equal(memberRows(unseen).filter((r) => r.node_id === "hospital-e").length, 1);
+    assert.equal(memberRows(recorded).filter((r) => r.node_id === "hospital-e").length, 1, "listed once, not twice");
+    // a hospital that left on its own is not called removed, and its data does not count either
+    assert.deepEqual(memberRows(mixed).find((r) => r.node_id === "hospital-e").patients, null);
   });
 
   test("shows the round only for online members while a run is in progress", () => {
@@ -79,11 +122,40 @@ test("the training order dashes every link that touches a member not online", ()
 
 describe("removing a member", () => {
   test("names the neighbours that bridge, what the hospital keeps, and that it is recorded under your name", () => {
-    assert.deepEqual(removeConsequences(mixed, "hospital-b", "arao").lines, [
+    assert.deepEqual(removeConsequences(recorded, "hospital-b", "arao").lines, [
       "Hospital A and Hospital C will exchange updates with each other instead.",
-      "Hospital B keeps its own data and any model it has already received. To come back it needs a new invite.",
+      "Hospital B keeps its own data and any model it has already received. It stays out, even if its computer "
+        + "starts again, until you re-admit it here.",
       "This is recorded in the activity log under your name (arao).",
     ]);
+    // an enrolled hospital is forgotten by the hub: it comes back only with a new invite
+    assert.equal(removeConsequences(recorded, "hospital-c").lines[1],
+      "Hospital C keeps its own data and any model it has already received. To come back it needs a new invite.");
+  });
+
+  test("once done, the notice says what happened to the order, an end hospital included", () => {
+    const middle = removeConsequences(mixed, "hospital-b");
+    const end = removeConsequences(mixed, "hospital-d");
+    assert.equal(removalDoneNotice([middle]),
+      "Hospital B is out of the network. Hospital A and Hospital C now exchange updates with each other.");
+    assert.equal(removalDoneNotice([end]), "hospital-d is out of the network. Hospital C is now the last in the training order.");
+    assert.doesNotMatch(removalDoneNotice([end]), /neighbours|each other/);
+  });
+
+  test("re-admitting says who removed it, when it comes back, and that it is recorded under your name", () => {
+    assert.deepEqual(readmitConsequences(recorded, "hospital-e", "arao"), { name: "Hospital E", lines: [
+      "Hospital E was removed by arao. Until now the hub has turned it away.",
+      "Once re-admitted, it rejoins the training order the next time its computer connects to the hub. If it is "
+        + "running now, that takes about 15 seconds.",
+      "This is recorded in the activity log under your name (arao).",
+    ] });
+  });
+
+  test("re-admitting during a run says the hospital joins at the end of the training order", () => {
+    const running = { ...recorded, run: { run_id: "r-7", state: "running", total_rounds: 20 } };
+    assert.ok(readmitConsequences(running, "hospital-e", "arao").lines.includes(
+      "Run r-7 is in progress: Hospital E joins at the end of the training order."));
+    assert.ok(!readmitConsequences(recorded, "hospital-e").lines.some((l) => /in progress/.test(l)));
   });
 
   test("at either end of the order, the next one in becomes the end; during a run, the run carries on", () => {
@@ -179,6 +251,16 @@ describe("the Network page, rendered", () => {
     assert.doesNotMatch(words, /\bstale\b|\bdown\b|on Nodes/i);
   });
 
+  test("a removed kit hospital's row says Removed, counts no patients and offers Re-admit", () => {
+    const out = render({ snapshot: recorded });
+    const words = text(out);
+    assert.match(out, /<tr data-node="hospital-e" data-member="removed"/);
+    assert.match(words, /Hospital E Removed by arao Not counted Not in the order Re-admit\.\.\./);
+    assert.deepEqual([...out.matchAll(/data-testid="readmit-(hospital-[^"]+)"/g)].map((m) => m[1]), ["hospital-e"]);
+    assert.match(words, /Leeds Test Hospital Joined, not connected yet/);
+    assert.doesNotMatch(words, /hospital-d/);
+  });
+
   test("with nobody joined, says so and offers to invite a hospital", () => {
     const words = text(render({ snapshot: snap({ nodes: [], order: [] }) }));
     assert.match(words, /No hospitals yet/);
@@ -199,11 +281,11 @@ describe("the Network page, rendered", () => {
     const removes = (out) => [...out.matchAll(/<button[^>]*data-testid="remove-(?!confirm)[^>]*>/g)].map((m) => m[0]);
     assert.equal(removes(off).length, 4);
     assert.ok(removes(off).every((b) => /aria-disabled="true"/.test(b)));
-    assert.match(text(off), /Remove is off\. Needs the live connection to your hub/);
+    assert.match(text(off), /Remove and Re-admit are off\. Needs the live connection to your hub/);
     const on = render({ snapshot: mixed });
     assert.equal(removes(on).length, 4);
     assert.ok(removes(on).every((b) => !/aria-disabled/.test(b)));
-    assert.doesNotMatch(text(on), /Remove is off/);
+    assert.doesNotMatch(text(on), /Remove and Re-admit are off/);
   });
 
   test("Security check-ins show no round-trip times or clock skew to the organiser", () => {

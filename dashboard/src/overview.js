@@ -22,8 +22,10 @@ export function chainHospitals(snapshot) {
   const nodes = snapshot?.nodes || [];
   const chain = snapshot?.topology?.chain || [];
   if (!chain.length) return nodes.filter((n) => n.in_chain !== false);
+  // a member whose node has not reported yet goes by the name the directory has on record for it, not its id
+  const named = (id) => (snapshot?.hospitals || []).find((h) => h.node_id === id)?.display_name || id;
   return chain.map((id) => nodes.find((n) => n.node_id === id)
-    || { node_id: id, display_name: id, status: "down", seconds_since_heartbeat: null });
+    || { node_id: id, display_name: named(id), status: "down", seconds_since_heartbeat: null });
 }
 
 // The engines the online hospitals are configured with (each node reports its own, from its config), in chain

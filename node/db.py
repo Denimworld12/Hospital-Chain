@@ -117,6 +117,11 @@ CREATE TABLE IF NOT EXISTS hospital_keys (
     enrolled              BOOLEAN NOT NULL DEFAULT false,
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- the organiser removed this hospital (directory/app.py remove_member); readmittable: a kit hospital the directory keeps
+-- out until the organiser re-admits it (an enrolled one is forgotten instead and needs a new invite)
+ALTER TABLE hospital_keys ADD COLUMN IF NOT EXISTS removed_at TIMESTAMPTZ;
+ALTER TABLE hospital_keys ADD COLUMN IF NOT EXISTS removed_by TEXT;
+ALTER TABLE hospital_keys ADD COLUMN IF NOT EXISTS readmittable BOOLEAN;
 -- written by the observer only: each hospital's latest proof-of-origin message (node/proof.py), signature checked
 CREATE TABLE IF NOT EXISTS node_proofs (
     node_id         TEXT PRIMARY KEY,
@@ -292,6 +297,17 @@ class Database:
         """The organiser took a hospital out (the directory, never a node): its observer row leaves the chain, so the
         dashboard's model gate stops waiting on a hospital that is gone. A node that starts again rewrites its row."""
         self._execute("UPDATE nodes SET in_chain = false WHERE node_id = %s", (node_id,))
+
+    def hospital_removed(self, *, node_id: str, removed_by: str | None, readmittable: bool) -> None:
+        """The organiser removed this hospital: the dashboard shows it as removed (and offers Re-admit when
+        `readmittable`) instead of a hospital that merely left."""
+        self._execute("UPDATE hospital_keys SET removed_at = now(), removed_by = %s, readmittable = %s, "
+                      "updated_at = now() WHERE node_id = %s", (removed_by, readmittable, node_id))
+
+    def hospital_readmitted(self, *, node_id: str) -> None:
+        """The organiser re-admitted a removed hospital: it is no longer shown as removed."""
+        self._execute("UPDATE hospital_keys SET removed_at = NULL, removed_by = NULL, readmittable = NULL, "
+                      "updated_at = now() WHERE node_id = %s", (node_id,))
 
     def proof_accepted(self, *, node_id: str, sent_at: float, boot_id: str, seq: int, message: dict,
                        key_fingerprint: str) -> None:

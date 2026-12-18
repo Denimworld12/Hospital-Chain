@@ -89,6 +89,8 @@ from .writer import DbWriter, ObserverSink, token_not_accepted_yet
 log = logging.getLogger("medchain.node")
 
 PROOF_INTERVAL_S = float(os.environ.get("PROOF_INTERVAL_S", "10"))
+# how often a registered node checks whether a membership epoch has taken it out of the chain (in memory, cheap)
+DROPPED_POLL_S = 2.0
 
 
 class StartRequest(BaseModel):
@@ -292,8 +294,40 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         log.warning("%s", line)
         db.audit(node_id=cfg.node_id, event="left_stays_out", detail={"why": why, "left_at": rec.get("left_at")})
 
-    async def register_with_directory(r: Runner, come_back: bool = False) -> None:
+    async def stay_registered(r: Runner, come_back: bool = False) -> None:
+        """Register, then keep watch: a membership epoch that takes this hospital out without it leaving (the
+        organiser removed it) sends it back to registering. The directory refuses it while it is removed, and the
+        retry every 15 s picks up a Re-admit without a restart (directory/app.py readmit_member)."""
+        started = time.monotonic()
+        while await register_with_directory(r, come_back):
+            come_back = False
+            if not await taken_out(r):
+                return
+            # at most one fresh registration every 15 s, even if one that succeeds leaves it out again
+            await asyncio.sleep(max(0.0, 15.0 - (time.monotonic() - started)))
+            started = time.monotonic()
+
+    async def taken_out(r: Runner) -> bool:
+        """Wait until this registered hospital is out of the chain, with no scheduled epoch placing it (its
+        registration always places it: in the chain, or from a later round). False if it left on its own."""
+        while True:
+            await asyncio.sleep(DROPPED_POLL_S)
+            if (state.get("registration") or {}).get("state") == "left":
+                return False
+            if r.in_chain or any(d.has(cfg.node_id) for d in r._pending):
+                continue
+            rec = left.read(cfg)
+            if rec and rec["left"]:
+                return False
+            log.warning("membership epoch %d takes %s out of the chain; registering again, so a re-admit by "
+                        "the organiser is picked up", r.epoch, cfg.node_id)
+            db.audit(node_id=cfg.node_id, event="taken_out_of_chain", detail={"epoch": r.epoch})
+            state["registration"] = {"state": "retrying", "detail": f"taken out of the chain at epoch {r.epoch}"}
+            return True
+
+    async def register_with_directory(r: Runner, come_back: bool = False) -> bool:
         """Register (retrying while the directory is unreachable), then join or rejoin the chain's run.
+        False if this hospital left the network (it stays out), True once registered.
 
         While the directory is unreachable, a restarted node may rejoin from its saved chain if its
         neighbours vouch that the chain is unchanged; it keeps registering in the background either way.
@@ -322,7 +356,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
                     except OSError as write_exc:
                         log.warning("could not keep the leave in %s: %s", left.path(cfg), write_exc)
                     stay_out(rec, f"the directory refused: {exc}")
-                    return
+                    return False
                 if pinning.is_pin_error(exc):
                     db.audit(node_id=cfg.node_id, event="tls_pin_mismatch", receiver="directory",
                              detail={"reason": str(exc.__cause__ or exc)})
@@ -341,12 +375,13 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         r.saved = []
         take_membership(doc, "directory registration")
         if rejoined:
-            return
+            return True
         if joined and doc.run_id and doc.effective_round and r.in_chain:
             outcome = await r.join_run(doc)
             log.info("join of run %s: %s", doc.run_id, outcome)
         elif r.in_chain:  # restarted mid-run: rejoin it (ADMM from its checkpoint, gossip with a fresh model)
             await r.rejoin()
+        return True
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -378,7 +413,7 @@ def create_app(cfg: NodeConfig | None = None, database: Database | None = None) 
         if rec and rec["left"]:  # this hospital left: a restart must not put it back in the chain
             stay_out(rec, "left before this start")
         elif cfg.directory:
-            state["rejoin"] = asyncio.create_task(register_with_directory(runner, come_back=bool(rec and rec.get("rejoin"))))
+            state["rejoin"] = asyncio.create_task(stay_registered(runner, come_back=bool(rec and rec.get("rejoin"))))
         else:  # restarted mid-run (ADMM: a checkpoint on the volume): rejoin the run my neighbours still hold
             state["rejoin"] = asyncio.create_task(runner.rejoin())
         log.info("%s (%s) up on :%d (%s) with %d patients, neighbours=%s, engine=%s", cfg.display_name, cfg.node_id,

@@ -19,8 +19,12 @@ What it does, and only this:
                      the hub's admin token (`admin_token_file`, made on first start).
     POST /admin/members/{id}/remove
                      the organiser takes a hospital out on its behalf (a laptop that is off or
-                     gone): the same bridge as /leave, and an enrolled hospital is forgotten too,
-                     which frees its display name.
+                     gone): the same bridge as /leave. An enrolled hospital is forgotten too, which
+                     frees its display name; a kit hospital is kept out: it is refused (403) when it
+                     registers again, even after a restart, until the organiser re-admits it.
+    POST /admin/members/{id}/readmit
+                     the organiser lets a removed kit hospital back: its node's next registration
+                     (it keeps retrying) places it in the chain again.
     POST /admin/members/{id}/leave
                      the organiser asks a running hospital to leave: relayed to that node's own
                      POST /membership/leave with the directory's pinned certificate (a node takes
@@ -208,6 +212,10 @@ class Revoke(BaseModel):
 
 class Remove(BaseModel):
     removed_by: str | None = None
+
+
+class Readmit(BaseModel):
+    readmitted_by: str | None = None
 
 
 OLD_HUB_KIT = ("re-run scripts/provision.py with the same --pki and `--hospital directory --force` (keys are kept), "
@@ -456,10 +464,17 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
         # registration, so a lost write or a reset Postgres never locks its telemetry out
         token_sha = (enrolled["observer_token_sha256"] if enrolled else
                      next((h.get("observer_token_sha256") for h in configured() if str(h["id"]) == req.node_id), None))
-        db.hospital_key(node_id=req.node_id, display_name=name or req.node_id,
-                        signing_public_key=req.public_key, tls_pin=req.tls_spki_sha256,
-                        observer_token_sha256=token_sha, enrolled=bool(enrolled))
         async with lock:
+            removed = store.removal(req.node_id)
+            if removed:  # the organiser took it out: a restart does not undo that, and neither does the node's own rejoin
+                when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(removed["removed_at"]))
+                store.log("removed_refused", req.node_id, {"removed_at": removed["removed_at"]})
+                raise HTTPException(403, detail=f"{req.node_id} was removed from the network by "
+                                                f"{removed['removed_by'] or 'the organiser'} on {when}; it stays out until "
+                                                "the organiser re-admits it (Network tab, Re-admit): ask them to")
+            db.hospital_key(node_id=req.node_id, display_name=name or req.node_id,
+                            signing_public_key=req.public_key, tls_pin=req.tls_spki_sha256,
+                            observer_token_sha256=token_sha, enrolled=bool(enrolled))
             latest = store.latest()
             chain = list(latest.chain) if latest else []
             members = dict(latest.members) if latest else {}
@@ -526,8 +541,9 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
     async def remove_member(node_id: str, req: Remove, request: Request):
         """The organiser takes a hospital out on its behalf: one that is off or gone cannot call /leave itself.
         An enrolled hospital is also forgotten (its credential stops working and its name is free again); a kit
-        hospital stays in hospitals.yaml, so it rejoins if its node starts again. Unlike /leave, this may leave
-        a hospital alone in the chain: it waits there, unable to start a run, until another one joins."""
+        hospital stays in hospitals.yaml but is kept out: its registrations are refused, even after a restart,
+        until the organiser re-admits it (/readmit). Unlike /leave, this may leave a hospital alone in the chain:
+        it waits there, unable to start a run, until another one joins."""
         require_admin(request)
         async with lock:
             latest = store.latest()
@@ -542,12 +558,31 @@ def create_app(cfg: DirectoryConfig | None = None, database: Database | None = N
                 store.clear_left(node_id)
             if not in_chain and not forgotten:
                 raise HTTPException(404, detail=f"{node_id} is neither in the chain nor an enrolled hospital")
+            kept_out = not forgotten  # a kit hospital: it may register again, so it is refused until re-admitted
+            if kept_out:
+                store.mark_removed(node_id, req.removed_by, doc.epoch)
             db.member_removed(node_id=node_id)  # the dashboard's model gate stops counting it
+            db.hospital_removed(node_id=node_id, removed_by=req.removed_by, readmittable=kept_out)
             audit("member_removed", node_id, {"by": req.removed_by, "node_id": node_id, "from_chain": in_chain, "forgotten": forgotten,
+                                              "kept_out": kept_out,
                                               **({"epoch": doc.epoch, "bridge": bridge, "effective_round": at}
                                                  if doc else {})}, sender=req.removed_by)
-            return {"node_id": node_id, "removed_from_chain": in_chain, "forgotten": forgotten,
+            return {"node_id": node_id, "removed_from_chain": in_chain, "forgotten": forgotten, "kept_out": kept_out,
                     "epoch": doc.epoch if doc else None, "told": told}
+
+    @app.post("/admin/members/{node_id}/readmit")
+    async def readmit_member(node_id: str, req: Readmit, request: Request):
+        """The organiser lets a removed kit hospital back. Nothing is scheduled here: its node keeps retrying its
+        registration, and the next one places it like any hospital that joins."""
+        require_admin(request)
+        async with lock:
+            removed = store.removal(node_id)
+            if removed is None or not store.clear_removed(node_id):
+                raise HTTPException(404, detail=f"{node_id} is not a removed hospital")
+            db.hospital_readmitted(node_id=node_id)
+            audit("member_readmitted", node_id, {"by": req.readmitted_by, "removed_at": removed["removed_at"],
+                                                 "removed_by": removed["removed_by"]}, sender=req.readmitted_by)
+            return {"node_id": node_id, "readmitted": True}
 
     @app.post("/admin/members/{node_id}/leave")
     async def relay_leave(node_id: str, req: Remove, request: Request):

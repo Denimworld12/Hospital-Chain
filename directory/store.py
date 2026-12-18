@@ -3,7 +3,8 @@
 It holds every membership document the directory has issued (the latest one is the
 current chain), a log of registrations, joins and leaves, the join codes the organiser
 created (only a hash of each), the hospitals that enrolled with one (directory/enroll.py), and
-the hospitals that left on their own and have not asked to rejoin (never re-admitted automatically).
+the hospitals that left on their own and have not asked to rejoin (never re-admitted automatically), and the kit
+hospitals the organiser removed (kept out until the organiser re-admits them).
 No model state, no metrics, no patient data: the directory never receives any of it.
 """
 
@@ -59,6 +60,12 @@ CREATE TABLE IF NOT EXISTS departed (
     node_id  TEXT PRIMARY KEY,  -- a hospital that left (POST /leave); cleared when it registers with rejoin
     left_at  REAL NOT NULL,
     epoch    INTEGER            -- the document that took it out
+);
+CREATE TABLE IF NOT EXISTS removed (
+    node_id     TEXT PRIMARY KEY,  -- a kit hospital the organiser removed; cleared when the organiser re-admits it
+    removed_at  REAL NOT NULL,
+    removed_by  TEXT,
+    epoch       INTEGER            -- the document that took it out
 );
 """
 
@@ -170,6 +177,24 @@ class Store:
     def clear_left(self, node_id: str) -> bool:
         with self._lock:
             return self._conn.execute("DELETE FROM departed WHERE node_id = ?", (node_id,)).rowcount == 1
+
+    # -- hospitals the organiser removed ------------------------------------------------------------
+    def mark_removed(self, node_id: str, by: str | None, epoch: int | None) -> None:
+        with self._lock:
+            self._conn.execute("INSERT OR REPLACE INTO removed (node_id, removed_at, removed_by, epoch) VALUES (?, ?, ?, ?)",
+                               (node_id, time.time(), by, epoch))
+
+    def removal(self, node_id: str) -> dict | None:
+        """When and by whom the organiser removed `node_id` ({node_id, removed_at, removed_by, epoch}), or None if it
+        was not removed (or was re-admitted since)."""
+        with self._lock:
+            row = self._conn.execute("SELECT node_id, removed_at, removed_by, epoch FROM removed WHERE node_id = ?",
+                                     (node_id,)).fetchone()
+        return dict(zip(("node_id", "removed_at", "removed_by", "epoch"), row)) if row else None
+
+    def clear_removed(self, node_id: str) -> bool:
+        with self._lock:
+            return self._conn.execute("DELETE FROM removed WHERE node_id = ?", (node_id,)).rowcount == 1
 
     # -- hospitals enrolled with a join code ------------------------------------------------------
     def add_enrolled(self, row: dict) -> None:

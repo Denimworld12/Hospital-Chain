@@ -155,6 +155,12 @@ async function adminRoute(req, res, url, user) {
     const out = await directoryAdmin("POST", `/members/${m[1]}/remove`, { removed_by: user });
     return send(res, out.status, out.body);
   }
+  // the organiser lets a removed kit hospital back in: its node's next registration places it again
+  const a = url.pathname.match(/^\/api\/admin\/members\/([a-z0-9][a-z0-9_-]{0,63})\/readmit$/);
+  if (a && req.method === "POST") {
+    const out = await directoryAdmin("POST", `/members/${a[1]}/readmit`, { readmitted_by: user });
+    return send(res, out.status, out.body);
+  }
   const r = url.pathname.match(/^\/api\/admin\/join-codes\/([A-Z0-9]{4})\/revoke$/);
   if (r && req.method === "POST") {
     const out = await directoryAdmin("POST", `/join-codes/${r[1]}/revoke`, { revoked_by: user });

@@ -604,9 +604,10 @@ shows each hospital's signed proof of origin.
   online (with **START ANYWAY...** beside the wait),
   start a run, or watch the run that is going. Under it are three tiles (online now, ready to train, open
   invites), the member table (each hospital's status in words: Online with when it was last heard,
-  Reconnecting, Offline since HH:MM, Joined but not connected yet, or Left or removed; its usable patient
+  Reconnecting, Offline since HH:MM, Joined but not connected yet, Removed, or Left or removed; its usable patient
   count and its place in the training order; **REMOVE...** opens a dialog that names the neighbours that will
-  bridge, says the hospital keeps its data and needs a new invite to come back, and that the removal is
+  bridge, says the hospital keeps its data, how it comes back (an enrolled hospital needs a new invite; a kit
+  hospital stays out until you press **RE-ADMIT...** on its row), and that the removal is
   recorded under your name), the training-order diagram, and the open invites with **CANCEL**. The banner lists
   what needs attention (a hospital that is not online, a refused signed check-in, a failed run, a hospital that never took part in a run,
   updates that did not arrive).
@@ -929,9 +930,9 @@ followed by a restart; that registration tells the directory it is an explicit
 rejoin. This holds for a leave the organiser asks for from the dashboard
 (`POST /admin/members/{id}/leave`) too: it goes through the hospital's own
 leave, so that hospital also stays out until its operator rejoins, and the
-organiser has no way to undo it. To take a hospital out only until it starts
-again, use **Remove** instead (a kit hospital then re-registers when its node
-next starts; an enrolled one is forgotten and needs a new join code).
+organiser has no way to undo it. To take a hospital out in a way the organiser
+can undo, use **Remove** instead (a kit hospital then stays out until the organiser
+presses **Re-admit**; an enrolled one is forgotten and needs a new join code).
 `python -m node.leave` returns once the chain no longer has the hospital, so the
 commands printed for a hospital run it and then stop the node.
 

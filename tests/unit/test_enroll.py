@@ -602,3 +602,23 @@ def test_slices_dir_without_demo_data_warns_at_config_load(caplog):
         EnrollmentConfig.from_yaml({**base, "demo_data": True})
         EnrollmentConfig.from_yaml({**base, "demo_data": False})
     assert caplog.text == ""
+
+
+def test_the_least_used_slice_is_one_no_running_kit_hospital_trains_on(tmp_path):
+    """The demo stack configures kit hospitals A to E and runs A, B and C: a code's default slice must be D's (or
+    E's), not A's, which every slice tied with before (only enrolled hospitals' slices were counted)."""
+    from directory.enroll import Enroller, EnrollmentConfig
+    from directory.store import Store
+
+    cfg = EnrollmentConfig(ca_cert="a", ca_key="b", observer_cert="c", node_template="d", demo_data=True,
+                           slices_dir=str(ROOT / "data" / "slices"))
+    running = {"hospital-a": "Hospital A", "hospital-b": "Hospital B", "hospital-c": "Hospital C"}
+    store = Store(tmp_path / "directory.sqlite")
+    enroller = Enroller(cfg, store, signing_key=None, directory_cert="",
+                        configured_ids=lambda: [f"hospital-{x}" for x in "abcde"], member_names=lambda: running)
+    assert enroller.pick_slice(None) == "hospital-d.csv"
+    running["hospital-d"] = "Hospital D"
+    assert enroller.pick_slice(None) == "hospital-e.csv"
+    running["hospital-e"] = "Hospital E"
+    assert enroller.pick_slice(None) == "hospital-a.csv", "every slice in use: the alphabetical first, as before"
+    assert enroller.pick_slice("hospital-b.csv") == "hospital-b.csv", "a code's own slice is kept"
