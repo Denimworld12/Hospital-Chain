@@ -11,7 +11,8 @@ const name = (n) => n?.display_name || n?.node_id;
 const onRecord = (snapshot, nodeId) => (snapshot?.hospitals || []).find((h) => h.node_id === nodeId) || null;
 
 // The member table: the chain's hospitals in training order, then the ones that left or were removed (still
-// reported by their own row, so the organiser sees they are gone rather than missing).
+// reported by their own row, so the organiser sees they are gone rather than missing). A removed kit hospital that
+// never reached the observer has no row of its own; its directory record still gives it one, so Re-admit is offered.
 // Each row: { node_id, name, status (memberStatus, or a "removed" or "left" status), heard (when an online member
 // last reported), patients (null once out: its data no longer counts), position (1-based, null once out), of,
 // inChain, removable, readmittable (a removed kit hospital the organiser can let back in), round }.
@@ -43,6 +44,17 @@ export function memberRows(snapshot) {
       node_id: n.node_id, name: record?.display_name || name(n), status,
       heard: null, patients: null, position: null, of: chain.length, inChain: false, removable: false,
       readmittable: !!record?.readmittable, round: null,
+    });
+  }
+  const listed = new Set(rows.map((r) => r.node_id));
+  for (const record of snapshot?.hospitals || []) {
+    if (!record.removed || !record.readmittable || listed.has(record.node_id)) continue;
+    rows.push({
+      node_id: record.node_id, name: record.display_name || record.node_id,
+      status: { state: "removed", tone: "idle", label: "Removed",
+        detail: record.removed_by ? `by ${record.removed_by}` : null, sentence: "was removed from the network" },
+      heard: null, patients: null, position: null, of: chain.length, inChain: false, removable: false,
+      readmittable: true, round: null,
     });
   }
   return rows;

@@ -74,6 +74,13 @@ describe("the member table", () => {
     const forgotten = { ...recorded, hospitals: recorded.hospitals.map((h) => (h.node_id === "hospital-e"
       ? { ...h, enrolled: true, readmittable: false } : h)) };
     assert.equal(memberRows(forgotten).find((r) => r.node_id === "hospital-e").readmittable, false);
+    // a removed kit hospital that never reached the observer has no node row; its record still lists it for Re-admit
+    const unseen = { ...recorded, nodes: recorded.nodes.filter((n) => n.node_id !== "hospital-e"), topology:
+      { ...recorded.topology, left: [] } };
+    const u = memberRows(unseen).find((r) => r.node_id === "hospital-e");
+    assert.deepEqual([u?.name, rowStatusText(u), u.inChain, u.readmittable], ["Hospital E", "Removed (by arao)", false, true]);
+    assert.equal(memberRows(unseen).filter((r) => r.node_id === "hospital-e").length, 1);
+    assert.equal(memberRows(recorded).filter((r) => r.node_id === "hospital-e").length, 1, "listed once, not twice");
     // a hospital that left on its own is not called removed, and its data does not count either
     assert.deepEqual(memberRows(mixed).find((r) => r.node_id === "hospital-e").patients, null);
   });
@@ -142,6 +149,13 @@ describe("removing a member", () => {
         + "running now, that takes about 15 seconds.",
       "This is recorded in the activity log under your name (arao).",
     ] });
+  });
+
+  test("re-admitting during a run says the hospital joins at the end of the training order", () => {
+    const running = { ...recorded, run: { run_id: "r-7", state: "running", total_rounds: 20 } };
+    assert.ok(readmitConsequences(running, "hospital-e", "arao").lines.includes(
+      "Run r-7 is in progress: Hospital E joins at the end of the training order."));
+    assert.ok(!readmitConsequences(recorded, "hospital-e").lines.some((l) => /in progress/.test(l)));
   });
 
   test("at either end of the order, the next one in becomes the end; during a run, the run carries on", () => {

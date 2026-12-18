@@ -3,7 +3,8 @@
 // effects run after each render), so a test can tick a box, press a button and read the requests made with fetch:
 //   - plain Start sends no force; Start anyway sends { force: true } and only once the box is ticked;
 //   - the box starts unticked, and is unticked again whenever the dialog reopens;
-//   - Stop and Remove send nothing until their confirmation is pressed, then use the existing routes.
+//   - Stop and Remove send nothing until their confirmation is pressed, then use the existing routes;
+//   - the Network tab's Re-admit sends nothing until its confirmation is pressed, and Cancel sends nothing.
 
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,6 +26,8 @@ const hookStub = {
       "export const useEffect = (fn, deps) => h().useEffect(fn, deps);",
       "export const useRef = (v) => h().useRef(v);",
       "export const useId = () => h().useId();",
+      "export const useCallback = (fn) => fn;",
+      "export const useMemo = (fn) => fn();",
       "export const useContext = (ctx) => ctx._currentValue;",
     ].join("\n");
   },
@@ -98,6 +101,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 let server;
 let StartDialog;
 let Runs;
+let Network;
 let H;
 let calls;
 let answer;
@@ -129,6 +133,7 @@ before(async () => {
   });
   StartDialog = (await server.ssrLoadModule("/src/components/StartDialog.jsx")).default;
   Runs = (await server.ssrLoadModule("/src/pages/Runs.jsx")).default;
+  Network = (await server.ssrLoadModule("/src/pages/Network.jsx")).default;
 });
 
 after(() => server?.close());
@@ -146,7 +151,7 @@ beforeEach(() => {
 });
 
 // the requests that act on the network (not the history reads)
-const actions = () => calls.filter((c) => c.url !== "/api/runs");
+const actions = () => calls.filter((c) => c.url !== "/api/runs" && c.method !== "GET");
 const done = () => H.cleanups.splice(0).forEach((fn) => fn());
 // stop the history's timer even when a test fails part-way, so a failure never hangs the run
 afterEach(done);
@@ -262,6 +267,37 @@ describe("Stop and Remove on the Runs tab", () => {
     click(one(tree, "remove-confirm"));
     await settle();
     assert.deepEqual(actions(), [{ url: "/api/admin/members/b/remove", method: "POST", body: {} }]);
+    done();
+  });
+});
+
+describe("Re-admit on the Network tab", () => {
+  // b was removed by the organiser and never reached the observer: only the directory's record knows it
+  const removed = () => ({ ...snap([node("a", true), node("c", true)]),
+    topology: { chain: ["a", "c"], links: [], left: [], epoch: 2 },
+    hospitals: [{ node_id: "b", display_name: "Hospital B", enrolled: false, removed: true, removed_by: "arao",
+      readmittable: true }] });
+  const page = (snapshot) => render(Network, { snapshot, connection: "live", username: "arao", onStart: () => {} });
+
+  test("Re-admit only asks; Cancel sends nothing; the confirmation re-admits that hospital", async () => {
+    const s = removed();
+    let tree = page(s);
+    click(one(tree, "readmit-b"));
+    tree = page(s);
+    await settle();
+    assert.deepEqual(actions(), [], "the Re-admit button only asks");
+    const words = (el) => JSON.stringify(el, (k, v) => (typeof v === "function" ? undefined : v));
+    assert.match(words(one(tree, "readmit-dialog")), /Re-admit Hospital B to the network\?/, "the dialog asks first");
+    const cancel = all(one(tree, "readmit-dialog"), (n) => n.type === "button" && /Cancel/.test(words(n.props.children)));
+    click(cancel[0]);
+    tree = page(s);
+    await settle();
+    assert.deepEqual(actions(), [], "Cancel sends nothing");
+    click(one(tree, "readmit-b"));
+    tree = page(s);
+    click(one(tree, "readmit-confirm"));
+    await settle();
+    assert.deepEqual(actions(), [{ url: "/api/admin/members/b/readmit", method: "POST", body: {} }]);
     done();
   });
 });
