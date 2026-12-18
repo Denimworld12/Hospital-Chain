@@ -20,6 +20,7 @@ import { NotFound } from "./components/NotFound.jsx";
 import { Capabilities, useReadOnly } from "./capabilities.js";
 import { control, useSnapshot } from "./useSnapshot.js";
 import { APP_HOME, DEMO_ROUTES, pageOf } from "./routes.js";
+import { Link } from "./router.js";
 import { configuredEngines, runStateLabel, startReadiness } from "./overview.js";
 import { demoRunLabel } from "./demoCopy.js";
 
